@@ -86,7 +86,7 @@ Ast {
                                                     AstArg {
                                                         name: None,
                                                         value: StringLit {
-                                                            value: "\"A\"",
+                                                            value: "A",
                                                             span: 34..37,
                                                         },
                                                         span: 34..61,
@@ -150,7 +150,7 @@ Ast {
                                                     AstArg {
                                                         name: None,
                                                         value: StringLit {
-                                                            value: "\"B\"",
+                                                            value: "B",
                                                             span: 62..65,
                                                         },
                                                         span: 62..77,

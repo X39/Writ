@@ -21,7 +21,7 @@ use string::{emit_str_build, try_collect_str_build_parts};
 
 use writ_module::instruction::Instruction;
 
-use crate::ast::expr::PrefixOp;
+use crate::ast::expr::{BinaryOp, PrefixOp};
 use crate::check::ir::TypedExpr;
 use crate::check::ty::{Ty, TyKind};
 use crate::emit::metadata::TableId;
@@ -99,8 +99,40 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
         } => {
             let operand_ty = left.ty();
             let r_a = emit_expr(emitter, left);
-            let r_b = emit_expr(emitter, right);
-            emit_binary(emitter, *ty, op, r_a, r_b, operand_ty)
+            if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                let r_dst = emitter.alloc_reg(*ty);
+                let short_label = emitter.new_label();
+                let end_label = emitter.new_label();
+                let branch_idx = emitter.instructions.len();
+                match op {
+                    BinaryOp::And => emitter.emit(Instruction::BrFalse {
+                        r_cond: r_a,
+                        offset: 0,
+                    }),
+                    BinaryOp::Or => emitter.emit(Instruction::BrTrue {
+                        r_cond: r_a,
+                        offset: 0,
+                    }),
+                    _ => unreachable!(),
+                }
+                emitter.add_fixup(branch_idx, short_label);
+                let r_b = emit_expr(emitter, right);
+                emitter.emit(Instruction::Mov { r_dst, r_src: r_b });
+                let end_idx = emitter.instructions.len();
+                emitter.emit(Instruction::Br { offset: 0 });
+                emitter.add_fixup(end_idx, end_label);
+                emitter.mark_label_here(short_label);
+                match op {
+                    BinaryOp::And => emitter.emit(Instruction::LoadFalse { r_dst }),
+                    BinaryOp::Or => emitter.emit(Instruction::LoadTrue { r_dst }),
+                    _ => unreachable!(),
+                }
+                emitter.mark_label_here(end_label);
+                r_dst
+            } else {
+                let r_b = emit_expr(emitter, right);
+                emit_binary(emitter, *ty, op, r_a, r_b, operand_ty)
+            }
         }
 
         // ── Unary prefix ──────────────────────────────────────────────────────

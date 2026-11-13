@@ -626,6 +626,15 @@ fn lower_choice(
             let label_text = arm.label.0.to_string();
             let label_span = arm.label.1;
             let key = compute_or_use_loc_key(arm.loc_key, "", &label_text, arm_span, state, ctx);
+            // Preserve the existing raw-label localization key, including manual
+            // keys, while decoding display text with the ordinary string parser.
+            let label_text = match lower_expr(
+                (writ_parser::cst::Expr::StringLit(arm.label.0), label_span),
+                ctx,
+            ) {
+                AstExpr::StringLit { value, .. } => value,
+                _ => unreachable!("string literal lowering must produce a string literal"),
+            };
             // Lower arm body
             let body = lower_dlg_lines(&arm.body, state, ctx);
 

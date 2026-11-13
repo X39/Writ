@@ -74,7 +74,7 @@ Ast {
                                                     AstArg {
                                                         name: None,
                                                         value: StringLit {
-                                                            value: "\"Ask about weather\"",
+                                                            value: "Ask about weather",
                                                             span: 51..70,
                                                         },
                                                         span: 51..102,
@@ -138,7 +138,7 @@ Ast {
                                                     AstArg {
                                                         name: None,
                                                         value: StringLit {
-                                                            value: "\"Leave\"",
+                                                            value: "Leave",
                                                             span: 103..110,
                                                         },
                                                         span: 103..131,

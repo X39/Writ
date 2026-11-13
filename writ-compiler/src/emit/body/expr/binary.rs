@@ -318,15 +318,8 @@ pub(super) fn emit_binary(
         }
 
         // ── Logical ───────────────────────────────────────────────────────────
-        BinaryOp::And => {
-            let r_dst = emitter.alloc_reg(ty);
-            emitter.emit(Instruction::BitAnd { r_dst, r_a, r_b });
-            r_dst
-        }
-        BinaryOp::Or => {
-            let r_dst = emitter.alloc_reg(ty);
-            emitter.emit(Instruction::BitOr { r_dst, r_a, r_b });
-            r_dst
+        BinaryOp::And | BinaryOp::Or => {
+            unreachable!("logical operators require short-circuit emission")
         }
 
         // ── Bitwise ───────────────────────────────────────────────────────────
