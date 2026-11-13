@@ -23,7 +23,7 @@ writ-diagnostics = { path = "../writ-diagnostics" }
 writ-parser = { path = "../writ-parser" }
 writ-module = { path = "../writ-module" }
 writ-runtime = { path = "../writ-runtime" }
-chumsky = { version = "0.12.0", features = ["pratt"] }
+chumsky = { version = "0.14", features = ["pratt"] }
 
 [lints]
 workspace = true
