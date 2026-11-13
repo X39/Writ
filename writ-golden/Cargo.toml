@@ -9,7 +9,7 @@ writ-assembler = { path = "../writ-assembler" }
 writ-module = { path = "../writ-module" }
 writ-diagnostics = { path = "../writ-diagnostics" }
 writ-parser = { path = "../writ-parser" }
-similar = "2"
+similar = "3"
 
 [dev-dependencies]
 tempfile = "3"
