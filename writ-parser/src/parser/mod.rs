@@ -61,5 +61,5 @@ mod program;
 pub mod type_expr;
 
 pub use generic_params::generic_params;
-pub use program::{parse, program_parser};
+pub use program::{parse, parse_borrowed, program_parser};
 pub use type_expr::type_expr;

@@ -16,5 +16,5 @@ pub mod string_utils;
 // all CST types are re-exported for downstream consumers (compiler, LSP, DAP).
 pub use cst::*;
 pub use lexer::{Token, lex};
-pub use parser::parse;
+pub use parser::{parse, parse_borrowed};
 pub use string_utils::{EscapeError, dedent_raw_string, process_escapes};

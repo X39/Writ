@@ -2719,6 +2719,21 @@ pub fn parse<'src>(
     Option<Vec<cst::Spanned<cst::Item<'src>>>>,
     Vec<Rich<'static, Token<'src>, Span>>,
 ) {
+    let (output, errors) = parse_borrowed(src);
+    (output, errors.into_iter().map(Rich::into_owned).collect())
+}
+
+/// Parse source owned by the caller, with CST and errors scoped to that source.
+/// Unlike the legacy `parse` error type, this does not impose a static lifetime
+/// on tokens borrowed from the source. Convert diagnostics to owned data before
+/// releasing the input buffer.
+#[allow(clippy::type_complexity)]
+pub fn parse_borrowed<'src>(
+    src: &'src str,
+) -> (
+    Option<Vec<cst::Spanned<cst::Item<'src>>>>,
+    Vec<Rich<'src, Token<'src>, Span>>,
+) {
     let tokens = crate::lexer::lex(src);
     let eoi = Span::from(src.len()..src.len());
     // Filter out trivia tokens -- the parser works with non-trivia tokens only.
