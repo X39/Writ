@@ -287,7 +287,7 @@ Ast {
                                                     AstArg {
                                                         name: None,
                                                         value: StringLit {
-                                                            value: "\"Yes\"",
+                                                            value: "Yes",
                                                             span: 215..220,
                                                         },
                                                         span: 215..238,
@@ -351,7 +351,7 @@ Ast {
                                                     AstArg {
                                                         name: None,
                                                         value: StringLit {
-                                                            value: "\"No\"",
+                                                            value: "No",
                                                             span: 247..251,
                                                         },
                                                         span: 247..271,

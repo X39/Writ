@@ -2,11 +2,11 @@
     .extern "writ-runtime" "1.0.0"
     .method "main" () -> void static {
         .locals {
-            r0: bool "a" [4, 32)
-            r1: bool "b" [8, 32)
-            r2: bool "c" [16, 32)
-            r3: bool "d" [24, 32)
-            r4: bool "e" [30, 32)
+            r0: bool "a" [4, 68)
+            r1: bool "b" [8, 68)
+            r2: bool "c" [34, 68)
+            r3: bool "d" [60, 68)
+            r4: bool "e" [66, 68)
         }
         .reg r0 bool
         .reg r1 bool
@@ -15,8 +15,14 @@
         .reg r4 bool
         LOAD_TRUE r0  ; line:2 col:5
         LOAD_FALSE r1  ; line:3 col:5
-        BIT_AND r2, r0, r1  ; line:4 col:5
-        BIT_OR r3, r0, r1  ; line:5 col:5
+        BR_FALSE r0, 22  ; line:4 col:5
+        MOV r2, r1
+        BR 12
+        LOAD_FALSE r2
+        BR_TRUE r0, 22  ; line:5 col:5
+        MOV r3, r1
+        BR 12
+        LOAD_TRUE r3
         NOT r4, r0  ; line:6 col:5
         RET_VOID
     }
