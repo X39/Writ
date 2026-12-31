@@ -30,12 +30,7 @@ pub(crate) fn library_top_level_method_def_id(
     method_idx: usize,
     method_name: &str,
 ) -> Option<super::def_map::DefId> {
-    def_map.get_fn_by_span(
-        method_name,
-        lib_file_id,
-        method_name,
-        library_method_span(method_idx),
-    )
+    def_map.get_fn_by_span(method_name, lib_file_id, library_method_span(method_idx))
 }
 
 /// Inject type and contract definitions from pre-compiled library modules into the DefMap.

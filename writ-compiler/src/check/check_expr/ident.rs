@@ -21,7 +21,7 @@ pub(super) fn check_ident(ctx: &mut CheckCtx, name: &str, span: SimpleSpan) -> T
 
     // Resolve module items in declaration scope. Keep the DefId for globals
     // and constants so later emission cannot re-bind them by spelling.
-    if let Some(def_id) = find_definition(ctx, name) {
+    if let Some(def_id) = ctx.definition(name, span) {
         let entry = ctx.def_map.get_entry(def_id);
         match entry.kind {
             DefKind::Fn | DefKind::ExternFn => {
@@ -63,6 +63,11 @@ pub(super) fn check_ident(ctx: &mut CheckCtx, name: &str, span: SimpleSpan) -> T
             }
             _ => {}
         }
+    }
+
+    if let Some(variant) = ctx.def_map.imported_variant(name, ctx.place()) {
+        let path = super::path::rooted(variant);
+        return super::path::check_path(ctx, &path, span);
     }
 
     // Entity namespace — used for Entity.getOrCreate<T>(), Entity.destroy(), etc.
@@ -139,27 +144,6 @@ pub(super) fn builtin_variant(
         }
         _ => None,
     }
-}
-
-fn find_definition(ctx: &CheckCtx<'_>, name: &str) -> Option<crate::resolve::def_map::DefId> {
-    if !ctx.current_namespace.is_empty()
-        && let Some(def_id) = ctx
-            .def_map
-            .get(&format!("{}::{name}", ctx.current_namespace))
-    {
-        return Some(def_id);
-    }
-
-    if let Some(def_id) = ctx
-        .def_map
-        .file_private
-        .get(&ctx.current_file)
-        .and_then(|definitions| definitions.get(name).copied())
-    {
-        return Some(def_id);
-    }
-
-    ctx.def_map.get(name)
 }
 
 /// Emit a W0006 warning if `def_id` is in deprecated_items and the definition

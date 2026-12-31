@@ -22,7 +22,7 @@ pub(super) fn check_path(ctx: &mut CheckCtx, segments: &[String], span: SimpleSp
         segs
     };
     let fqn = normalized_segments.join("::");
-    if let Some(def_id) = ctx.def_map.get(&fqn) {
+    if let Some(def_id) = ctx.definition(&segments.join("::"), span) {
         let entry = ctx.def_map.get_entry(def_id);
         match entry.kind {
             DefKind::Fn | DefKind::ExternFn => {
@@ -99,24 +99,10 @@ pub(super) fn check_path(ctx: &mut CheckCtx, segments: &[String], span: SimpleSp
     }
 
     // Try enum variant path like `Direction::North`
-    if normalized_segments.len() == 2 {
-        let enum_name = &normalized_segments[0];
-        let variant_name = &normalized_segments[1];
-
-        // Look up enum by name: a public one or one of this file, then one that is
-        // private to another file.
-        let mut enum_def_id_opt = ctx.def_map.get_visible(enum_name, Some(ctx.current_file));
-        if enum_def_id_opt.is_none() {
-            for privates in ctx.def_map.file_private.values() {
-                if let Some(&def_id) = privates.get(enum_name.as_str()) {
-                    let entry = ctx.def_map.get_entry(def_id);
-                    if matches!(entry.kind, DefKind::Enum) {
-                        enum_def_id_opt = Some(def_id);
-                        break;
-                    }
-                }
-            }
-        }
+    if let [enum_path @ .., variant_name] = segments
+        && !enum_path.is_empty()
+    {
+        let enum_def_id_opt = ctx.def_map.find(&enum_path.join("::"), ctx.place());
 
         if let Some(enum_def_id) = enum_def_id_opt {
             let entry = ctx.def_map.get_entry(enum_def_id);
@@ -174,6 +160,13 @@ pub(super) fn check_path(ctx: &mut CheckCtx, segments: &[String], span: SimpleSp
         file: ctx.current_file,
     });
     TypedExpr::Error { ty: err_ty, span }
+}
+
+/// The segments of a path that starts at the root, as lowering writes them.
+pub(super) fn rooted(full_name: &str) -> Vec<String> {
+    let mut segments: Vec<_> = full_name.split("::").map(str::to_string).collect();
+    segments[0].insert_str(0, "::");
+    segments
 }
 
 /// The variant that a call of this path makes, if the path names a variant with data.

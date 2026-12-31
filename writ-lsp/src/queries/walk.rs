@@ -237,12 +237,9 @@ pub fn find_def_id_at_offset(expr: &TypedExpr, def_map: &DefMap) -> Option<DefId
 
             by_fqn.or_else(|| {
                 // Check file-private definitions
-                for privs in def_map.file_private.values() {
-                    if let Some(&id) = privs.get(name.as_str()) {
-                        return Some(id);
-                    }
-                }
-                None
+                let mut private = def_map.file_private.values().flat_map(|one| one.values());
+                let found = private.find(|&&id| def_map.get_entry(id).name == *name);
+                found.copied()
             })
         }
         TypedExpr::New { target_def_id, .. } => Some(*target_def_id),

@@ -301,25 +301,11 @@ pub fn translate(
             // Debug info
             let instr_byte_starts = compute_instr_byte_starts(&body.instructions);
 
-            // Find source text for this body's file (for PREP-01 line/col computation).
-            // If no source is available, fall back to line_starts = [0] which gives
-            // line=1, col=offset+1 — acceptable for test-only paths without source text.
-            let line_starts: Vec<u32> = if let Some(file_id) = body
-                .method_def_id
-                .and(None::<FileId>) // bodies don't carry FileId directly
-                .or_else(|| sources.first().map(|(fid, _)| *fid))
-            {
-                sources
-                    .iter()
-                    .find(|(fid, _)| *fid == file_id)
-                    .map(|(_, src)| build_line_starts(src))
-                    .unwrap_or_else(|| vec![0u32])
-            } else if !sources.is_empty() {
-                // Use the first (and usually only) source file's line map
-                build_line_starts(sources[0].1)
-            } else {
-                vec![0u32]
-            };
+            // Without the text of the file, there are only columns.
+            let source = sources
+                .iter()
+                .find(|(file, _)| Some(*file) == body.file)
+                .map_or("", |(_, source)| *source);
 
             let mut debug_locals = if emit_debug_info {
                 build_debug_locals(
@@ -332,8 +318,7 @@ pub fn translate(
             } else {
                 Vec::new()
             };
-            let source_spans =
-                build_source_spans(&body.source_spans, &instr_byte_starts, &line_starts);
+            let source_spans = build_source_spans(&body.source_spans, &instr_byte_starts, source);
 
             // Register type table: encode each register's Ty into a blob heap offset.
             //
@@ -653,12 +638,13 @@ pub(crate) fn byte_offset_to_line_col(offset: u32, line_starts: &[u32]) -> (u32,
 /// Build SourceSpan entries from the body's recorded span info.
 ///
 /// Uses `instr_byte_starts` to convert instruction indices to byte offsets (BUG-14 fix).
-/// Uses `line_starts` to convert source byte offsets to 1-based line/column numbers (PREP-01).
+/// Uses the text of the file to convert source byte offsets to 1-based line/column numbers.
 fn build_source_spans(
     source_spans: &[(u32, chumsky::span::SimpleSpan)],
     instr_byte_starts: &[usize],
-    line_starts: &[u32],
+    source: &str,
 ) -> Vec<SourceSpan> {
+    let line_starts = &build_line_starts(source);
     source_spans
         .iter()
         .map(|(instr_idx, span)| {
@@ -795,10 +781,6 @@ mod tests {
     #[test]
     fn test_build_source_spans_real_line_col() {
         use chumsky::span::SimpleSpan;
-        // "abc\ndef": newlines at byte 3 -> line_starts = [0, 4]
-        let line_starts = build_line_starts("abc\ndef");
-        assert_eq!(line_starts, vec![0, 4]);
-
         // Instruction 0 at byte_start 0, span starting at byte 4 (start of "def")
         let source_spans = vec![(
             0u32,
@@ -810,7 +792,7 @@ mod tests {
         )];
         let instr_byte_starts = vec![0usize, 10]; // instr 0 starts at byte 0
 
-        let spans = build_source_spans(&source_spans, &instr_byte_starts, &line_starts);
+        let spans = build_source_spans(&source_spans, &instr_byte_starts, "abc\ndef");
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0].pc, 0);
         assert_eq!(spans[0].line, 2, "byte 4 should be line 2");

@@ -21,7 +21,7 @@ pub(super) fn find_struct_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Struct(s) = decl
                 && s.name == entry.name
                 && s.name_span == entry.name_span
@@ -41,7 +41,7 @@ pub(super) fn find_entity_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Entity(e) = decl
                 && e.name == entry.name
                 && e.name_span == entry.name_span
@@ -61,7 +61,7 @@ pub(super) fn find_enum_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Enum(e) = decl
                 && e.name == entry.name
                 && e.name_span == entry.name_span
@@ -81,7 +81,7 @@ pub(super) fn find_fn_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Fn(f) = decl
                 && f.name == entry.name
                 && f.name_span == entry.name_span
@@ -101,7 +101,7 @@ pub(super) fn find_contract_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Contract(c) = decl
                 && c.name == entry.name
                 && c.name_span == entry.name_span
@@ -121,7 +121,7 @@ pub(super) fn find_component_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             match decl {
                 AstDecl::Component(c) if c.name == entry.name && c.name_span == entry.name_span => {
                     return Some(c);
@@ -146,7 +146,7 @@ pub(super) fn find_extern_fn_sig<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Extern(AstExternDecl::Fn(_, sig)) = decl
                 && sig.name == entry.name
                 && sig.name_span == entry.name_span
@@ -175,7 +175,7 @@ pub(super) fn find_class_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Class(c) = decl
                 && c.name == entry.name
                 && c.name_span == entry.name_span
@@ -204,7 +204,7 @@ pub(super) fn find_const_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Const(c) = decl
                 && c.name == entry.name
                 && c.name_span == entry.name_span
@@ -224,7 +224,7 @@ pub(super) fn find_global_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Global(g) = decl
                 && g.name == entry.name
                 && g.name_span == entry.name_span
@@ -245,7 +245,7 @@ pub(super) fn find_attrs_for_entry(asts: &[(FileId, &Ast)], entry: &DefEntry) ->
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             match decl {
                 AstDecl::Struct(s) if s.name == entry.name && s.name_span == entry.name_span => {
                     return s.attrs.clone();

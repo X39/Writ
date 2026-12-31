@@ -18,6 +18,7 @@ pub mod stmt;
 
 use chumsky::span::SimpleSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
+use writ_diagnostics::FileId;
 
 use writ_module::instruction::Instruction;
 
@@ -41,6 +42,8 @@ use self::reg_alloc::RegisterAllocator;
 /// `&ModuleBuilder` which does not allow mutable heap access).
 pub struct EmittedBody {
     pub method_def_id: Option<DefId>,
+    /// The source file of the code, which the spans are for.
+    pub file: Option<FileId>,
     pub instructions: Vec<Instruction>,
     pub reg_count: u16,
     pub reg_types: Vec<Ty>,
@@ -451,7 +454,8 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
 ) -> (Vec<EmittedBody>, Vec<writ_diagnostics::Diagnostic>) {
     let mut diags = Vec::new();
     let mut bodies = Vec::new();
-    let mut lambda_exprs: Vec<&TypedExpr> = Vec::new();
+    let file_of = |def_id: DefId| Some(typed_ast.def_map.arena.get(def_id)?.file_id);
+    let mut lambda_exprs: Vec<(DefId, &TypedExpr)> = Vec::new();
     collect_lambda_exprs_from_ast(typed_ast, skipped_def_ids, &mut lambda_exprs);
     assert_eq!(
         lambda_exprs.len(),
@@ -461,7 +465,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
     let lambda_ordinals: FxHashMap<usize, usize> = lambda_exprs
         .iter()
         .enumerate()
-        .map(|(ordinal, expr)| (*expr as *const TypedExpr as usize, ordinal))
+        .map(|(ordinal, (_, expr))| (*expr as *const TypedExpr as usize, ordinal))
         .collect();
 
     for decl in &typed_ast.decls {
@@ -518,6 +522,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                 let reg_types = emitter.regs.types().to_vec();
                 bodies.push(EmittedBody {
                     method_def_id: Some(*def_id),
+                    file: file_of(*def_id),
                     instructions: emitter.instructions,
                     reg_count,
                     reg_types,
@@ -587,6 +592,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                     let reg_types = emitter.regs.types().to_vec();
                     bodies.push(EmittedBody {
                         method_def_id: Some(*def_id),
+                        file: file_of(*def_id),
                         instructions: emitter.instructions,
                         reg_count,
                         reg_types,
@@ -663,6 +669,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                 let reg_types = emitter.regs.types().to_vec();
                 bodies.push(EmittedBody {
                     method_def_id: Some(*def_id),
+                    file: file_of(*def_id),
                     instructions: emitter.instructions,
                     reg_count,
                     reg_types,
@@ -699,6 +706,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                 let reg_types = emitter.regs.types().to_vec();
                 bodies.push(EmittedBody {
                     method_def_id: Some(*def_id),
+                    file: file_of(*def_id),
                     instructions: emitter.instructions,
                     reg_count,
                     reg_types,
@@ -739,6 +747,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
 
         bodies.push(EmittedBody {
             method_def_id: None, // synthetic method — no source DefId
+            file: None,
             instructions,
             reg_count: 2, // r0 = self, r1 = TYPEOF result
             reg_types: vec![self_ty, type_ty],
@@ -754,7 +763,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
     // `lambda_exprs` was collected before named-body emission so every emitter
     // could use the same stable module-wide ordinal map.
 
-    for (i, lambda_expr) in lambda_exprs.iter().enumerate() {
+    for (i, (owner, lambda_expr)) in lambda_exprs.iter().enumerate() {
         let info = &lambda_infos[i];
 
         // Extract params and body from the Lambda node itself.
@@ -824,6 +833,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
         let reg_types = emitter.regs.types().to_vec();
         bodies.push(EmittedBody {
             method_def_id: None,
+            file: file_of(*owner),
             instructions: emitter.instructions,
             reg_count,
             reg_types,
@@ -838,24 +848,30 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
 }
 
 /// Walk the TypedAst in the same pre-order as `pre_scan_lambdas` and collect
-/// references to each Lambda expression node (not just the body).
+/// references to each Lambda expression node (not just the body), with the definition
+/// that contains it.
 fn collect_lambda_exprs_from_ast<'a>(
     typed_ast: &'a TypedAst,
     skipped_def_ids: &HashSet<DefId>,
-    out: &mut Vec<&'a TypedExpr>,
+    out: &mut Vec<(DefId, &'a TypedExpr)>,
 ) {
+    let mut collect = |owner: DefId, expr: &'a TypedExpr| {
+        let mut found = Vec::new();
+        collect_lambda_exprs_from_expr(expr, &mut found);
+        out.extend(found.into_iter().map(|lambda| (owner, lambda)));
+    };
     for decl in &typed_ast.decls {
         match decl {
             TypedDecl::Fn { def_id, body, .. } if !skipped_def_ids.contains(def_id) => {
-                collect_lambda_exprs_from_expr(body, out);
+                collect(*def_id, body);
             }
             TypedDecl::Impl { methods, .. } => {
-                for (_, body) in methods {
-                    collect_lambda_exprs_from_expr(body, out);
+                for (def_id, body) in methods {
+                    collect(*def_id, body);
                 }
             }
-            TypedDecl::Const { value, .. } | TypedDecl::Global { value, .. } => {
-                collect_lambda_exprs_from_expr(value, out);
+            TypedDecl::Const { def_id, value } | TypedDecl::Global { def_id, value } => {
+                collect(*def_id, value);
             }
             _ => {}
         }

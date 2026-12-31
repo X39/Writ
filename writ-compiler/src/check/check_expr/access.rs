@@ -647,7 +647,7 @@ pub(super) fn check_bracket_access(
                     .unwrap_or(false);
 
                 // Look up the component's type by searching for its DefId
-                let comp_def_id = ctx.def_map.get_visible(comp_name, Some(ctx.current_file));
+                let comp_def_id = ctx.def_map.find(comp_name, ctx.place());
                 let comp_ty = comp_def_id.and_then(|did| {
                     let entry = ctx.def_map.get_entry(did);
                     if matches!(entry.kind, DefKind::Component | DefKind::ExternComponent) {

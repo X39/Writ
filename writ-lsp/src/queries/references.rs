@@ -58,7 +58,8 @@ fn collect_refs_in_expr(
                 || def_map
                     .file_private
                     .values()
-                    .any(|privs| privs.get(name.as_str()).copied() == Some(target_def_id));
+                    .flat_map(|privs| privs.values())
+                    .any(|&id| id == target_def_id && def_map.get_entry(id).name == *name);
             if resolved {
                 refs.push(*span);
             }

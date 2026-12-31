@@ -116,7 +116,7 @@ version = "0.1.0"
     // File 1: defines a helper function
     fs::write(
         src_dir.join("helpers.writ"),
-        "fn add(a: int, b: int) -> int { a + b }\n",
+        "pub fn add(a: int, b: int) -> int { a + b }\n",
     )
     .unwrap();
 

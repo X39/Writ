@@ -48,30 +48,7 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
                 let def_id_of_ann = match annotation {
                     AstType::Named {
                         name: type_name, ..
-                    } => {
-                        // Try public FQN first (works for non-namespaced projects and
-                        // FQN type names already prefixed by the resolver).
-                        ctx.def_map
-                            .get(type_name)
-                            .or_else(|| {
-                                // Try namespace-prefixed FQN (required for namespaced projects
-                                // where the type_name is a simple identifier like `MyStruct`
-                                // but the DefMap stores it as `mymod::MyStruct`).
-                                if !ctx.current_namespace.is_empty() {
-                                    let fqn = format!("{}::{}", ctx.current_namespace, type_name);
-                                    ctx.def_map.get(&fqn)
-                                } else {
-                                    None
-                                }
-                            })
-                            .or_else(|| {
-                                // Try file-private definitions (struct/enum without `pub`).
-                                ctx.def_map
-                                    .file_private
-                                    .get(&ctx.current_file)
-                                    .and_then(|privs| privs.get(type_name.as_str()).copied())
-                            })
-                    }
+                    } => ctx.def_map.find(type_name, ctx.place()),
                     _ => None,
                 };
 

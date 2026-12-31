@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use writ_diagnostics::{Diagnostic, FileId};
 
 use crate::resolve::error::ResolutionError;
+use crate::resolve::prelude::is_prelude_name;
 
 /// A unique identifier for a definition, allocated from an arena.
 pub type DefId = id_arena::Id<DefEntry>;
@@ -21,7 +22,7 @@ pub struct DefMap {
     /// Public definitions indexed by fully-qualified name (e.g., "survival::Potion").
     /// For overloaded functions, stores the *first* overload; use `fn_overloads` for the full set.
     pub by_fqn: FxHashMap<String, DefId>,
-    /// Per-file private definitions indexed by simple name.
+    /// Per-file private definitions indexed by fully-qualified name.
     pub file_private: FxHashMap<FileId, FxHashMap<String, DefId>>,
     /// Namespace to list of public member DefIds.
     pub namespace_members: FxHashMap<String, Vec<DefId>>,
@@ -32,6 +33,69 @@ pub struct DefMap {
     /// Functions originating from `dlg` declarations, including injected
     /// dependency methods carrying the dialogue metadata flag.
     pub dialogue_defs: FxHashSet<DefId>,
+    /// What the `using` declarations of all files bring into scope.
+    pub imports: Vec<Import>,
+}
+
+/// A `using` declaration, or one variant of a `using Enum::*`.
+#[derive(Debug, Clone)]
+pub struct Import {
+    pub file: FileId,
+    /// The namespace whose code can use it, with everything nested in it.
+    pub namespace: String,
+    /// The new name. Without one, all public names of the target are in scope.
+    pub alias: Option<String>,
+    /// The full name of a definition, a namespace or a variant.
+    pub target: String,
+    pub is_variant: bool,
+    pub span: SimpleSpan,
+}
+
+impl Import {
+    /// The full name that a name in the source stands for through this declaration.
+    fn full_name(&self, name: &str) -> Option<String> {
+        let Some(alias) = &self.alias else {
+            return Some(format!("{}::{name}", self.target));
+        };
+        let rest = name.strip_prefix(alias.as_str())?;
+        (rest.is_empty() || rest.starts_with("::")).then(|| format!("{}{rest}", self.target))
+    }
+}
+
+/// A place in the source. Its file and namespace decide what a name means there.
+#[derive(Debug, Clone, Copy)]
+pub struct Place<'a> {
+    pub file: FileId,
+    pub namespace: &'a str,
+}
+
+impl<'a> Place<'a> {
+    /// The namespace of the place and those around it, from the inside out.
+    fn namespaces(self) -> impl Iterator<Item = &'a str> {
+        std::iter::successors(Some(self.namespace), |inner| {
+            let outer = inner.rsplit_once("::").map_or("", |(outer, _)| outer);
+            (!inner.is_empty()).then_some(outer)
+        })
+    }
+}
+
+/// What a name means at a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    Nothing,
+    /// The definition, and the import that it came through.
+    One(DefId, Option<usize>),
+    /// Imports that bring different definitions of this name.
+    Several(Vec<DefId>),
+}
+
+/// The full name of a definition in a namespace.
+pub fn full_name(namespace: &str, name: &str) -> String {
+    if namespace.is_empty() {
+        name.to_string()
+    } else {
+        format!("{namespace}::{name}")
+    }
 }
 
 impl DefMap {
@@ -45,6 +109,7 @@ impl DefMap {
             impl_blocks: Vec::new(),
             fn_overloads: FxHashMap::default(),
             dialogue_defs: FxHashSet::default(),
+            imports: Vec::new(),
         }
     }
 
@@ -52,7 +117,7 @@ impl DefMap {
     ///
     /// - For `Pub` visibility: inserts into `by_fqn` by FQN. If duplicate, emits E0001 diagnostic
     ///   (unless both are functions, in which case they form an overload set).
-    /// - For `Private` visibility: inserts into `file_private` by simple name.
+    /// - For `Private` visibility: inserts into `file_private` by FQN.
     /// - Impl blocks are also pushed onto `impl_blocks`.
     pub fn insert(
         &mut self,
@@ -116,13 +181,13 @@ impl DefMap {
             DefVis::Private => {
                 if is_fn {
                     // For private functions, also support overloading via fn_overloads.
-                    // file_private stores one DefId per name; overloads go in fn_overloads.
+                    // file_private stores one DefId per FQN; overloads go in fn_overloads.
                     let privates = self.file_private.entry(entry.file_id).or_default();
-                    if let Some(&existing_id) = privates.get(&entry.name) {
+                    if let Some(&existing_id) = privates.get(&fqn) {
                         let existing = &self.arena[existing_id];
                         if matches!(existing.kind, DefKind::Fn | DefKind::ExternFn) {
                             // Private function overload
-                            let key = format!("{}@{}", entry.name, entry.file_id.0);
+                            let key = format!("{fqn}@{}", entry.file_id.0);
                             let overloads = self
                                 .fn_overloads
                                 .entry(key)
@@ -130,13 +195,13 @@ impl DefMap {
                             overloads.push(id);
                         }
                     } else {
-                        privates.insert(entry.name.clone(), id);
+                        privates.insert(fqn, id);
                     }
                 } else {
                     self.file_private
                         .entry(entry.file_id)
                         .or_default()
-                        .insert(entry.name.clone(), id);
+                        .insert(fqn, id);
                 }
             }
         }
@@ -149,20 +214,80 @@ impl DefMap {
         self.by_fqn.get(fqn).copied()
     }
 
-    /// Look up a definition as the code of one file sees it: a public one, then one of
-    /// the prelude, then one that is private to the file (if the file is known).
-    pub fn get_visible(&self, name: &str, file_id: Option<FileId>) -> Option<DefId> {
-        use crate::resolve::prelude::{PRELUDE_CONTRACT_NAMES, PRELUDE_TYPE_NAMES};
+    /// The definition with this full name, if the file can use it.
+    pub fn declared(&self, fqn: &str, file: FileId) -> Option<DefId> {
+        let private = || self.file_private.get(&file)?.get(fqn).copied();
+        self.get(fqn).or_else(private)
+    }
 
-        if let Some(def_id) = self.get(name) {
-            return Some(def_id);
+    /// Look up a name, which can be a path, as the code at a place sees it.
+    ///
+    /// The namespace of the place comes first, then what is imported there, then the
+    /// namespaces around it, and the prelude at last. A leading `::` starts at the root.
+    pub fn look_up(&self, name: &str, place: Place<'_>) -> Found {
+        if let Some(fqn) = name.strip_prefix("::") {
+            let found = self.declared(fqn, place.file);
+            return found.map_or(Found::Nothing, |def_id| Found::One(def_id, None));
         }
-        if (PRELUDE_TYPE_NAMES.contains(&name) || PRELUDE_CONTRACT_NAMES.contains(&name))
-            && let Some(def_id) = self.get(&format!("writ::{name}"))
-        {
-            return Some(def_id);
+        for namespace in place.namespaces() {
+            if let Some(def_id) = self.declared(&full_name(namespace, name), place.file) {
+                return Found::One(def_id, None);
+            }
+            let mut found: Vec<(DefId, usize)> = Vec::new();
+            for (at, import) in self.imports_of(place.file, namespace) {
+                let fqn = import.full_name(name);
+                let Some(def_id) = fqn.and_then(|fqn| self.declared(&fqn, place.file)) else {
+                    continue;
+                };
+                if found.iter().all(|(other, _)| *other != def_id) {
+                    found.push((def_id, at));
+                }
+            }
+            match found[..] {
+                [] => {}
+                [(def_id, at)] => return Found::One(def_id, Some(at)),
+                _ => return Found::Several(found.into_iter().map(|(def_id, _)| def_id).collect()),
+            }
         }
-        self.file_private.get(&file_id?)?.get(name).copied()
+        let prelude = is_prelude_name(name).then(|| self.get(&format!("writ::{name}")));
+        prelude
+            .flatten()
+            .map_or(Found::Nothing, |def_id| Found::One(def_id, None))
+    }
+
+    /// Like `look_up`, for a name that was checked before: the first definition.
+    pub fn find(&self, name: &str, place: Place<'_>) -> Option<DefId> {
+        match self.look_up(name, place) {
+            Found::Nothing => None,
+            Found::One(def_id, _) => Some(def_id),
+            Found::Several(found) => found.first().copied(),
+        }
+    }
+
+    /// The full name of the variant that `using Enum::*` gives this name.
+    pub fn imported_variant(&self, name: &str, place: Place<'_>) -> Option<&str> {
+        place.namespaces().find_map(|namespace| {
+            let mut imports = self.imports_of(place.file, namespace);
+            let found = imports
+                .find(|(_, import)| import.is_variant && import.alias.as_deref() == Some(name));
+            found.map(|(_, import)| import.target.as_str())
+        })
+    }
+
+    fn imports_of(&self, file: FileId, namespace: &str) -> impl Iterator<Item = (usize, &Import)> {
+        let imports = self.imports.iter().enumerate();
+        imports.filter(move |(_, one)| one.file == file && one.namespace == namespace)
+    }
+
+    /// All functions that share the name of this one, with itself.
+    pub fn overloads(&self, def_id: DefId) -> Vec<DefId> {
+        let entry = self.get_entry(def_id);
+        let mut key = entry.full_name();
+        if entry.vis == DefVis::Private {
+            key = format!("{key}@{}", entry.file_id.0);
+        }
+        let found = self.fn_overloads.get(&key).cloned();
+        found.unwrap_or_else(|| vec![def_id])
     }
 
     /// Look up one public or private function overload by declaration identity.
@@ -172,7 +297,6 @@ impl DefMap {
         &self,
         fqn: &str,
         file_id: FileId,
-        name: &str,
         name_span: SimpleSpan,
     ) -> Option<DefId> {
         if let Some(overloads) = self.fn_overloads.get(fqn) {
@@ -187,7 +311,7 @@ impl DefMap {
                 return Some(id);
             }
         }
-        self.get_private_fn_candidates(file_id, name)
+        self.get_private_fn_candidates(file_id, fqn)
             .into_iter()
             .find(|id| self.arena[*id].file_id == file_id && self.arena[*id].name_span == name_span)
     }
@@ -210,7 +334,7 @@ impl DefMap {
         }
     }
 
-    /// Get all private function candidates for a given name in a file.
+    /// Get all private function candidates for a given FQN in a file.
     pub fn get_private_fn_candidates(&self, file_id: FileId, name: &str) -> Vec<DefId> {
         let key = format!("{}@{}", name, file_id.0);
         if let Some(overloads) = self.fn_overloads.get(&key) {
@@ -262,6 +386,21 @@ pub struct DefEntry {
     pub generics: Vec<String>,
     /// The span of the entire definition.
     pub span: SimpleSpan,
+}
+
+impl DefEntry {
+    /// The fully-qualified name.
+    pub fn full_name(&self) -> String {
+        full_name(&self.namespace, &self.name)
+    }
+
+    /// The place of this definition, for the names inside it.
+    pub fn place(&self) -> Place<'_> {
+        Place {
+            file: self.file_id,
+            namespace: &self.namespace,
+        }
+    }
 }
 
 /// The kind of a top-level definition.

@@ -22,7 +22,7 @@ use writ_diagnostics::{Diagnostic, FileId, code};
 
 // Re-export the public resolve functions so callers who import from `check::env`
 // continue to work without changes.
-pub use super::env_build::{resolve_ast_type, resolve_ast_type_with_file};
+pub use super::env_build::{resolve_ast_type, resolve_ast_type_at};
 
 /// Function signature.
 #[derive(Debug, Clone)]
@@ -264,12 +264,12 @@ impl TypeEnv {
                 DefKind::Const => {
                     if let Some(const_decl) = env_build::find_const_decl(asts, entry) {
                         let generic_map = FxHashMap::default();
-                        let ty = env_build::resolve_ast_type_with_file(
+                        let ty = env_build::resolve_ast_type_at(
                             &const_decl.ty,
                             &resolved.def_map,
                             interner,
                             &generic_map,
-                            entry.file_id,
+                            entry.place(),
                         );
                         env.const_types.insert(def_id, ty);
                     }
@@ -277,12 +277,12 @@ impl TypeEnv {
                 DefKind::Global => {
                     if let Some(global_decl) = env_build::find_global_decl(asts, entry) {
                         let generic_map = FxHashMap::default();
-                        let ty = env_build::resolve_ast_type_with_file(
+                        let ty = env_build::resolve_ast_type_at(
                             &global_decl.ty,
                             &resolved.def_map,
                             interner,
                             &generic_map,
-                            entry.file_id,
+                            entry.place(),
                         );
                         env.global_types.insert(def_id, (ty, true));
                     }
@@ -324,11 +324,10 @@ impl TypeEnv {
         // If none found, emit E0009. If found, record in fallback_for_conditional.
         let mut diags = diags;
         {
-            // Collect (cond_def_id, cond_name, entry_name, entry_namespace, entry_file_id, entry_name_span, sig)
+            // Collect (cond_def_id, cond_name, entry_name, entry_file_id, entry_name_span, sig)
             // We collect first to avoid borrow conflicts.
             let conditional_entries: Vec<(
                 DefId,
-                String,
                 String,
                 String,
                 FileId,
@@ -342,50 +341,16 @@ impl TypeEnv {
                         def_id,
                         cond_name.clone(),
                         entry.name.clone(),
-                        entry.namespace.clone(),
                         entry.file_id,
                         entry.name_span,
                     )
                 })
                 .collect();
 
-            for (
-                cond_def_id,
-                cond_name,
-                entry_name,
-                entry_namespace,
-                entry_file_id,
-                entry_name_span,
-            ) in conditional_entries
+            for (cond_def_id, cond_name, entry_name, entry_file_id, entry_name_span) in
+                conditional_entries
             {
-                // Get the overload set for this function's FQN.
-                let fqn = if entry_namespace.is_empty() {
-                    entry_name.clone()
-                } else {
-                    format!("{}::{}", entry_namespace, entry_name)
-                };
-
-                let all_overloads: Vec<DefId> =
-                    if let Some(overloads) = resolved.def_map.fn_overloads.get(&fqn) {
-                        overloads.clone()
-                    } else if let Some(&single_id) = resolved.def_map.by_fqn.get(&fqn) {
-                        vec![single_id]
-                    } else {
-                        // Private fn: check file_private
-                        let mut found = vec![];
-                        if let Some(privs) = resolved.def_map.file_private.get(&entry_file_id) {
-                            if let Some(&id) = privs.get(&entry_name) {
-                                found.push(id);
-                            }
-                        }
-                        // Also check private overloads by file_private_overloads if available
-                        // (fall back to private_fn_overloads key format)
-                        let priv_key = format!("{}@{}", entry_name, entry_file_id.0);
-                        if let Some(overloads) = resolved.def_map.fn_overloads.get(&priv_key) {
-                            found = overloads.clone();
-                        }
-                        found
-                    };
+                let all_overloads = resolved.def_map.overloads(cond_def_id);
 
                 // Get the conditional fn's signature.
                 let cond_sig = match env.fn_sigs.get(&cond_def_id) {

@@ -307,7 +307,7 @@ pub struct PublicPotion { pub name: string }
 
     // Private def IS in file_private
     let file_privates = def_map.file_private.get(&FileId(0)).unwrap();
-    assert!(file_privates.contains_key("PrivateHelper"));
+    assert!(file_privates.contains_key("survival::PrivateHelper"));
 }
 
 // =========================================================

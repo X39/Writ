@@ -14,7 +14,7 @@ use crate::ast::decl::{AstDecl, AstFnParam, AstParam};
 use crate::ast::expr::AstExpr;
 use crate::check::ir::{TypedAst, TypedDecl};
 use crate::check::ty::TyInterner;
-use crate::resolve::def_map::{DefId, DefKind, DefMap, DefVis};
+use crate::resolve::def_map::{DefId, DefKind, DefMap, DefVis, Place};
 
 use crate::emit::metadata::{MetadataToken, TableId};
 use crate::emit::module_builder::{MethodDefHandle, ModuleBuilder, TypeDefHandle};
@@ -203,7 +203,7 @@ pub(super) fn collect_attribute_decl_defs(
             if *fid != entry.file_id {
                 continue;
             }
-            for d in &ast.items {
+            for d in ast.decls() {
                 if let AstDecl::Attribute(a) = d {
                     if a.name == entry.name && a.name_span == entry.name_span {
                         for param in &a.params {
@@ -329,7 +329,7 @@ pub(super) fn collect_component_slots(
                 for slot in &entity_decl.component_slots {
                     // Resolve component name to DefId.
                     let comp_token = def_map
-                        .get_visible(&slot.component, Some(entry.file_id))
+                        .find(&slot.component, entry.place())
                         .and_then(|comp_id| {
                             typedef_handles
                                 .get(&comp_id)
@@ -348,17 +348,17 @@ pub(super) fn collect_component_slots(
 // Type signature encoding helpers
 // =============================================================================
 
-/// The names that the code of one file can use for types and contracts.
+/// The names that the code at one place can use for types and contracts.
 #[derive(Clone, Copy)]
 pub(super) struct Names<'a> {
     pub def_map: &'a DefMap,
-    pub file: FileId,
+    pub place: Place<'a>,
 }
 
 impl Names<'_> {
-    /// The definition that a bare name means in this file.
+    /// The definition that a name means at this place.
     pub fn get(self, name: &str) -> Option<DefId> {
-        self.def_map.get_visible(name, Some(self.file))
+        self.def_map.find(name, self.place)
     }
 }
 
@@ -569,39 +569,9 @@ fn resolve_named_type_definition<'a>(
     name: &str,
     names: Names<'a>,
 ) -> Option<(DefId, &'a crate::resolve::def_map::DefEntry)> {
-    let rooted = name.starts_with("::");
-    let normalized = name.strip_prefix("::").unwrap_or(name);
-
-    // Qualified names (including explicit root names) must resolve exactly. Falling
-    // back to a short name here could silently bind `a::Thing` to `b::Thing`.
-    if rooted || normalized.contains("::") {
-        let def_id = names.def_map.get(normalized)?;
-        let entry = names.def_map.get_entry(def_id);
-        return is_type_definition(entry.kind).then_some((def_id, entry));
-    }
-
-    // Mirror the checker's lookup before considering short-name matches in other
-    // namespaces. A user-defined root `Box`, for example, must win even when the
-    // runtime also provides `writ::Box`, and a type private to this file must win
-    // over one of the same name in another file.
-    if let Some(def_id) = names.get(normalized) {
-        let entry = names.def_map.get_entry(def_id);
-        return is_type_definition(entry.kind).then_some((def_id, entry));
-    }
-
-    // The AST retains an unqualified spelling rather than its resolved DefId. A
-    // short-name fallback is therefore safe only when exactly one type definition
-    // has that spelling across all namespaces.
-    let mut matches = names
-        .def_map
-        .arena
-        .iter()
-        .filter(|(_, entry)| entry.name == normalized && is_type_definition(entry.kind));
-    let candidate = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    Some(candidate)
+    let def_id = names.get(name)?;
+    let entry = names.def_map.get_entry(def_id);
+    is_type_definition(entry.kind).then_some((def_id, entry))
 }
 
 fn is_type_definition(kind: DefKind) -> bool {
@@ -780,7 +750,10 @@ mod tests {
     fn names(def_map: &DefMap) -> Names<'_> {
         Names {
             def_map,
-            file: FileId(0),
+            place: Place {
+                file: FileId(0),
+                namespace: "",
+            },
         }
     }
 
@@ -872,7 +845,7 @@ mod tests {
             context: (),
         };
         let ast_type = crate::ast::types::AstType::Generic {
-            name: "Crate".to_string(),
+            name: "collections::Crate".to_string(),
             args: vec![crate::ast::types::AstType::Named {
                 name: "int".to_string(),
                 span,

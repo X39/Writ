@@ -45,7 +45,7 @@ pub(super) fn collect_contract(
     let entry = def_map.get_entry(def_id);
     let names = Names {
         def_map,
-        file: entry.file_id,
+        place: entry.place(),
     };
 
     let contract_handle = builder.add_contract_def(&entry.name, &entry.namespace, Some(def_id));
@@ -92,7 +92,7 @@ pub(super) fn collect_impl(
     let entry = def_map.get_entry(impl_def_id);
     let names = Names {
         def_map,
-        file: entry.file_id,
+        place: entry.place(),
     };
 
     // Find matching AST impl decl.
@@ -422,7 +422,7 @@ pub(super) fn collect_extern_component(
     let entry = def_map.get_entry(def_id);
     let names = Names {
         def_map,
-        file: entry.file_id,
+        place: entry.place(),
     };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 

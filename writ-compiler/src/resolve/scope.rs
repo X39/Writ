@@ -1,32 +1,18 @@
 //! Scope chain for name resolution.
 //!
 //! The ScopeChain implements layered name lookup during Pass 2 resolution.
-//! Lookup order: generics -> primitives -> prelude -> current namespace -> usings -> root -> fail.
+//! Lookup order: generics -> primitives -> prelude -> definitions (see `DefMap::look_up`).
 
-use std::cell::Cell;
+use std::cell::RefCell;
 
 use chumsky::span::SimpleSpan;
+use rustc_hash::FxHashSet;
 use writ_diagnostics::{Diagnostic, FileId};
 
-use crate::resolve::def_map::{DefId, DefKind, DefMap, DefVis};
+use crate::resolve::def_map::{DefId, DefMap, Found, Place};
 use crate::resolve::error::ResolutionError;
 use crate::resolve::ir::PrimitiveTag;
 use crate::resolve::prelude;
-
-/// A using import entry.
-#[derive(Debug)]
-pub struct UsingEntry {
-    /// Local name (alias or terminal path segment).
-    pub alias: String,
-    /// Target namespace for namespace imports (e.g., "survival").
-    pub target_ns: Option<String>,
-    /// Target FQN for specific imports (e.g., "survival::HealthPotion").
-    pub target_fqn: Option<String>,
-    /// Span of the using declaration.
-    pub span: SimpleSpan,
-    /// Whether this import was used (for W0001 detection).
-    pub used: Cell<bool>,
-}
 
 /// A scope layer in the scope chain.
 #[derive(Debug, Clone)]
@@ -53,8 +39,6 @@ pub enum LookupResult {
     NotFound,
     /// Ambiguous (multiple candidates).
     Ambiguous(Vec<(DefId, String)>),
-    /// Visibility violation.
-    VisibilityError(DefId),
 }
 
 /// The scope chain for resolving names during Pass 2.
@@ -65,8 +49,8 @@ pub struct ScopeChain<'def> {
     pub current_file: FileId,
     /// The current namespace (e.g., "survival::combat").
     pub current_ns: String,
-    /// Active using imports.
-    pub active_usings: Vec<UsingEntry>,
+    /// The imports of the `DefMap` that were used, for W0001.
+    used_imports: RefCell<FxHashSet<usize>>,
     /// Stack of scope layers.
     pub layers: Vec<ScopeLayer>,
     /// Current self type (inside impl/entity method).
@@ -80,7 +64,7 @@ impl<'def> ScopeChain<'def> {
             def_map,
             current_file,
             current_ns,
-            active_usings: Vec::new(),
+            used_imports: RefCell::default(),
             layers: Vec::new(),
             self_type: None,
         }
@@ -121,161 +105,25 @@ impl<'def> ScopeChain<'def> {
             return LookupResult::PreludeContract(name.to_string());
         }
 
-        // 4. Check current namespace (FQN)
-        if !self.current_ns.is_empty() {
-            let fqn = format!("{}::{name}", self.current_ns);
-            if let Some(def_id) = self.def_map.get(&fqn) {
-                let entry = self.def_map.get_entry(def_id);
-                if entry.vis == DefVis::Private && entry.file_id != self.current_file {
-                    return LookupResult::VisibilityError(def_id);
-                }
-                return LookupResult::Def(def_id);
+        // 4. Definitions: of the namespaces around, or imported
+        match self.def_map.look_up(name, self.place()) {
+            Found::Nothing => LookupResult::NotFound,
+            Found::One(def_id, import) => {
+                self.used_imports.borrow_mut().extend(import);
+                LookupResult::Def(def_id)
+            }
+            Found::Several(found) => {
+                let named = |def_id| (def_id, self.def_map.get_entry(def_id).full_name());
+                LookupResult::Ambiguous(found.into_iter().map(named).collect())
             }
         }
-
-        // 4b. Check file-private in current file
-        if let Some(privates) = self.def_map.file_private.get(&self.current_file)
-            && let Some(&def_id) = privates.get(name)
-        {
-            return LookupResult::Def(def_id);
-        }
-
-        // 5. Check using imports
-        let mut using_matches: Vec<(DefId, String)> = Vec::new();
-        for entry in &self.active_usings {
-            if let Some(ref target_fqn) = entry.target_fqn {
-                // Specific import: using survival::HealthPotion; or glob-expanded variant
-                if entry.alias == name {
-                    // First try direct FQN lookup (most definitions)
-                    let resolved_id = if let Some(def_id) = self.def_map.get(target_fqn) {
-                        let def = self.def_map.get_entry(def_id);
-                        if def.vis == DefVis::Private && def.file_id != self.current_file {
-                            None // Skip private defs
-                        } else {
-                            Some((def_id, target_fqn.clone()))
-                        }
-                    } else {
-                        // Fallback: try as a qualified path (handles enum variants like Status::Active
-                        // which resolve to the enum DefId via resolve_qualified_path)
-                        let segments: Vec<String> =
-                            target_fqn.split("::").map(|s| s.to_string()).collect();
-                        match self.resolve_qualified_path(&segments) {
-                            LookupResult::Def(def_id) => {
-                                let def = self.def_map.get_entry(def_id);
-                                if def.vis == DefVis::Private && def.file_id != self.current_file {
-                                    None
-                                } else {
-                                    Some((def_id, target_fqn.clone()))
-                                }
-                            }
-                            _ => None,
-                        }
-                    };
-                    if let Some((def_id, fqn)) = resolved_id {
-                        entry.used.set(true);
-                        using_matches.push((def_id, fqn));
-                    }
-                }
-            } else if let Some(ref target_ns) = entry.target_ns {
-                // Namespace import: using survival;
-                let fqn = format!("{target_ns}::{name}");
-                if let Some(def_id) = self.def_map.get(&fqn) {
-                    let def = self.def_map.get_entry(def_id);
-                    if def.vis == DefVis::Private && def.file_id != self.current_file {
-                        continue;
-                    }
-                    entry.used.set(true);
-                    using_matches.push((def_id, fqn));
-                }
-            }
-        }
-
-        match using_matches.len() {
-            0 => {}
-            1 => return LookupResult::Def(using_matches[0].0),
-            _ => return LookupResult::Ambiguous(using_matches),
-        }
-
-        // 6. Check root namespace
-        if let Some(def_id) = self.def_map.get(name) {
-            let entry = self.def_map.get_entry(def_id);
-            if entry.vis == DefVis::Private && entry.file_id != self.current_file {
-                return LookupResult::VisibilityError(def_id);
-            }
-            return LookupResult::Def(def_id);
-        }
-
-        // 7. Not found
-        LookupResult::NotFound
     }
 
-    /// Resolve a qualified path like `survival::HealthPotion` or `::root::Name`.
-    pub fn resolve_qualified_path(&self, segments: &[String]) -> LookupResult {
-        if segments.is_empty() {
-            return LookupResult::NotFound;
+    fn place(&self) -> Place<'_> {
+        Place {
+            file: self.current_file,
+            namespace: &self.current_ns,
         }
-
-        // Handle root-anchored path (first segment is empty string from `::`)
-        let (segments, _root_anchored) = if segments.first().map(|s| s.is_empty()).unwrap_or(false)
-        {
-            (&segments[1..], true)
-        } else {
-            (segments, false)
-        };
-
-        if segments.is_empty() {
-            return LookupResult::NotFound;
-        }
-
-        // Try as full FQN
-        let fqn = segments.join("::");
-        if let Some(def_id) = self.def_map.get(&fqn) {
-            let entry = self.def_map.get_entry(def_id);
-            if entry.vis == DefVis::Private && entry.file_id != self.current_file {
-                return LookupResult::VisibilityError(def_id);
-            }
-            return LookupResult::Def(def_id);
-        }
-
-        // Try prefix as namespace + terminal as name
-        if segments.len() >= 2 {
-            let ns = segments[..segments.len() - 1].join("::");
-            let terminal = &segments[segments.len() - 1];
-
-            // Check if this is an enum variant path (e.g., Direction::North)
-            if let Some(enum_id) = self.def_map.get(&ns) {
-                let entry = self.def_map.get_entry(enum_id);
-                if entry.kind == DefKind::Enum {
-                    // Enum variant access -- return the enum DefId
-                    // (variant validation happens in type checking)
-                    return LookupResult::Def(enum_id);
-                }
-            }
-
-            // Try with current namespace prefix
-            if !self.current_ns.is_empty() {
-                let fqn_with_ns = format!("{}::{}", self.current_ns, fqn);
-                if let Some(def_id) = self.def_map.get(&fqn_with_ns) {
-                    let entry = self.def_map.get_entry(def_id);
-                    if entry.vis == DefVis::Private && entry.file_id != self.current_file {
-                        return LookupResult::VisibilityError(def_id);
-                    }
-                    return LookupResult::Def(def_id);
-                }
-            }
-
-            // Try prefix as a namespace, terminal as the name
-            let fqn_candidate = format!("{ns}::{terminal}");
-            if let Some(def_id) = self.def_map.get(&fqn_candidate) {
-                let entry = self.def_map.get_entry(def_id);
-                if entry.vis == DefVis::Private && entry.file_id != self.current_file {
-                    return LookupResult::VisibilityError(def_id);
-                }
-                return LookupResult::Def(def_id);
-            }
-        }
-
-        LookupResult::NotFound
     }
 
     /// Collect all visible names in the current scope (for fuzzy suggestion).
@@ -300,8 +148,8 @@ impl<'def> ScopeChain<'def> {
 
         // File-private names
         if let Some(privates) = self.def_map.file_private.get(&self.current_file) {
-            for name in privates.keys() {
-                names.push(name.clone());
+            for &def_id in privates.values() {
+                names.push(self.def_map.get_entry(def_id).name.clone());
             }
         }
 
@@ -312,16 +160,21 @@ impl<'def> ScopeChain<'def> {
             }
         }
 
-        // Using imports
-        for entry in &self.active_usings {
-            if let Some(ref target_ns) = entry.target_ns {
-                for def_id in self.def_map.pub_members_of(target_ns) {
-                    let entry = self.def_map.get_entry(*def_id);
-                    names.push(entry.name.clone());
-                }
+        // Imports
+        for import in &self.def_map.imports {
+            if import.file != self.current_file {
+                continue;
             }
-            if entry.target_fqn.is_some() {
-                names.push(entry.alias.clone());
+            match &import.alias {
+                Some(alias) => names.push(alias.clone()),
+                None => {
+                    let members = self.def_map.pub_members_of(&import.target);
+                    names.extend(
+                        members
+                            .iter()
+                            .map(|id| self.def_map.get_entry(*id).name.clone()),
+                    );
+                }
             }
         }
 
@@ -332,12 +185,15 @@ impl<'def> ScopeChain<'def> {
 
     /// Emit W0001 warnings for unused imports.
     pub fn emit_unused_import_warnings(&self, diags: &mut Vec<Diagnostic>) {
-        for entry in &self.active_usings {
-            if !entry.used.get() {
+        for (at, import) in self.def_map.imports.iter().enumerate() {
+            let unused = !import.is_variant && !self.used_imports.borrow().contains(&at);
+            if import.file == self.current_file && unused {
+                let last = import.target.rsplit("::").next();
+                let alias = import.alias.as_deref().or(last).unwrap_or_default();
                 diags.push(
                     ResolutionError::UnusedImport {
-                        alias: entry.alias.clone(),
-                        span: entry.span,
+                        alias: alias.to_string(),
+                        span: import.span,
                         file: self.current_file,
                     }
                     .into(),

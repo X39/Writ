@@ -16,7 +16,8 @@ use rustc_hash::FxHashMap;
 
 use crate::ast::expr::{AstExpr, PostfixOp, PrefixOp};
 use crate::ast::stmt::AstStmt;
-use crate::resolve::def_map::{DefId, DefKind, DefMap};
+use crate::resolve::def_map::{DefId, DefKind, DefMap, Found, Place};
+use crate::resolve::error::ResolutionError;
 
 use super::env::{LocalEnv, TypeEnv};
 use super::error::TypeError;
@@ -89,13 +90,46 @@ impl CheckCtx<'_> {
     /// Resolve an annotation using the active declaration's generic scope.
     pub fn resolve_ast_type(&mut self, ty: &crate::ast::types::AstType) -> Ty {
         let generics = self.current_generics.clone();
-        super::env::resolve_ast_type_with_file(
+        super::env::resolve_ast_type_at(
             ty,
             self.def_map,
             &mut self.interner,
             &generics,
-            self.current_file,
+            Place {
+                file: self.current_file,
+                namespace: &self.current_namespace,
+            },
         )
+    }
+
+    /// The place of the code that is being checked, for the names in it.
+    pub fn place(&self) -> Place<'_> {
+        Place {
+            file: self.current_file,
+            namespace: &self.current_namespace,
+        }
+    }
+
+    /// Look up a name or path. It is an error if imports bring more than one meaning.
+    pub fn definition(&mut self, name: &str, span: SimpleSpan) -> Option<DefId> {
+        match self.def_map.look_up(name, self.place()) {
+            Found::Nothing => None,
+            Found::One(def_id, _) => Some(def_id),
+            Found::Several(found) => {
+                let candidates = found.iter().map(|&def_id| {
+                    let entry = self.def_map.get_entry(def_id);
+                    (entry.file_id, entry.name_span, entry.full_name())
+                });
+                let error = ResolutionError::AmbiguousName {
+                    name: name.to_string(),
+                    file: self.current_file,
+                    span,
+                    candidates: candidates.collect(),
+                };
+                self.diags.push(error.into());
+                found.first().copied()
+            }
+        }
     }
 
     /// Check the language's directional assignment relation and emit a focused
@@ -538,13 +572,7 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
             let static_ty = match inner_expr.as_ref() {
                 AstExpr::Ident { name, .. } => {
                     // Attempt to resolve the name as a type definition.
-                    let visible = ctx.def_map.get_visible(name, Some(ctx.current_file));
-                    let def_id = visible.or_else(|| {
-                        ctx.def_map
-                            .file_private
-                            .values()
-                            .find_map(|m| m.get(name.as_str()).copied())
-                    });
+                    let def_id = ctx.def_map.find(name, ctx.place());
                     if let Some(did) = def_id {
                         let entry = ctx.def_map.get_entry(did);
                         match entry.kind {
@@ -836,61 +864,14 @@ pub(super) fn find_fn_def_id(ctx: &CheckCtx, name: &str) -> Option<DefId> {
 /// Conditional fn DefIds are filtered out so the checker always resolves calls
 /// to the non-conditional fallback (COND-04: args still type-check when call is elided).
 pub(super) fn find_fn_candidates(ctx: &CheckCtx, name: &str) -> Vec<DefId> {
-    // Check by simple name in by_fqn / fn_overloads
-    let candidates = ctx.def_map.get_fn_candidates(name);
-    let fn_candidates: Vec<DefId> = candidates
-        .into_iter()
-        .filter(|&id| {
-            let entry = ctx.def_map.get_entry(id);
-            matches!(entry.kind, DefKind::Fn | DefKind::ExternFn)
-        })
-        .filter(|id| !ctx.type_env.conditional_fns.contains_key(id))
-        .collect();
-    if !fn_candidates.is_empty() {
-        return fn_candidates;
-    }
-
-    // Check file-private (including overloads), first those of this file.
-    let mut files: Vec<_> = ctx.def_map.file_private.keys().copied().collect();
-    files.sort_by_key(|file_id| (*file_id != ctx.current_file, file_id.0));
-    for file_id in files {
-        let candidates = ctx.def_map.get_private_fn_candidates(file_id, name);
-        let fn_candidates: Vec<DefId> = candidates
-            .into_iter()
-            .filter(|&id| {
-                let entry = ctx.def_map.get_entry(id);
-                matches!(entry.kind, DefKind::Fn | DefKind::ExternFn)
-            })
-            .filter(|id| !ctx.type_env.conditional_fns.contains_key(id))
-            .collect();
-        if !fn_candidates.is_empty() {
-            return fn_candidates;
-        }
-    }
-
-    // Check all FQN entries that end with this name
-    let suffix = format!("::{}", name);
-    for (fqn, &def_id) in &ctx.def_map.by_fqn {
-        if fqn.ends_with(&suffix) || fqn == name {
-            let entry = ctx.def_map.get_entry(def_id);
-            if matches!(entry.kind, DefKind::Fn | DefKind::ExternFn) {
-                // Check for overloads on this FQN
-                if let Some(overloads) = ctx.def_map.fn_overloads.get(fqn.as_str()) {
-                    let filtered: Vec<DefId> = overloads
-                        .iter()
-                        .copied()
-                        .filter(|id| !ctx.type_env.conditional_fns.contains_key(id))
-                        .collect();
-                    return filtered;
-                }
-                // Single fn: skip if it is a conditional fn
-                if ctx.type_env.conditional_fns.contains_key(&def_id) {
-                    continue;
-                }
-                return vec![def_id];
-            }
-        }
-    }
-
-    vec![]
+    let Some(def_id) = ctx.def_map.find(name, ctx.place()) else {
+        return Vec::new();
+    };
+    let mut found = ctx.def_map.overloads(def_id);
+    found.retain(|def_id| {
+        let kind = ctx.def_map.get_entry(*def_id).kind;
+        matches!(kind, DefKind::Fn | DefKind::ExternFn)
+            && !ctx.type_env.conditional_fns.contains_key(def_id)
+    });
+    found
 }

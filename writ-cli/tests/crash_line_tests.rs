@@ -26,7 +26,11 @@ pub fn deferred() {
 ";
 
 fn lines(function: &str) -> Vec<(String, u32)> {
-    let mut runtime = common::load(&[SOURCE]);
+    lines_in(&[SOURCE], function)
+}
+
+fn lines_in(sources: &[&str], function: &str) -> Vec<(String, u32)> {
+    let mut runtime = common::load(sources);
     let method = runtime.find_method(function).unwrap();
     let crash = runtime.call_sync(method, vec![]).unwrap_err();
     let frames = crash.stack_trace.into_iter();
@@ -53,4 +57,29 @@ fn a_crash_at_the_first_instruction_names_its_line() {
     let method = runtime.find_method("main").unwrap();
     let crash = runtime.call_sync(method, vec![Value::Void]).unwrap_err();
     assert_eq!(crash.stack_trace[0].line, 2);
+}
+
+#[test]
+fn lines_are_those_of_the_own_file() {
+    let first = "pub fn a() {}\n\n\n\n\n\n";
+    let second = "\n\npub fn main() -> int {
+    let divide = fn(n: int) -> int {
+        1 / n
+    };
+    return divide(0);
+}
+pub fn direct(n: int) -> int {
+
+    1 / n
+}
+pub fn indirect() -> int {
+    direct(0)
+}
+";
+    let of = |function| {
+        let lines = lines_in(&[first, second], function).into_iter();
+        lines.map(|(_, line)| line).collect::<Vec<_>>()
+    };
+    assert_eq!(of("indirect"), [11, 14]);
+    assert_eq!(of("main"), [5, 7]);
 }

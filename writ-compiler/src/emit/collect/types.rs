@@ -26,7 +26,7 @@ pub(super) fn collect_struct(
     let entry = def_map.get_entry(def_id);
     let names = Names {
         def_map,
-        file: entry.file_id,
+        place: entry.place(),
     };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
@@ -75,7 +75,7 @@ pub(super) fn collect_entity(
     let entry = def_map.get_entry(def_id);
     let names = Names {
         def_map,
-        file: entry.file_id,
+        place: entry.place(),
     };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
@@ -113,7 +113,7 @@ pub(super) fn collect_enum(
     let entry = def_map.get_entry(def_id);
     let names = Names {
         def_map,
-        file: entry.file_id,
+        place: entry.place(),
     };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
@@ -156,7 +156,7 @@ pub(super) fn collect_class(
     let entry = def_map.get_entry(def_id);
     let names = Names {
         def_map,
-        file: entry.file_id,
+        place: entry.place(),
     };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 

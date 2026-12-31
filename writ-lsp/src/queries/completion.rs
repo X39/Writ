@@ -448,12 +448,13 @@ pub fn build_signature_help(
             .find(|&id| ast.def_map.get_entry(id).name == simple_name)
             .or_else(|| {
                 // Try file_private scopes
-                for privs in ast.def_map.file_private.values() {
-                    if let Some(&id) = privs.get(simple_name) {
-                        return Some(id);
-                    }
-                }
-                None
+                let mut private = ast
+                    .def_map
+                    .file_private
+                    .values()
+                    .flat_map(|one| one.values());
+                let found = private.find(|&&id| ast.def_map.get_entry(id).name == simple_name);
+                found.copied()
             });
 
         if let Some(id) = def_id

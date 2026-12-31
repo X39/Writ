@@ -137,6 +137,9 @@ pub fn resolve(
     // Inject synthetic dialogue builtin DefIds (say, say_localized, choice, ChoiceOption).
     inject_dialogue_namespace(&mut def_map);
 
+    // Every definition is there now, so the imports can be read.
+    diags.extend(resolver::collect_imports(asts, &mut def_map));
+
     // Step 4: Pass 2 -- resolve bodies (DefMap now has library + user + synthetic entries)
     let (decls, mut resolve_diags) = resolver::resolve_bodies(asts, file_paths, &def_map);
     diags.append(&mut resolve_diags);

@@ -203,22 +203,7 @@ fn binding_place(name: &str, mutability: Mutability, span: SimpleSpan) -> PlaceM
 }
 
 fn definition_mutability(ctx: &CheckCtx<'_>, name: &str) -> PlaceMutability {
-    let def_id = ctx
-        .def_map
-        .get(name)
-        .or_else(|| {
-            (!ctx.current_namespace.is_empty())
-                .then(|| format!("{}::{name}", ctx.current_namespace))
-                .and_then(|fqn| ctx.def_map.get(&fqn))
-        })
-        .or_else(|| {
-            ctx.def_map
-                .file_private
-                .get(&ctx.current_file)
-                .and_then(|definitions| definitions.get(name).copied())
-        });
-
-    let Some(def_id) = def_id else {
+    let Some(def_id) = ctx.def_map.find(name, ctx.place()) else {
         return PlaceMutability::NonPlace;
     };
     definition_mutability_by_id(ctx, def_id)

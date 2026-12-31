@@ -202,6 +202,7 @@ fn test_serialize_module_with_body_produces_bytes() {
     // Build a simple EmittedBody
     let body = EmittedBody {
         method_def_id: Some(fn_def_id),
+        file: None,
         instructions: vec![
             Instruction::LoadInt {
                 r_dst: 0,

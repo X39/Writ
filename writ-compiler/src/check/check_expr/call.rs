@@ -79,45 +79,15 @@ pub(super) fn check_call(
         }
     }
 
-    // Special case: callee is a root-qualified single-segment Path (e.g. `::log`).
-    // lower/expr.rs encodes `::log` as Path { segments: ["::log"] }, so after stripping
-    // the leading `::` we can resolve it exactly like the Ident fast-path — this ensures
-    // `callee_def_id` is set (enabling CALL_EXTERN for ExternFn callees instead of CALL_INDIRECT).
+    // A path to a function, such as `log::debug` or `::log`.
     if let AstExpr::Path {
         segments,
         span: path_span,
     } = callee
-        && segments.len() == 1
+        && let Some(result) =
+            resolve_overloaded_call(ctx, &segments.join("::"), args, span, *path_span)
     {
-        let raw = &segments[0];
-        let normalized = raw.strip_prefix("::").unwrap_or(raw.as_str());
-        if let Some(result) = resolve_overloaded_call(ctx, normalized, args, span, *path_span) {
-            return result;
-        }
-    }
-
-    // Special case: two-segment log namespace call — `log::debug(msg)` or `::log::debug(msg)`.
-    // lower/expr.rs encodes `::log::debug` as Path { segments: ["::log", "debug"] }
-    // (leading "::" on first segment only).  Strip the prefix, join as FQN, look up the
-    // synthetic ExternFn DefId injected by inject_log_namespace.
-    if let AstExpr::Path {
-        segments,
-        span: path_span,
-    } = callee
-        && segments.len() == 2
-    {
-        let first = segments[0]
-            .strip_prefix("::")
-            .unwrap_or(segments[0].as_str());
-        let second = segments[1].as_str();
-        if first == "log" {
-            let fqn = format!("log::{}", second);
-            if let Some(def_id) = ctx.def_map.get(&fqn)
-                && let Some(sig) = ctx.type_env.fn_sigs.get(&def_id)
-            {
-                return check_call_with_sig(ctx, &fqn, def_id, sig.clone(), args, span, *path_span);
-            }
-        }
+        return result;
     }
 
     // General case: check callee expression. For an overloaded method, resolve
@@ -532,6 +502,8 @@ fn resolve_overloaded_call(
     if candidates.is_empty() {
         return None;
     }
+    // Only for its error.
+    ctx.definition(name, name_span);
 
     // Single candidate — fast path (no overload resolution needed)
     if candidates.len() == 1 {

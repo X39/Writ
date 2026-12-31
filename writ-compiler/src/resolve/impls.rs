@@ -35,7 +35,7 @@ pub struct ImplBlock<'a> {
 pub fn find_impl_block<'a>(asts: &'a [(FileId, &Ast)], entry: &DefEntry) -> Option<ImplBlock<'a>> {
     let in_file = asts.iter().filter(|(file_id, _)| *file_id == entry.file_id);
     in_file
-        .flat_map(|(_, ast)| &ast.items)
+        .flat_map(|(_, ast)| ast.decls())
         .find_map(|decl| match decl {
             AstDecl::Impl(block) if block.span == entry.span => Some(ImplBlock {
                 decl: Cow::Borrowed(block),

@@ -58,6 +58,7 @@ fn make_def_id() -> (DefMap, DefId) {
 fn make_body_with_named_local(def_id: DefId, ty: Ty, reg_name: &str) -> EmittedBody {
     EmittedBody {
         method_def_id: Some(def_id),
+        file: None,
         instructions: vec![
             Instruction::LoadInt { r_dst: 0, value: 0 },
             Instruction::RetVoid,
@@ -202,6 +203,7 @@ fn type_ref_backfill_fills_all_registers_with_concrete_types() {
 
     let body = EmittedBody {
         method_def_id: Some(def_id),
+        file: None,
         instructions: vec![
             Instruction::LoadInt { r_dst: 0, value: 1 },
             Instruction::LoadTrue { r_dst: 1 },

@@ -22,7 +22,7 @@ pub(super) fn collect_const(
     let entry = def_map.get_entry(def_id);
     let names = Names {
         def_map,
-        file: entry.file_id,
+        place: entry.place(),
     };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
@@ -46,7 +46,7 @@ pub(super) fn collect_global(
     let entry = def_map.get_entry(def_id);
     let names = Names {
         def_map,
-        file: entry.file_id,
+        place: entry.place(),
     };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 

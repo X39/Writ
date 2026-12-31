@@ -105,6 +105,12 @@ pub(super) fn check_pattern(
                     *span,
                 );
             }
+            if let TyKind::Enum(_) = ctx.interner.kind(scrutinee_ty)
+                && let Some(variant) = ctx.def_map.imported_variant(name, ctx.place())
+            {
+                let path = super::path::rooted(variant);
+                return check_variant_pattern(ctx, &path, &[], scrutinee_ty, *span);
+            }
             // Bind the variable to the scrutinee type
             ctx.local_env
                 .define(name.clone(), scrutinee_ty, Mutability::Immutable, *span);
@@ -213,14 +219,22 @@ fn check_variant_pattern(
 ) -> TypedPattern {
     let name = path.last().map_or("", String::as_str);
     let variants = super::super::pattern::variants_of(ctx, scrutinee_ty);
+    let mut enum_def_id = None;
     let type_name = match ctx.interner.kind(scrutinee_ty) {
-        TyKind::Enum(def_id) => ctx.def_map.get_entry(*def_id).name.as_str(),
+        TyKind::Enum(def_id) => {
+            enum_def_id = Some(*def_id);
+            ""
+        }
         TyKind::Option(_) => "Option",
         TyKind::Result(..) => "Result",
         _ => "",
     };
     let names_type = match path {
-        [.., written, _] => written.trim_start_matches("::") == type_name,
+        [written, _] if enum_def_id.is_none() => written == type_name,
+        [written @ .., _] if !written.is_empty() => {
+            let found = ctx.def_map.find(&written.join("::"), ctx.place());
+            found.is_some() && found == enum_def_id
+        }
         _ => true,
     };
     let found = variants

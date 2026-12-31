@@ -16,7 +16,7 @@ use crate::ast::decl::{
     AstStructDecl, AstStructField, AstStructMember,
 };
 use crate::ast::types::AstType;
-use crate::resolve::def_map::{DefEntry, DefId, DefKind, DefMap};
+use crate::resolve::def_map::{DefEntry, DefId, DefKind, DefMap, Place};
 use writ_diagnostics::FileId;
 
 use super::env::{EnumVariantSig, FieldSig, FnSig, ImplEntry, TypeEnv};
@@ -58,7 +58,7 @@ pub(super) fn find_fn_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let crate::ast::decl::AstDecl::Fn(fn_decl) = decl
                 && fn_decl.name == entry.name
                 && fn_decl.name_span == entry.name_span
@@ -78,7 +78,7 @@ pub(super) fn find_struct_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let crate::ast::decl::AstDecl::Struct(s) = decl
                 && s.name == entry.name
                 && s.name_span == entry.name_span
@@ -98,7 +98,7 @@ pub(super) fn find_entity_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let crate::ast::decl::AstDecl::Entity(e) = decl
                 && e.name == entry.name
                 && e.name_span == entry.name_span
@@ -118,7 +118,7 @@ pub(super) fn find_enum_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let crate::ast::decl::AstDecl::Enum(e) = decl
                 && e.name == entry.name
                 && e.name_span == entry.name_span
@@ -138,7 +138,7 @@ pub(super) fn find_contract_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let crate::ast::decl::AstDecl::Contract(c) = decl
                 && c.name == entry.name
                 && c.name_span == entry.name_span
@@ -158,7 +158,7 @@ pub(super) fn find_component_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             match decl {
                 crate::ast::decl::AstDecl::Component(c) => {
                     if c.name == entry.name && c.name_span == entry.name_span {
@@ -185,7 +185,7 @@ pub(super) fn find_extern_fn_sig<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let crate::ast::decl::AstDecl::Extern(AstExternDecl::Fn(_, sig)) = decl
                 && sig.name == entry.name
                 && sig.name_span == entry.name_span
@@ -205,7 +205,7 @@ pub(super) fn find_class_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let crate::ast::decl::AstDecl::Class(c) = decl
                 && c.name == entry.name
                 && c.name_span == entry.name_span
@@ -225,7 +225,7 @@ pub(super) fn find_const_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let crate::ast::decl::AstDecl::Const(c) = decl
                 && c.name == entry.name
                 && c.name_span == entry.name_span
@@ -245,7 +245,7 @@ pub(super) fn find_global_decl<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let crate::ast::decl::AstDecl::Global(g) = decl
                 && g.name == entry.name
                 && g.name_span == entry.name_span
@@ -271,29 +271,30 @@ pub(super) fn build_generic_map(generics: &[String]) -> FxHashMap<String, u32> {
 
 /// Resolve an AstType to a Ty using the DefMap for named type lookup.
 ///
-/// When `file_id` is `Some`, private types declared in that file (stored in
-/// `def_map.file_private`) are also searched. This fixes the `<error>[]` bug
-/// for type annotations that refer to file-private enums/structs.
+/// The names are those that code in the root namespace sees, without the private
+/// definitions of any file.
 pub fn resolve_ast_type(
     ast_type: &AstType,
     def_map: &DefMap,
     interner: &mut TyInterner,
     generic_map: &FxHashMap<String, u32>,
 ) -> Ty {
-    resolve_ast_type_inner(ast_type, def_map, interner, generic_map, None)
+    let place = Place {
+        file: FileId(u32::MAX),
+        namespace: "",
+    };
+    resolve_ast_type_inner(ast_type, def_map, interner, generic_map, place)
 }
 
-/// Variant of `resolve_ast_type` that also searches `def_map.file_private` for
-/// the given `file_id`. Use this in the type checker where `ctx.current_file` is
-/// available so that private type annotations resolve correctly.
-pub fn resolve_ast_type_with_file(
+/// Variant of `resolve_ast_type` for the names that code at a place sees.
+pub fn resolve_ast_type_at(
     ast_type: &AstType,
     def_map: &DefMap,
     interner: &mut TyInterner,
     generic_map: &FxHashMap<String, u32>,
-    file_id: FileId,
+    place: Place<'_>,
 ) -> Ty {
-    resolve_ast_type_inner(ast_type, def_map, interner, generic_map, Some(file_id))
+    resolve_ast_type_inner(ast_type, def_map, interner, generic_map, place)
 }
 
 fn def_id_to_ty(def_id: DefId, def_map: &DefMap, interner: &mut TyInterner) -> Ty {
@@ -313,7 +314,7 @@ fn resolve_ast_type_inner(
     def_map: &DefMap,
     interner: &mut TyInterner,
     generic_map: &FxHashMap<String, u32>,
-    file_id: Option<FileId>,
+    place: Place<'_>,
 ) -> Ty {
     match ast_type {
         AstType::Named { name, .. } => {
@@ -330,7 +331,7 @@ fn resolve_ast_type_inner(
                 "void" => interner.void(),
                 "Entity" => interner.any_entity(),
                 _ => {
-                    if let Some(def_id) = def_map.get_visible(name, file_id) {
+                    if let Some(def_id) = def_map.find(name, place) {
                         def_id_to_ty(def_id, def_map, interner)
                     } else {
                         interner.error()
@@ -341,7 +342,7 @@ fn resolve_ast_type_inner(
         AstType::Generic { name, args, .. } => {
             let resolved_args: Vec<Ty> = args
                 .iter()
-                .map(|a| resolve_ast_type_inner(a, def_map, interner, generic_map, file_id))
+                .map(|a| resolve_ast_type_inner(a, def_map, interner, generic_map, place))
                 .collect();
 
             match name.as_str() {
@@ -375,7 +376,7 @@ fn resolve_ast_type_inner(
                 }
                 _ => {
                     // Named generic type - try DefMap (public + file-private)
-                    if let Some(def_id) = def_map.get_visible(name, file_id) {
+                    if let Some(def_id) = def_map.find(name, place) {
                         let entry = def_map.get_entry(def_id);
                         let namespace = entry.namespace.clone();
                         let constructor = entry.name.clone();
@@ -388,16 +389,16 @@ fn resolve_ast_type_inner(
             }
         }
         AstType::Array { elem, .. } => {
-            let inner = resolve_ast_type_inner(elem, def_map, interner, generic_map, file_id);
+            let inner = resolve_ast_type_inner(elem, def_map, interner, generic_map, place);
             interner.array(inner)
         }
         AstType::Func { params, ret, .. } => {
             let param_tys: Vec<Ty> = params
                 .iter()
-                .map(|p| resolve_ast_type_inner(p, def_map, interner, generic_map, file_id))
+                .map(|p| resolve_ast_type_inner(p, def_map, interner, generic_map, place))
                 .collect();
             let ret_ty = match ret {
-                Some(r) => resolve_ast_type_inner(r, def_map, interner, generic_map, file_id),
+                Some(r) => resolve_ast_type_inner(r, def_map, interner, generic_map, place),
                 None => interner.void(),
             };
             interner.func(param_tys, ret_ty)
@@ -419,13 +420,7 @@ pub(super) fn build_fn_sig(
     for param in &fn_decl.params {
         match param {
             AstFnParam::Regular(p) => {
-                let ty = resolve_ast_type_with_file(
-                    &p.ty,
-                    def_map,
-                    interner,
-                    &generic_map,
-                    entry.file_id,
-                );
+                let ty = resolve_ast_type_at(&p.ty, def_map, interner, &generic_map, entry.place());
                 params.push((p.name.clone(), ty));
             }
             AstFnParam::SelfParam { mutable, .. } => {
@@ -435,11 +430,11 @@ pub(super) fn build_fn_sig(
     }
 
     let ret = match &fn_decl.return_type {
-        Some(rt) => resolve_ast_type_with_file(rt, def_map, interner, &generic_map, entry.file_id),
+        Some(rt) => resolve_ast_type_at(rt, def_map, interner, &generic_map, entry.place()),
         None => interner.void(),
     };
 
-    let bounds = build_generic_bounds(&fn_decl.generics, def_map, entry.file_id);
+    let bounds = build_generic_bounds(&fn_decl.generics, def_map, entry.place());
     let bound_decl_spans: Vec<SimpleSpan> = fn_decl.generics.iter().map(|gp| gp.span).collect();
 
     FnSig {
@@ -467,13 +462,7 @@ pub(super) fn build_fn_sig_from_ast_sig(
     for param in &sig.params {
         match param {
             AstFnParam::Regular(p) => {
-                let ty = resolve_ast_type_with_file(
-                    &p.ty,
-                    def_map,
-                    interner,
-                    &generic_map,
-                    entry.file_id,
-                );
+                let ty = resolve_ast_type_at(&p.ty, def_map, interner, &generic_map, entry.place());
                 params.push((p.name.clone(), ty));
             }
             AstFnParam::SelfParam { mutable, .. } => {
@@ -483,11 +472,11 @@ pub(super) fn build_fn_sig_from_ast_sig(
     }
 
     let ret = match &sig.return_type {
-        Some(rt) => resolve_ast_type_with_file(rt, def_map, interner, &generic_map, entry.file_id),
+        Some(rt) => resolve_ast_type_at(rt, def_map, interner, &generic_map, entry.place()),
         None => interner.void(),
     };
 
-    let bounds = build_generic_bounds(&sig.generics, def_map, entry.file_id);
+    let bounds = build_generic_bounds(&sig.generics, def_map, entry.place());
     let bound_decl_spans: Vec<SimpleSpan> = sig.generics.iter().map(|gp| gp.span).collect();
 
     FnSig {
@@ -505,7 +494,7 @@ pub(super) fn build_fn_sig_from_ast_sig(
 pub(super) fn build_generic_bounds(
     generics: &[AstGenericParam],
     def_map: &DefMap,
-    file_id: FileId,
+    place: Place<'_>,
 ) -> Vec<Vec<DefId>> {
     generics
         .iter()
@@ -514,7 +503,7 @@ pub(super) fn build_generic_bounds(
                 .iter()
                 .filter_map(|bound| {
                     if let AstType::Named { name, .. } = bound {
-                        def_map.get_visible(name, Some(file_id))
+                        def_map.find(name, place)
                     } else {
                         None
                     }
@@ -534,8 +523,7 @@ pub(super) fn build_struct_fields(
     let mut fields = Vec::new();
     for member in members {
         if let AstStructMember::Field(f) = member {
-            let ty =
-                resolve_ast_type_with_file(&f.ty, def_map, interner, &generic_map, entry.file_id);
+            let ty = resolve_ast_type_at(&f.ty, def_map, interner, &generic_map, entry.place());
             fields.push(FieldSig {
                 name: f.name.clone(),
                 ty,
@@ -562,8 +550,7 @@ pub(super) fn build_entity_fields(
     properties
         .iter()
         .map(|f| {
-            let ty =
-                resolve_ast_type_with_file(&f.ty, def_map, interner, &generic_map, entry.file_id);
+            let ty = resolve_ast_type_at(&f.ty, def_map, interner, &generic_map, entry.place());
             FieldSig {
                 name: f.name.clone(),
                 ty,
@@ -594,12 +581,12 @@ pub(super) fn build_enum_variants(
                 Some(params) => params
                     .iter()
                     .map(|p| {
-                        let ty = resolve_ast_type_with_file(
+                        let ty = resolve_ast_type_at(
                             &p.ty,
                             def_map,
                             interner,
                             &generic_map,
-                            entry.file_id,
+                            entry.place(),
                         );
                         (p.name.clone(), ty)
                     })
@@ -629,12 +616,12 @@ pub(super) fn build_contract_methods(
             for param in &sig.params {
                 match param {
                     AstFnParam::Regular(p) => {
-                        let ty = resolve_ast_type_with_file(
+                        let ty = resolve_ast_type_at(
                             &p.ty,
                             def_map,
                             interner,
                             &generic_map,
-                            entry.file_id,
+                            entry.place(),
                         );
                         params.push((p.name.clone(), ty));
                     }
@@ -644,9 +631,7 @@ pub(super) fn build_contract_methods(
                 }
             }
             let ret = match &sig.return_type {
-                Some(rt) => {
-                    resolve_ast_type_with_file(rt, def_map, interner, &generic_map, entry.file_id)
-                }
+                Some(rt) => resolve_ast_type_at(rt, def_map, interner, &generic_map, entry.place()),
                 None => interner.void(),
             };
             methods.push(FnSig {
@@ -673,12 +658,12 @@ pub(super) fn build_impl_entry(
     env: &mut TypeEnv,
 ) {
     let impl_generic_map = build_generic_map(&entry.generics);
-    let target_ty = resolve_ast_type_with_file(
+    let target_ty = resolve_ast_type_at(
         &impl_decl.target,
         def_map,
         interner,
         &impl_generic_map,
-        entry.file_id,
+        entry.place(),
     );
     let target_def_id = match interner.kind(target_ty) {
         TyKind::Struct(def_id)
@@ -689,12 +674,12 @@ pub(super) fn build_impl_entry(
     };
 
     let contract_ty = impl_decl.contract.as_ref().map(|contract| {
-        resolve_ast_type_with_file(
+        resolve_ast_type_at(
             contract,
             def_map,
             interner,
             &impl_generic_map,
-            entry.file_id,
+            entry.place(),
         )
     });
     let contract_def_id = contract_ty.and_then(|ty| match interner.kind(ty) {
@@ -738,21 +723,20 @@ pub(super) fn build_method_sig(
     for (index, generic) in fn_decl.generics.iter().enumerate() {
         generic_map.insert(generic.name.clone(), first_method_ordinal + index as u32);
     }
-    let file_id = entry.file_id;
+    let place = entry.place();
     let mut params = Vec::new();
     let mut self_param = None;
     for param in &fn_decl.params {
         match param {
             AstFnParam::Regular(p) => {
-                let ty =
-                    resolve_ast_type_with_file(&p.ty, def_map, interner, &generic_map, file_id);
+                let ty = resolve_ast_type_at(&p.ty, def_map, interner, &generic_map, place);
                 params.push((p.name.clone(), ty));
             }
             AstFnParam::SelfParam { mutable, .. } => self_param = Some(*mutable),
         }
     }
     let ret = match &fn_decl.return_type {
-        Some(ret) => resolve_ast_type_with_file(ret, def_map, interner, &generic_map, file_id),
+        Some(ret) => resolve_ast_type_at(ret, def_map, interner, &generic_map, place),
         None => interner.void(),
     };
     FnSig {
@@ -761,9 +745,9 @@ pub(super) fn build_method_sig(
         ret,
         generics: fn_decl.generics.iter().map(|g| g.name.clone()).collect(),
         self_param,
-        bounds: build_generic_bounds(&fn_decl.generics, def_map, file_id),
+        bounds: build_generic_bounds(&fn_decl.generics, def_map, place),
         bound_decl_spans: fn_decl.generics.iter().map(|gp| gp.span).collect(),
-        fn_file: file_id,
+        fn_file: entry.file_id,
     }
 }
 
@@ -777,8 +761,7 @@ pub(super) fn build_component_fields(
     let mut fields = Vec::new();
     for member in members {
         if let AstComponentMember::Field(f) = member {
-            let ty =
-                resolve_ast_type_with_file(&f.ty, def_map, interner, &generic_map, entry.file_id);
+            let ty = resolve_ast_type_at(&f.ty, def_map, interner, &generic_map, entry.place());
             fields.push(FieldSig {
                 name: f.name.clone(),
                 ty,
@@ -870,7 +853,7 @@ pub(super) fn find_attrs_for_entry(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             match decl {
                 AstDecl::Fn(f) if f.name == entry.name && f.name_span == entry.name_span => {
                     return f.attrs.clone();

@@ -4,7 +4,7 @@ use crate::ast::Ast;
 use crate::ast::decl::{
     AstConstDecl, AstDecl, AstFnDecl, AstFnParam, AstGenericParam, AstGlobalDecl, AstImplMember,
 };
-use crate::resolve::def_map::DefId;
+use crate::resolve::def_map::{DefId, Place};
 use crate::resolve::impls::find_impl_block;
 use crate::resolve::ir::ResolvedDecl;
 
@@ -125,16 +125,20 @@ fn check_fn_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> 
 
 /// The contracts after the type parameters of a declaration, which is in scope already.
 fn contracts_of_params(ctx: &mut CheckCtx, generics: &[AstGenericParam]) -> Vec<(u32, Ty)> {
+    let place = Place {
+        file: ctx.current_file,
+        namespace: &ctx.current_namespace,
+    };
     let mut contracts = Vec::new();
     for generic in generics {
         let ordinal = ctx.current_generics[&generic.name];
         for bound in &generic.bounds {
-            let contract = super::env::resolve_ast_type_with_file(
+            let contract = super::env::resolve_ast_type_at(
                 bound,
                 ctx.def_map,
                 &mut ctx.interner,
                 &ctx.current_generics,
-                ctx.current_file,
+                place,
             );
             contracts.push((ordinal, contract));
         }
@@ -158,12 +162,12 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
     // Preserve the impl's generic target rather than erasing it to its DefId.
     let impl_generics = super::env_build::build_generic_map(&entry.generics);
     let self_type = {
-        let resolved = super::env::resolve_ast_type_with_file(
+        let resolved = super::env::resolve_ast_type_at(
             &impl_decl.target,
             ctx.def_map,
             &mut ctx.interner,
             &impl_generics,
-            file_id,
+            entry.place(),
         );
         (!ctx.is_error(resolved)).then_some(resolved)
     };
@@ -238,15 +242,16 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
 
 fn check_const_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> TypedDecl {
     let entry = ctx.def_map.get_entry(def_id);
-    let file_id = entry.file_id;
     let span = entry.span;
 
     let const_decl = find_const_ast(asts, entry);
     if let Some(decl) = const_decl {
         let old_file = ctx.current_file;
-        ctx.current_file = file_id;
+        ctx.current_file = entry.file_id;
+        let old_namespace = std::mem::replace(&mut ctx.current_namespace, entry.namespace.clone());
         let typed_value = check_expr(ctx, &decl.value);
         ctx.current_file = old_file;
+        ctx.current_namespace = old_namespace;
 
         TypedDecl::Const {
             def_id,
@@ -265,15 +270,16 @@ fn check_const_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) 
 
 fn check_global_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> TypedDecl {
     let entry = ctx.def_map.get_entry(def_id);
-    let file_id = entry.file_id;
     let span = entry.span;
 
     let global_decl = find_global_ast(asts, entry);
     if let Some(decl) = global_decl {
         let old_file = ctx.current_file;
-        ctx.current_file = file_id;
+        ctx.current_file = entry.file_id;
+        let old_namespace = std::mem::replace(&mut ctx.current_namespace, entry.namespace.clone());
         let typed_value = check_expr(ctx, &decl.value);
         ctx.current_file = old_file;
+        ctx.current_namespace = old_namespace;
 
         TypedDecl::Global {
             def_id,
@@ -302,7 +308,7 @@ fn check_attribute_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast
         if *fid != file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Attribute(a) = decl {
                 if a.name == name && a.name_span == name_span {
                     for param in &a.params {
@@ -347,7 +353,7 @@ fn find_fn_ast<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Fn(fn_decl) = decl
                 && fn_decl.name == entry.name
                 && fn_decl.name_span == entry.name_span
@@ -367,7 +373,7 @@ fn find_const_ast<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Const(c) = decl
                 && c.name == entry.name
                 && c.name_span == entry.name_span
@@ -387,7 +393,7 @@ fn find_global_ast<'a>(
         if *file_id != entry.file_id {
             continue;
         }
-        for decl in &ast.items {
+        for decl in ast.decls() {
             if let AstDecl::Global(g) = decl
                 && g.name == entry.name
                 && g.name_span == entry.name_span
