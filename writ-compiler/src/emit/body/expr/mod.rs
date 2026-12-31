@@ -175,6 +175,8 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             stmts, tail, ty, ..
         } => {
             use super::stmt::emit_stmt;
+            // The names that a block declares end with it.
+            let names = emitter.locals.clone();
             // BUG-10 fix: the typechecker always sets tail=None and puts the
             // final expression as the last TypedStmt::Expr in stmts. Detect
             // that pattern and return the final expression's register instead
@@ -182,7 +184,7 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             //
             // Explicit tail takes priority (forward-compatible if typechecker
             // ever starts setting tail directly).
-            if let Some(tail_expr) = tail {
+            let r_value = if let Some(tail_expr) = tail {
                 for stmt in stmts {
                     emit_stmt(emitter, stmt);
                 }
@@ -232,7 +234,9 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
                 } else {
                     emitter.alloc_void_reg()
                 }
-            }
+            };
+            emitter.locals = names;
+            r_value
         }
 
         // ── Assignment ────────────────────────────────────────────────────────

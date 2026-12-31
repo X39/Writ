@@ -5,12 +5,41 @@
 
 use writ_module::instruction::Instruction;
 
-use crate::check::ir::TypedStmt;
+use crate::check::ir::{TypedExpr, TypedStmt};
 use crate::check::ty::TyKind;
 
 use super::BodyEmitter;
 use super::call::pack_args_consecutive;
 use super::expr::emit_expr;
+
+/// Emit the value of a new variable. Two variables share a register only if neither of
+/// them can get another value.
+pub(super) fn emit_own(emitter: &mut BodyEmitter<'_>, value: &TypedExpr, changes: bool) -> u16 {
+    let r_src = emit_expr(emitter, value);
+    let of_self = matches!(value, TypedExpr::SelfRef { .. });
+    let taken = of_self || emitter.locals.values().any(|&taken| taken == r_src);
+    let mut r_own = r_src;
+    if emitter.changing.contains(&r_src) || (changes && taken) {
+        r_own = emitter.alloc_reg(value.ty());
+        emitter.emit(Instruction::Mov {
+            r_dst: r_own,
+            r_src,
+        });
+    }
+    if changes {
+        emitter.changing.insert(r_own);
+    }
+    r_own
+}
+
+/// Emit the statements of a block. The names it declares end with it.
+fn emit_block(emitter: &mut BodyEmitter<'_>, body: &[TypedStmt]) {
+    let names = emitter.locals.clone();
+    for stmt in body {
+        emit_stmt(emitter, stmt);
+    }
+    emitter.locals = names;
+}
 
 /// Extract the source span from any TypedStmt variant.
 fn stmt_span(stmt: &TypedStmt) -> chumsky::span::SimpleSpan {
@@ -39,12 +68,12 @@ pub fn emit_stmt(emitter: &mut BodyEmitter<'_>, stmt: &TypedStmt) {
     match stmt {
         // ── Let binding ───────────────────────────────────────────────────────
         TypedStmt::Let {
-            name, ty: _, value, ..
+            name,
+            mutable,
+            value,
+            ..
         } => {
-            // Emit the value expression into a register.
-            let r_val = emit_expr(emitter, value);
-            // The value register IS the local's register — no MOV needed.
-            // Insert into locals map so future Var references find it.
+            let r_val = emit_own(emitter, value, *mutable);
             emitter.locals.insert(name.clone(), r_val);
             // Record debug info: register r_val corresponds to source variable `name`.
             // start_pc = instruction count at this point (byte offset computed in serialize.rs).
@@ -84,9 +113,7 @@ pub fn emit_stmt(emitter: &mut BodyEmitter<'_>, stmt: &TypedStmt) {
             emitter.add_fixup(brf_idx, loop_end);
 
             // Emit body
-            for s in body {
-                emit_stmt(emitter, s);
-            }
+            emit_block(emitter, body);
 
             // Br back to loop_start
             let br_idx = emitter.instructions.len();
@@ -150,9 +177,7 @@ pub fn emit_stmt(emitter: &mut BodyEmitter<'_>, stmt: &TypedStmt) {
         TypedStmt::Atomic { body, .. } => {
             // TODO: Plan 03 — ATOMIC_BEGIN/END (EMIT-16)
             emitter.emit(Instruction::AtomicBegin);
-            for s in body {
-                emit_stmt(emitter, s);
-            }
+            emit_block(emitter, body);
             emitter.emit(Instruction::AtomicEnd);
         }
 
@@ -257,7 +282,7 @@ fn emit_for_loop(
     match emitter.interner.kind(iter_ty).clone() {
         TyKind::Array(_elem_ty) => {
             // Array iteration via index counter loop
-            let r_arr = emit_expr(emitter, iterable);
+            let r_arr = emit_own(emitter, iterable, false);
             let r_len = emitter.alloc_reg(int_ty);
             emitter.emit(Instruction::ArrayLen {
                 r_dst: r_len,
@@ -273,8 +298,9 @@ fn emit_for_loop(
 
             // Labels
             let loop_start = emitter.new_label();
+            let loop_next = emitter.new_label();
             let loop_end = emitter.new_label();
-            emitter.push_loop(loop_end, loop_start);
+            emitter.push_loop(loop_end, loop_next);
 
             emitter.mark_label_here(loop_start);
 
@@ -300,12 +326,13 @@ fn emit_for_loop(
             });
 
             // Bind element to loop variable
+            let names = emitter.locals.clone();
             emitter.locals.insert(binding.to_string(), r_elem);
+            emit_block(emitter, body);
+            emitter.locals = names;
 
-            // Emit body
-            for stmt in body {
-                emit_stmt(emitter, stmt);
-            }
+            // `continue` goes on here, with the next element.
+            emitter.mark_label_here(loop_next);
 
             // Increment counter: r_one = 1, r_iter = AddI(r_iter, r_one)
             let r_one = emitter.alloc_reg(int_ty);
@@ -423,12 +450,12 @@ fn emit_for_loop(
             });
 
             // 8. Bind element to loop variable.
+            let names = emitter.locals.clone();
             emitter.locals.insert(binding.to_string(), r_elem);
 
             // 9. Emit body.
-            for stmt in body {
-                emit_stmt(emitter, stmt);
-            }
+            emit_block(emitter, body);
+            emitter.locals = names;
 
             // 10. BR loop_start
             let br_idx = emitter.instructions.len();
@@ -480,7 +507,7 @@ fn emit_for_range(
 
     // Emit start value (default to 0 if not specified)
     let r_iter = if let Some(s) = start {
-        emit_expr(emitter, s)
+        emit_own(emitter, s, true)
     } else {
         let r = emitter.alloc_reg(int_ty);
         emitter.emit(Instruction::LoadInt { r_dst: r, value: 0 });
@@ -489,7 +516,7 @@ fn emit_for_range(
 
     // Emit end value (if no end, this is an open range -- emit Nop and return)
     let r_end = if let Some(e) = end {
-        emit_expr(emitter, e)
+        emit_own(emitter, e, false)
     } else {
         // Open-ended range in for loop -- not meaningful, emit Nop
         emitter.emit(Instruction::Nop);
@@ -517,8 +544,9 @@ fn emit_for_range(
 
     // Labels
     let loop_start = emitter.new_label();
+    let loop_next = emitter.new_label();
     let loop_end = emitter.new_label();
-    emitter.push_loop(loop_end, loop_start);
+    emitter.push_loop(loop_end, loop_next);
 
     emitter.mark_label_here(loop_start);
 
@@ -536,12 +564,15 @@ fn emit_for_range(
     emitter.add_fixup(brf_idx, loop_end);
 
     // Bind the iterator register as the loop variable
+    // The number changes only between two rounds, not for the names of the body.
+    emitter.changing.remove(&r_iter);
+    let names = emitter.locals.clone();
     emitter.locals.insert(binding.to_string(), r_iter);
+    emit_block(emitter, body);
+    emitter.locals = names;
 
-    // Emit body
-    for stmt in body {
-        emit_stmt(emitter, stmt);
-    }
+    // `continue` goes on here, with the next number.
+    emitter.mark_label_here(loop_next);
 
     // Increment: r_iter = r_iter + 1
     let r_one = emitter.alloc_reg(int_ty);

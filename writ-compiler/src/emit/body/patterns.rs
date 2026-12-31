@@ -11,6 +11,7 @@ use crate::check::ty::{Ty, TyKind};
 use super::BodyEmitter;
 use super::expr::emit_expr;
 use super::labels::Label;
+use super::stmt::emit_own;
 
 const INT: Ty = Ty(0);
 const FLOAT: Ty = Ty(1);
@@ -29,7 +30,13 @@ pub fn emit_match(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
         panic!("emit_match called on non-Match expression");
     };
 
-    let r_scrutinee = emit_expr(emitter, scrutinee);
+    // A name for the whole value is a variable of its own.
+    let named = |arm: &TypedArm| matches!(arm.pattern, TypedPattern::Variable { .. });
+    let r_scrutinee = if arms.iter().any(named) {
+        emit_own(emitter, scrutinee, false)
+    } else {
+        emit_expr(emitter, scrutinee)
+    };
     let scrutinee_ty = emitter.interner.resolve_infer(scrutinee.ty());
     match emitter.interner.kind(scrutinee_ty) {
         TyKind::Enum(_) if arms.iter().all(|arm| asks_only_for_variant(&arm.pattern)) => {

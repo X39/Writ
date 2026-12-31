@@ -94,7 +94,15 @@ pub(super) fn exec_call_virt(
     let obj_val = ctx.task.call_stack.last().unwrap().registers[r_obj_idx];
 
     // Determine type_key from the object value's runtime type
-    let type_key = resolve_runtime_type_key(obj_val, ctx.heap, ctx.modules);
+    let of_entity = match obj_val {
+        Value::Entity(entity) => match ctx.entity_registry.get_type_identity(entity) {
+            Ok(identity) => identity.map(|it| ((it.module_idx as u32) << 16) | it.type_def_idx as u32),
+            Err(error) => return ExecutionResult::Crash(format!("CALL_VIRT: {error}")),
+        },
+        _ => None,
+    };
+    let type_key = of_entity
+        .unwrap_or_else(|| resolve_runtime_type_key(obj_val, ctx.heap, ctx.modules));
     if type_key == u32::MAX {
         return ExecutionResult::Crash(
             "CALL_VIRT: receiver has no resolvable runtime type".to_string(),

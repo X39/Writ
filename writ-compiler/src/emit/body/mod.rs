@@ -17,7 +17,7 @@ pub mod reg_alloc;
 pub mod stmt;
 
 use chumsky::span::SimpleSpan;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use writ_module::instruction::Instruction;
 
@@ -71,6 +71,8 @@ pub struct BodyEmitter<'a> {
     pub labels: LabelAllocator,
     pub instructions: Vec<Instruction>,
     pub locals: FxHashMap<String, u16>,
+    /// The registers of variables that can get a new value.
+    pub changing: FxHashSet<u16>,
     pub source_spans: Vec<(u32, SimpleSpan)>,
     pub debug_locals: Vec<(u16, String, u32, u32)>,
     pub current_method_def_id: Option<DefId>,
@@ -112,6 +114,7 @@ impl<'a> BodyEmitter<'a> {
             labels: LabelAllocator::new(),
             instructions: Vec::new(),
             locals: FxHashMap::default(),
+            changing: FxHashSet::default(),
             source_spans: Vec::new(),
             debug_locals: Vec::new(),
             current_method_def_id: None,

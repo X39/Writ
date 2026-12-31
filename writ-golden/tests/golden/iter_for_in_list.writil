@@ -164,8 +164,9 @@
     }
     .method "main" () -> void static {
         .locals {
-            r1: List<int> "list" [20, 216)
-            r14: int "sum" [140, 216)
+            r1: List<int> "list" [20, 222)
+            r14: int "sum" [140, 222)
+            r20: int "_result" [220, 222)
         }
         .reg r0 array<int>
         .reg r1 List<int>
@@ -187,6 +188,7 @@
         .reg r17 bool
         .reg r18 int
         .reg r19 int
+        .reg r20 int
         NEW_ARRAY r0, 0  ; line:51 col:5
         NEW r1, 67108867, 1, r0
         LOAD_INT r3, 10  ; line:52 col:5
@@ -210,7 +212,8 @@
         ADD_I r19, r14, r18  ; line:57 col:9
         MOV r14, r19
         BR -50
-        RET_VOID  ; line:59 col:5
+        MOV r20, r14  ; line:59 col:5
+        RET_VOID
     }
     .export "List" type 33554434
     .export "ListIterator" type 33554433

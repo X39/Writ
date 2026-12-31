@@ -59,41 +59,44 @@
         }
         .method "reduce" (initial: T0, f: fn(T0, T0) -> T0) -> T0 pub {
             .locals {
-                r0: List<T0> "self" [0, 128)
-                r1: T0 "initial" [0, 128)
-                r2: fn(T0, T0) -> T0 "f" [0, 128)
-                r3: int "i" [12, 128)
+                r0: List<T0> "self" [0, 134)
+                r1: T0 "initial" [0, 134)
+                r2: fn(T0, T0) -> T0 "f" [0, 134)
+                r3: T0 "acc" [6, 134)
+                r4: int "i" [18, 134)
             }
             .reg r0 List<T0>
             .reg r1 T0
             .reg r2 fn(T0, T0) -> T0
-            .reg r3 int
-            .reg r4 array<T0>
-            .reg r5 int
-            .reg r6 bool
-            .reg r7 T0
-            .reg r8 array<T0>
-            .reg r9 T0
+            .reg r3 T0
+            .reg r4 int
+            .reg r5 array<T0>
+            .reg r6 int
+            .reg r7 bool
+            .reg r8 T0
+            .reg r9 array<T0>
             .reg r10 T0
             .reg r11 T0
-            .reg r12 int
+            .reg r12 T0
             .reg r13 int
-            LOAD_INT r3, 0  ; line:18 col:9
-            GET_FIELD r4, r0, token(83886081)  ; line:19 col:9
-            ARRAY_LEN r5, r4
-            CMP_LT_I r6, r3, r5
-            BR_FALSE r6, 88
-            GET_FIELD r8, r0, token(83886081)  ; line:20 col:13
-            ARRAY_LOAD r9, r8, r3
-            MOV r10, r1
-            MOV r11, r9
-            CALL_INDIRECT r7, r2, r10, 2
-            MOV r1, r7
-            LOAD_INT r12, 1  ; line:21 col:13
-            ADD_I r13, r3, r12
-            MOV r3, r13
+            .reg r14 int
+            MOV r3, r1  ; line:17 col:9
+            LOAD_INT r4, 0  ; line:18 col:9
+            GET_FIELD r5, r0, token(83886081)  ; line:19 col:9
+            ARRAY_LEN r6, r5
+            CMP_LT_I r7, r4, r6
+            BR_FALSE r7, 88
+            GET_FIELD r9, r0, token(83886081)  ; line:20 col:13
+            ARRAY_LOAD r10, r9, r4
+            MOV r11, r3
+            MOV r12, r10
+            CALL_INDIRECT r8, r2, r11, 2
+            MOV r3, r8
+            LOAD_INT r13, 1  ; line:21 col:13
+            ADD_I r14, r4, r13
+            MOV r4, r14
             BR -104
-            RET r1  ; line:23 col:9
+            RET r3  ; line:23 col:9
         }
     }
     .method "main" () -> void static {

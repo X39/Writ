@@ -77,9 +77,10 @@
         }
         .method "remove_at" (index: int) -> void pub mut_self {
             .locals {
-                r0: List<T0> "self" [0, 180)
-                r1: int "index" [0, 180)
-                r3: int "old_len" [16, 180)
+                r0: List<T0> "self" [0, 186)
+                r1: int "index" [0, 186)
+                r3: int "old_len" [16, 186)
+                r4: int "j" [22, 186)
             }
             .reg r0 List<T0>
             .reg r1 int
@@ -87,38 +88,40 @@
             .reg r3 int
             .reg r4 int
             .reg r5 int
-            .reg r6 bool
-            .reg r7 array<T0>
-            .reg r8 int
+            .reg r6 int
+            .reg r7 bool
+            .reg r8 array<T0>
             .reg r9 int
-            .reg r10 T0
-            .reg r11 array<T0>
-            .reg r12 int
+            .reg r10 int
+            .reg r11 T0
+            .reg r12 array<T0>
             .reg r13 int
-            .reg r14 array<T0>
-            .reg r15 int
+            .reg r14 int
+            .reg r15 array<T0>
             .reg r16 int
-            .reg r17 void
+            .reg r17 int
+            .reg r18 void
             GET_FIELD r2, r0, token(83886081)  ; line:25 col:9
             ARRAY_LEN r3, r2
-            LOAD_INT r4, 1  ; line:27 col:9
-            SUB_I r5, r3, r4
-            CMP_LT_I r6, r1, r5
-            BR_FALSE r6, 98
-            GET_FIELD r7, r0, token(83886081)  ; line:28 col:13
-            LOAD_INT r8, 1
-            ADD_I r9, r1, r8
-            ARRAY_LOAD r10, r7, r9
-            GET_FIELD r11, r0, token(83886081)
-            ARRAY_STORE r11, r1, r10
-            LOAD_INT r12, 1  ; line:29 col:13
-            ADD_I r13, r1, r12
-            MOV r1, r13
+            MOV r4, r1  ; line:26 col:9
+            LOAD_INT r5, 1  ; line:27 col:9
+            SUB_I r6, r3, r5
+            CMP_LT_I r7, r4, r6
+            BR_FALSE r7, 98
+            GET_FIELD r8, r0, token(83886081)  ; line:28 col:13
+            LOAD_INT r9, 1
+            ADD_I r10, r4, r9
+            ARRAY_LOAD r11, r8, r10
+            GET_FIELD r12, r0, token(83886081)
+            ARRAY_STORE r12, r4, r11
+            LOAD_INT r13, 1  ; line:29 col:13
+            ADD_I r14, r4, r13
+            MOV r4, r14
             BR -118
-            GET_FIELD r14, r0, token(83886081)  ; line:31 col:9
-            LOAD_INT r15, 1
-            SUB_I r16, r3, r15
-            ARRAY_RESIZE r14, r16
+            GET_FIELD r15, r0, token(83886081)  ; line:31 col:9
+            LOAD_INT r16, 1
+            SUB_I r17, r3, r16
+            ARRAY_RESIZE r15, r17
             RET_VOID
         }
         .method "has" (item: T0) -> bool pub {
