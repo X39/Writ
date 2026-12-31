@@ -14,7 +14,7 @@ Bytes 4–5:   u16 format_version    (starts at 1, bumps on incompatible layout 
 Bytes 6–7:   u16 flags             (bit 0 = debug info present, rest reserved)
 ```
 
-**Format version history:** Version 1 — initial format (MethodDef row: 20 bytes). Version 2 — added `param_count(u16)` to MethodDef (row: 24 bytes, padded from 22). Version 3 — TypeDef.kind=4 (class) added; kind=0 (struct) now means value type. Version 4 — TYPEOF opcode added (reflection; section 3.10, section 4.2 0x0A30). Version 5 — array opcode overhaul (`ARRAY_RESIZE`, `ARRAY_COPY`, sized and filled array construction). Version 6 — appended `owner(token)` to MethodDef (row: 28 bytes), making method ownership explicit. Version 7 — made generic-instance (`0x11`) and function (`0x30`) TypeRef payloads recursive and self-contained, replacing TypeSpec-row and blob-offset indirection. Version 8 — appended `flags(u16)` plus two bytes of padding to MethodRef (row: 16 bytes), recording the receiver ABI in cross-module method identity. Version 9 — removed `SPAWN_DETACHED`; made `GET_FIELD`/`SET_FIELD` operands strict FieldDef-or-FieldRef metadata tokens; expanded `NEW` and `SPAWN_ENTITY` to carry an exact, consecutive field-initializer block; and made FieldDef `READONLY` apply to every post-construction write. Raw field ordinals and the older two-operand construction encodings are no longer valid. Version 10 — added `CMP_EQ_R` (section 3.5, section 4.2 0x0506); added `GET_COMPONENT_OPT` (section 3.8, section 4.2 0x080A), and `GET_COMPONENT` now returns the component itself instead of an `Option`; `FIND_ALL` now returns an array. Readers reject modules from older format versions with `UnsupportedVersion`.
+**Format version history:** Version 1 — initial format (MethodDef row: 20 bytes). Version 2 — added `param_count(u16)` to MethodDef (row: 24 bytes, padded from 22). Version 3 — TypeDef.kind=4 (class) added; kind=0 (struct) now means value type. Version 4 — TYPEOF opcode added (reflection; section 3.10, section 4.2 0x0A30). Version 5 — array opcode overhaul (`ARRAY_RESIZE`, `ARRAY_COPY`, sized and filled array construction). Version 6 — appended `owner(token)` to MethodDef (row: 28 bytes), making method ownership explicit. Version 7 — made generic-instance (`0x11`) and function (`0x30`) TypeRef payloads recursive and self-contained, replacing TypeSpec-row and blob-offset indirection. Version 8 — appended `flags(u16)` plus two bytes of padding to MethodRef (row: 16 bytes), recording the receiver ABI in cross-module method identity. Version 9 — removed `SPAWN_DETACHED`; made `GET_FIELD`/`SET_FIELD` operands strict FieldDef-or-FieldRef metadata tokens; expanded `NEW` and `SPAWN_ENTITY` to carry an exact, consecutive field-initializer block; and made FieldDef `READONLY` apply to every post-construction write. Raw field ordinals and the older two-operand construction encodings are no longer valid. Version 10 — added `CMP_EQ_R` (section 3.5, section 4.2 0x0506); added `GET_COMPONENT_OPT` (section 3.8, section 4.2 0x080A), and `GET_COMPONENT` now returns the component itself instead of an `Option`; `FIND_ALL` now returns an array; appended `init(token)` to FieldDef and `init(blob)` to ComponentSlot. Readers reject modules from older format versions with `UnsupportedVersion`.
 
 **Module header** (fixed layout, immediately after the magic):
 
@@ -38,7 +38,7 @@ The table directory has a fixed-order entry for each of the 21 metadata tables (
 terminator. Offset 0 is reserved as the empty/null string.
 
 **Blob Heap:** Same encoding as the string heap (length-prefixed byte sequences). Stores TypeRef encodings (§2.15.3),
-method signatures, constant values, and component override data.
+method signatures, constant values, and the lists of initial component values.
 
 **Byte order:** Little-endian throughout (§2.5). Table rows are aligned to 4-byte boundaries.
 
@@ -112,9 +112,8 @@ Semantic Versioning is a widely adopted convention that encodes compatibility in
 principle is that consumers can safely upgrade within the same major version. A change from `2.2.0` to `2.3.0` is safe
 (new features, nothing removed). A change from `1.x` to `3.0.0` signals breaking changes that require consumer updates.
 
-In format version 10, adding any field is a semantic-MAJOR change. Atomic construction encodes an exact field count, and
-FieldDef's `has_default` bit does not serialize code capable of supplying the new value to an already-compiled
-consumer. A future format with callable default initializer metadata may relax this rule.
+Adding any field is a semantic-MAJOR change. Atomic construction encodes an exact field count in every module that
+constructs the type.
 
 **Compatibility rule:** A loaded module with version `A.B.C` satisfies a dependency requirement of `>=X.Y.Z` when
 `A == X` and `(A, B, C) >= (X, Y, Z)` by lexicographic comparison. The major version must match exactly (a major
@@ -169,7 +168,7 @@ with no fields has an empty range without using `field_list = 0`; zero is not a 
 | 2  | **TypeDef**           | name(str), namespace(str), kind(u8), flags(u16), field_list, method_list                 | Types defined in this module (kind distinguishes struct/class/enum/entity/component) |
 | 3  | **TypeRef**           | scope(token:ModuleRef), name(str), namespace(str)                                        | Types in other modules (resolved at load time)        |
 | 4  | **TypeSpec**          | signature(blob)                                                                          | Addressable instantiated type using a complete TypeRef descriptor |
-| 5  | **FieldDef**          | name(str), type_sig(blob), flags(u16)                                                    | Fields on types defined here                          |
+| 5  | **FieldDef**          | name(str), type_sig(blob), flags(u16), init(token:MethodDef)                             | Fields on types defined here                          |
 | 6  | **FieldRef**          | parent(token:TypeDef/TypeRef), name(str), type_sig(blob)                                 | Fields resolved by complete identity at load time     |
 | 7  | **MethodDef**         | name(str), signature(blob), flags(u16), body_offset(u32), body_size(u32), reg_count(u16), param_count(u16), owner(token) | Methods/functions defined here                        |
 | 8  | **MethodRef**         | parent(token:ModuleRef/TypeDef/TypeRef/TypeSpec), name(str), signature(blob), flags(u16) | Functions/methods in other modules (resolved by complete identity) |
@@ -181,7 +180,7 @@ with no fields has an empty range without using `field_list = 0`; zero is not a 
 | 14 | **GenericConstraint** | param(row:GenericParam), constraint(token)                                               | Bounds on type parameters                             |
 | 15 | **GlobalDef**         | name(str), type_sig(blob), flags(u16), init_value(blob)                                  | Constants and `global mut` variables                  |
 | 16 | **ExternDef**         | name(str), signature(blob), import_name(str), flags(u16)                                 | Extern function declarations                          |
-| 17 | **ComponentSlot**     | owner_entity(token:TypeDef), component_type(token)                                       | Entity → component bindings                           |
+| 17 | **ComponentSlot**     | owner_entity(token:TypeDef), component_type(token), init(blob)                           | Entity → component bindings with their initial values |
 | 18 | **LocaleDef**         | dlg_method(token:MethodDef), locale(str), loc_method(token:MethodDef)                    | Dialogue locale dispatch                              |
 | 19 | **ExportDef**         | name(str), item_kind(u8), item(token)                                                    | Convenience index of pub-visible items                |
 | 20 | **AttributeDef**      | owner(token), owner_kind(u8), name(str), value(blob)                                     | Metadata attributes ([Singleton], etc.)               |
@@ -203,6 +202,19 @@ is_component_field, and bit 3 = read-only after construction. Remaining bits are
 `mut` is present. Runtime-provided and programmatically-authored modules use the same bit, for example on
 `Array.length`. The bit is enforced by ordinary `SET_FIELD` as well as reflection; visibility does not affect
 mutability.
+
+**Initializer methods:** An initial value is stored as a static method without parameters that returns it. It may contain
+any expression. `FieldDef.init` names the method for the field's default; it is null exactly if `has_default` is clear.
+`ComponentSlot.init` lists the initial values of a component:
+
+```text
+count:   u16
+entries: count times { field: u32, method: u32 }
+```
+
+`field` is a FieldDef or FieldRef token, `method` a MethodDef or MethodRef token. There is an entry for every field that
+the `use` declaration sets and for every other field with a default, in the order of the component's fields. A field
+without an entry gets its initial value from the host.
 
 **MethodDef.param_count:** The number of parameter registers at method entry — registers `r0` through `r(param_count-1)` hold argument values as described in §2.16.6. For methods with an explicit `self`, `r0` is `self` and counts toward `param_count`. For free functions, `r0` is the first regular parameter. This field allows tooling to determine the register layout without parsing the method body or counting entries in the ParamDef table.
 
@@ -313,8 +325,9 @@ No defer table or exception table is needed in the method body. The defer stack 
 
 1. Evaluate and pack one value per script field in declaration order.
 2. `SPAWN_ENTITY r, type_token, field_count, r_base` — Validate every operand before side effects. Allocate pending
-   entity storage already containing the complete script-field vector, retain its canonical type identity, and notify
-   the host to provision the ComponentSlot declarations. The entity is not yet alive and `on_create` has not run.
+   entity storage already containing the complete script-field vector, retain its canonical type identity, evaluate the
+   initial component values, and notify the host to provision the ComponentSlot declarations with them. The
+   entity is not yet alive and `on_create` has not run.
 3. `INIT_ENTITY r` — Transition the pending entity to alive, complete host initialization, and fire `on_create`.
 
 **Safety invariant:** Every `SPAWN_ENTITY` must be followed by exactly one `INIT_ENTITY` for the same entity before the

@@ -113,9 +113,7 @@ generation-indexed array is recommended, where each slot holds the entity's scri
 handle validation (stale handles detected by generation mismatch). Component access should resolve
 against the entity's `ComponentSlot` list from the TypeDef metadata — a type-tag lookup returning the component
 reference or `None`. Singleton entities (marked `[Singleton]`) should be maintained in a per-type registry indexed by
-TypeDef token; `GET_OR_CREATE` checks this registry first. Until field-default initializers are represented in module
-metadata, its create branch is valid only for entities with zero script fields; attempting to create a field-bearing
-singleton through this instruction crashes and source must use an ordinary `new` expression.
+TypeDef token; `GET_OR_CREATE` checks this registry first.
 
 ## 2.9.6 GC Roots
 

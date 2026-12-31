@@ -63,7 +63,7 @@ engine's logic loop — the host processes changes on its own tick, not asynchro
 This means:
 
 - `SPAWN_ENTITY` validates and atomically installs the complete script-field vector before registering the pending
-  entity or notifying the host. The host provisions components from ComponentSlot metadata.
+  entity or notifying the host. The host provisions components with their initial values (§2.16.5).
 - `SET_FIELD` on a mutable script field -> runtime updates heap directly. A read-only field crashes before mutation.
 - `SET_FIELD` on component field -> runtime proxies to host, suspends until host confirms.
 - `GET_COMPONENT`, `GET_COMPONENT_OPT` -> runtime proxies to host.

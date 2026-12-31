@@ -24,8 +24,7 @@ let m = new Merchant { name: "Old Tim", gold: 100 };
 ## 1.9.1 Construction
 
 Classes are constructed with the `new` keyword followed by the type name and brace-enclosed field initializers. Fields
-with default values may be omitted when the compiler has the default expression available. Fields without defaults are
-required at every construction site. Version 10's cross-module limitation is specified in Section 2.11.
+with default values may be omitted. Fields without defaults are required at every construction site.
 
 `new` for a class **allocates memory on the GC heap**. The variable holds a reference (pointer) to the heap object.
 Assigning a class value copies the reference — both variables refer to the same object. This contrasts with structs,

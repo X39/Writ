@@ -23,8 +23,7 @@ let v = new Vec2 { x: 1.0, y: 2.0 };
 ## 1.8.1 Construction
 
 Structs are constructed with the `new` keyword followed by the type name and brace-enclosed field initializers. Fields
-with default values may be omitted when the compiler has the default expression available. Fields without defaults are
-required at every construction site. Version 10's cross-module limitation is specified in Section 2.11.
+with default values may be omitted. Fields without defaults are required at every construction site.
 
 `new` for a struct does **not** allocate heap memory. The value is initialized inline — the struct lives in a register
 or on the stack, not on the GC heap. This contrasts with classes, where `new` allocates on the GC heap (see Section 1.9).

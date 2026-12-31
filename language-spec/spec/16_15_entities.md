@@ -261,12 +261,14 @@ An entity declaration lowers to a TypeDef with fields, component slots, methods,
 Each `entity` declaration produces a TypeDef in the IL metadata with kind `Entity`. The TypeDef contains:
 
 - **Fields:** All entity properties (`name: string`, etc.) become regular fields on the TypeDef. FieldDef records
-  whether a default exists, while version 10 does not serialize the default expression itself.
+  whether a default exists and names the method that gives it.
 - **Component slots:** Each `use Component { ... }` declaration registers a component type index on the entity type.
   Component instances are allocated and attached by the host engine during `SPAWN_ENTITY` — they are not stored as
   inline fields on the entity class.
-- **Component overrides:** Field overrides specified in `use Health { current: 80, max: 80 }` are stored in the TypeDef
-  metadata and applied to the component instance during entity construction.
+- **Initial component values:** Values given in `use Health { current: 80, max: 80 }`, and the defaults of the component's
+  other fields, are the values with which the component starts. They may be any expression, are evaluated for each new
+  entity after its script fields, and are passed to the host with "entity spawned" (IL spec §2.14.2). From then on the
+  host owns the component. Its `mut` fields can change at any time, and the initial values are not used again.
 
 ```writ
 // entity Guard { name: string = "Guard", health: int = 80, use Sprite { ... }, ... }
@@ -274,7 +276,7 @@ Each `entity` declaration produces a TypeDef in the IL metadata with kind `Entit
 //   TypeDef(Guard, kind=Entity)
 //     fields: [name: string, health: int, maxHealth: int, ...]
 //     component_slots: [Speaker, Sprite, Collider]
-//     component_overrides: [Speaker.displayName="Guard", Sprite.texture="res://...", ...]
+//     initial component values: [Speaker.displayName="Guard", Sprite.texture="res://...", ...]
 ```
 
 ### 1.15.7.2 Method Lowering
@@ -330,8 +332,8 @@ The full sequence:
    registers.
 2. **SPAWN_ENTITY** validates the type, exact field count, and initializer register range before any allocation,
    registry update, destination write, request-id change, or host notification. It then creates the entity in pending
-   state with its complete script-field vector and asks the host to provision declared components. It does not fire
-   `on_create`.
+   state with its complete script-field vector, evaluates the initial component values, and asks the host to provision
+   the declared components with them. It does not fire `on_create`.
 3. **INIT_ENTITY** transitions the complete pending entity to alive, confirms host initialization, and fires
    `on_create`.
 

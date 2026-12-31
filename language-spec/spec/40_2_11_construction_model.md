@@ -12,11 +12,8 @@ construction-site initializer replaces that field's default expression. It evalu
 order and packs their results into consecutive registers. If evaluating any expression crashes, no construction
 instruction executes and no object or entity is created.
 
-**Version 10 cross-module defaults:** FieldDef records `has_default` but does not contain the default expression or an
-initializer method. A compiler can inline a default only when it has the declaring source expression. When constructing
-an imported type, the source must therefore provide every field explicitly; omitting an imported field whose metadata
-only says `has_default` is a compile-time error. The compiler must not substitute `Void`, a primitive zero, or an
-uninitialized slot. A future module version may replace this limitation with serialized initializer thunks.
+**Defaults:** The default of a field that the construction site leaves out is the result of the field's initializer method
+(§2.16.5). This works for types of other modules, too.
 
 `NEW` and `SPAWN_ENTITY` receive the complete initializer block:
 
@@ -48,9 +45,8 @@ No lifecycle hooks are called for structs. Construction is complete when `NEW` r
 **Entity construction:**
 
 1. Evaluate and pack every script-field value.
-2. `SPAWN_ENTITY r_dst, type_token, field_count, r_base` — validate first, then allocate a pending entity whose script
-   fields are already complete, register its canonical type identity, and ask the host to provision components from
-   ComponentSlot metadata.
+2. `SPAWN_ENTITY r_dst, type_token, field_count, r_base` — validate first, then evaluate the initial values of the
+   components (§2.16.5) and ask the host to make the entity with them. If an initial value crashes, no entity is made.
 3. `INIT_ENTITY r_dst` — transition the entity to alive, complete host initialization, and fire `on_create`.
 
 The separation of `SPAWN_ENTITY` and `INIT_ENTITY` is a lifecycle/host boundary, not a mutable-field initialization

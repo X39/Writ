@@ -29,7 +29,7 @@
 | Self parameter               | **Explicit `self`/`mut self`**                     | Methods take explicit receiver; operators and lifecycle hooks have implicit self                                  |
 | Component back-ref           | **Hidden owner association**                       | Runtime/host associates a component with its entity during SPAWN_ENTITY; it is unreachable from Writ source and used internally for component access lowering |
 | Construction syntax          | **`new Type { ... }`**                             | `new` keyword disambiguates construction from blocks; same syntax for structs, classes, and entities              |
-| Default field values         | **Runtime expressions, inlined**                   | Compiler evaluates one default/override per field in declaration order and passes the complete block to atomic `NEW`/`SPAWN_ENTITY` |
+| Default field values         | **Runtime expressions, initializer methods**       | One default/override per field is evaluated in declaration order, and the complete block goes to atomic `NEW`/`SPAWN_ENTITY`; defaults are methods in the module, also for initial component values |
 | Components                   | **Extern-only, data-only**                         | No script-defined components; components are host-provided data schemas, no methods                               |
 | Lifecycle hooks              | **Universal `on` hooks**                           | `on create/finalize/serialize/deserialize` on classes and entities; `on destroy/interact` entity-only             |
 | Host communication           | **Suspend-and-confirm**                            | Runtime suspends on host operations until host confirms; aligns with game engine logic loop                       |

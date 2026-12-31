@@ -73,7 +73,7 @@ extern and data-only — they are host-managed instances attached to the entity.
 //   TypeDef(Guard, kind=Entity)
 //     fields: [name: string, health: int, maxHealth: int, ...]
 //     component_slots: [Speaker, Sprite, Collider]
-//     component_overrides: [Speaker.displayName="Guard", Sprite.texture="res://...", ...]
+//     initial component values: [Speaker.displayName="Guard", Sprite.texture="res://...", ...]
 //     hooks, by kind: [__on_create, __on_destroy, __on_finalize, __on_serialize, __on_deserialize]
 
 // Methods lower to:
