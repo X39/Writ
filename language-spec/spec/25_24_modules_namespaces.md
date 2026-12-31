@@ -367,7 +367,7 @@ fn example(m: Merchant) {
 
 ### 1.24.6.3 Entity and Component Members
 
-Entities and components follow the same rules as structs:
+Entities and components follow the same rules as structs and classes:
 
 ```writ
 pub entity Guard {

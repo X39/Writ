@@ -26,7 +26,7 @@ All higher-level constructs lower to simpler ones at compile time:
 
 ```writ
 dlg      →  fn calls (say, choice, etc.)
-entity   →  struct + impl + component registration
+entity   →  class + impl + component registration
 contract →  dispatch table entries
 operator →  contract impl (Add, Sub, etc.)
 T?       →  Option<T>

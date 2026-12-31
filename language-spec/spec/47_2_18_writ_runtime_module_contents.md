@@ -110,7 +110,7 @@ automatically (§1.11.1, §2.7). Each contract produces a `ContractDef` row in t
 | `Eq<T>`  | `operator ==(other: T) -> bool` | `==`     |
 | `Ord<T>` | `operator <(other: T) -> bool`  | `<`      |
 
-Derived operators `!=`, `>`, `<=`, `>=` are compiler desugaring from `Eq` and `Ord` (§17.4).
+Derived operators `!=`, `>`, `<=`, `>=` are compiler desugaring from `Eq` and `Ord` (§1.18.4).
 
 **Indexing:**
 
