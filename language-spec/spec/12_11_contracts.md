@@ -51,6 +51,10 @@ These contracts are implicitly defined by the compiler and map to operator synta
 
 > `!=` is auto-derived as `!(a == b)` from `Eq`. `>`, `<=`, `>=` are auto-derived from `Ord` and `Eq`. These cannot be
 > overridden individually.
+>
+> Every type satisfies `Eq` for itself, because every type has an `==` (see Section 1.18.5). An implementation is only
+> needed for another meaning, or to compare with another type. A contract used as a type satisfies it only if the
+> contract declares `operator ==`.
 
 **Indexing operators:**
 

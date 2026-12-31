@@ -7,7 +7,7 @@
 | Integer Arithmetic | 6      | ADD_I, SUB_I, MUL_I, DIV_I, MOD_I, NEG_I                                                                                      |
 | Float Arithmetic   | 6      | ADD_F, SUB_F, MUL_F, DIV_F, MOD_F, NEG_F                                                                                      |
 | Bitwise & Logical  | 5      | BIT_AND, BIT_OR, SHL, SHR, NOT                                                                                                |
-| Comparison         | 6      | CMP_EQ_I, CMP_EQ_F, CMP_EQ_B, CMP_EQ_S, CMP_LT_I, CMP_LT_F                                                                    |
+| Comparison         | 7      | CMP_EQ_I, CMP_EQ_F, CMP_EQ_B, CMP_EQ_S, CMP_LT_I, CMP_LT_F, CMP_EQ_R                                                          |
 | Control Flow       | 6      | BR, BR_TRUE, BR_FALSE, SWITCH, RET, RET_VOID                                                                                  |
 | Calls & Delegates  | 6      | CALL, CALL_VIRT, CALL_EXTERN, NEW_DELEGATE, CALL_INDIRECT, TAIL_CALL                                                          |
 | Object Model       | 10     | NEW, GET_FIELD, SET_FIELD, SPAWN_ENTITY, INIT_ENTITY, GET_COMPONENT, GET_OR_CREATE, FIND_ALL, DESTROY_ENTITY, ENTITY_IS_ALIVE |
@@ -21,5 +21,5 @@
 | Conversion         | 6      | I2F, F2I, I2S, F2S, B2S, CONVERT                                                                                              |
 | Strings            | 3      | STR_CONCAT, STR_BUILD, STR_LEN                                                                                                |
 | Boxing             | 2      | BOX, UNBOX                                                                                                                    |
-| **Total**          | **92** |                                                                                                                               |
+| **Total**          | **93** |                                                                                                                               |
 

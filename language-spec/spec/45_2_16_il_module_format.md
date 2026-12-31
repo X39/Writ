@@ -14,7 +14,7 @@ Bytes 4–5:   u16 format_version    (starts at 1, bumps on incompatible layout 
 Bytes 6–7:   u16 flags             (bit 0 = debug info present, rest reserved)
 ```
 
-**Format version history:** Version 1 — initial format (MethodDef row: 20 bytes). Version 2 — added `param_count(u16)` to MethodDef (row: 24 bytes, padded from 22). Version 3 — TypeDef.kind=4 (class) added; kind=0 (struct) now means value type. Version 4 — TYPEOF opcode added (reflection; section 3.10, section 4.2 0x0A30). Version 5 — array opcode overhaul (`ARRAY_RESIZE`, `ARRAY_COPY`, sized and filled array construction). Version 6 — appended `owner(token)` to MethodDef (row: 28 bytes), making method ownership explicit. Version 7 — made generic-instance (`0x11`) and function (`0x30`) TypeRef payloads recursive and self-contained, replacing TypeSpec-row and blob-offset indirection. Version 8 — appended `flags(u16)` plus two bytes of padding to MethodRef (row: 16 bytes), recording the receiver ABI in cross-module method identity. Version 9 — removed `SPAWN_DETACHED`; made `GET_FIELD`/`SET_FIELD` operands strict FieldDef-or-FieldRef metadata tokens; expanded `NEW` and `SPAWN_ENTITY` to carry an exact, consecutive field-initializer block; and made FieldDef `READONLY` apply to every post-construction write. Raw field ordinals and the older two-operand construction encodings are no longer valid. Readers reject modules from older format versions with `UnsupportedVersion`.
+**Format version history:** Version 1 — initial format (MethodDef row: 20 bytes). Version 2 — added `param_count(u16)` to MethodDef (row: 24 bytes, padded from 22). Version 3 — TypeDef.kind=4 (class) added; kind=0 (struct) now means value type. Version 4 — TYPEOF opcode added (reflection; section 3.10, section 4.2 0x0A30). Version 5 — array opcode overhaul (`ARRAY_RESIZE`, `ARRAY_COPY`, sized and filled array construction). Version 6 — appended `owner(token)` to MethodDef (row: 28 bytes), making method ownership explicit. Version 7 — made generic-instance (`0x11`) and function (`0x30`) TypeRef payloads recursive and self-contained, replacing TypeSpec-row and blob-offset indirection. Version 8 — appended `flags(u16)` plus two bytes of padding to MethodRef (row: 16 bytes), recording the receiver ABI in cross-module method identity. Version 9 — removed `SPAWN_DETACHED`; made `GET_FIELD`/`SET_FIELD` operands strict FieldDef-or-FieldRef metadata tokens; expanded `NEW` and `SPAWN_ENTITY` to carry an exact, consecutive field-initializer block; and made FieldDef `READONLY` apply to every post-construction write. Raw field ordinals and the older two-operand construction encodings are no longer valid. Version 10 — added `CMP_EQ_R` (section 3.5, section 4.2 0x0506). Readers reject modules from older format versions with `UnsupportedVersion`.
 
 **Module header** (fixed layout, immediately after the magic):
 
@@ -79,7 +79,7 @@ Before reading or writing object storage, the runtime validates the token table,
 resolution state, and the receiver's canonical runtime type identity against the field's declaring TypeDef. Any
 failure is a runtime error and therefore crashes the current task. There is no compatibility interpretation of an
 unqualified integer as a field ordinal and no fallback to field zero. Since this operand contract is incompatible
-with older binaries, version 9 readers reject all older module versions instead of attempting to reinterpret them.
+with older binaries, version 10 readers reject all older module versions instead of attempting to reinterpret them.
 
 Entity allocation resolves its module-relative type operand before creating the instance. The runtime retains the
 resolved `(module, TypeDef)` identity with the entity for its complete lifetime, including the pending-construction
@@ -112,7 +112,7 @@ Semantic Versioning is a widely adopted convention that encodes compatibility in
 principle is that consumers can safely upgrade within the same major version. A change from `2.2.0` to `2.3.0` is safe
 (new features, nothing removed). A change from `1.x` to `3.0.0` signals breaking changes that require consumer updates.
 
-In format version 9, adding any field is a semantic-MAJOR change. Atomic construction encodes an exact field count, and
+In format version 10, adding any field is a semantic-MAJOR change. Atomic construction encodes an exact field count, and
 FieldDef's `has_default` bit does not serialize code capable of supplying the new value to an already-compiled
 consumer. A future format with callable default initializer metadata may relax this rule.
 

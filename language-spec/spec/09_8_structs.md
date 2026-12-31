@@ -24,7 +24,7 @@ let v = new Vec2 { x: 1.0, y: 2.0 };
 
 Structs are constructed with the `new` keyword followed by the type name and brace-enclosed field initializers. Fields
 with default values may be omitted when the compiler has the default expression available. Fields without defaults are
-required at every construction site. Version 9's cross-module limitation is specified in Section 2.11.
+required at every construction site. Version 10's cross-module limitation is specified in Section 2.11.
 
 `new` for a struct does **not** allocate heap memory. The value is initialized inline — the struct lives in a register
 or on the stack, not on the GC heap. This contrasts with classes, where `new` allocates on the GC heap (see Section 1.9).
@@ -75,10 +75,9 @@ immutable receiver path or a field without `mut` prevents the write.
 
 ## 1.8.3 Structural Equality
 
-Value-type structs auto-derive field-by-field equality. Two structs are equal if and only if all corresponding fields
-compare equal using the standard equality rules for each field's type. Reference-typed fields use reference equality.
-
-Classes require explicit `Eq` contract implementation — they have no auto-derived equality (see Section 1.9).
+Two structs of the same type are equal if all their fields are equal. Each field is compared with the `==` of its own
+type (see Section 1.18.5): a `string` by its content, a struct field by field, a class as that class defines it. If the
+struct declares `operator ==`, that is used instead.
 
 ## 1.8.4 Passing Semantics
 

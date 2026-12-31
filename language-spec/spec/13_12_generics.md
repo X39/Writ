@@ -40,6 +40,8 @@ The compiler performs generic validation at declaration sites (ensuring bounded 
 at call sites (verifying concrete types satisfy bounds). Value types passed through generic parameters are **boxed** —
 wrapped in a heap-allocated container with a type tag — to allow uniform representation.
 
+The bound `T: Eq` is satisfied by every type, also by a class that declares no `operator ==`.
+
 At runtime, generic dispatch resolves through the **contract dispatch table**: a mapping from
 `(concrete_type_tag, contract_id, method_slot)` to a method entry point. The spec does not mandate a specific dispatch
 strategy — runtimes may use hash tables, vtable arrays, inline caches, or monomorphization as they see fit.

@@ -25,7 +25,7 @@ let m = new Merchant { name: "Old Tim", gold: 100 };
 
 Classes are constructed with the `new` keyword followed by the type name and brace-enclosed field initializers. Fields
 with default values may be omitted when the compiler has the default expression available. Fields without defaults are
-required at every construction site. Version 9's cross-module limitation is specified in Section 2.11.
+required at every construction site. Version 10's cross-module limitation is specified in Section 2.11.
 
 `new` for a class **allocates memory on the GC heap**. The variable holds a reference (pointer) to the heap object.
 Assigning a class value copies the reference — both variables refer to the same object. This contrasts with structs,
@@ -135,6 +135,11 @@ The full sequence:
 
 Construction may establish read-only fields. Once `NEW` returns, every write is an ordinary post-construction write;
 `SET_FIELD` must crash before changing a field whose metadata is read-only.
+
+## 1.9.4 Equality
+
+`==` between two objects of a class tells whether they are the same object. If the class declares `operator ==`, that is
+used instead, also where the object is a field of a struct. See Section 1.18.5.
 
 Entities are specialized classes with additional capabilities. See Section 1.15 (Entities) for entity-specific lifecycle
 hooks (`on destroy`, `on interact`) and the component system.

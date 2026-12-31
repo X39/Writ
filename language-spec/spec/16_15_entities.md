@@ -181,6 +181,8 @@ because entities can be explicitly destroyed while other code still holds refere
 After `Entity.destroy(entity)` is called:
 
 - Existing handles are **not** invalidated or nulled. They remain valid values that can be stored, passed, and compared.
+  `==` tells whether two handles name the same entity, alive or dead, unless the entity type declares its own
+  `operator ==` (see Section 1.18.5).
 - Accessing fields, components, or methods through a dead handle **crashes the task** — same severity as unwrapping
   None.
 - Use `Entity.isAlive(entity)` to check whether a handle refers to a live entity without crashing.
@@ -260,7 +262,7 @@ An entity declaration lowers to a TypeDef with fields, component slots, methods,
 Each `entity` declaration produces a TypeDef in the IL metadata with kind `Entity`. The TypeDef contains:
 
 - **Fields:** All entity properties (`name: string`, etc.) become regular fields on the TypeDef. FieldDef records
-  whether a default exists, while version 9 does not serialize the default expression itself.
+  whether a default exists, while version 10 does not serialize the default expression itself.
 - **Component slots:** Each `use Component { ... }` declaration registers a component type index on the entity type.
   Component instances are allocated and attached by the host engine during `SPAWN_ENTITY` — they are not stored as
   inline fields on the entity class.

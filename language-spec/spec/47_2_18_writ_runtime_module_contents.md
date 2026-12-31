@@ -163,6 +163,8 @@ All primitive contract implementations are intrinsic — the runtime provides na
 to dedicated IL instructions. For direct primitive operations, the compiler emits the dedicated instruction (§2.7).
 The `ImplDef` entries exist for generic dispatch when primitives are boxed through generic parameters.
 
+`Option`, `Result`, and `Range` implement `Eq` like every enum and struct (§1.18.5).
+
 **int:**
 
 | Contract           | Intrinsic Instruction      |

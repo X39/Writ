@@ -94,5 +94,28 @@ Some operators are auto-derived from a base implementation and cannot be overrid
 | `a <= b` | `Eq` + `Ord` | `a < b \|\| a == b` |
 | `a >= b` | `Eq` + `Ord` | `b < a \|\| a == b` |
 
+## 1.18.5 Equality
+
+Every type has exactly one `==`. The type decides what it means, not the place where the value stands. `!=` is always
+`!(a == b)`.
+
+| Type                             | `a == b`                                                                                              |
+|----------------------------------|-------------------------------------------------------------------------------------------------------|
+| `int`                            | the same number                                                                                       |
+| `float`                          | the same number; NaN equals nothing, not even itself                                                  |
+| `bool`                           | the same value                                                                                        |
+| `string`                         | the same text                                                                                         |
+| Struct                           | its own `operator ==`, else: every field is equal, each by the `==` of its type                       |
+| Enum, also `Option` and `Result` | its own `operator ==`, else: the same variant, and every value in it is equal by the `==` of its type |
+| Class                            | its own `operator ==`, else: the same object                                                          |
+| Array                            | the same array; the contents are not compared                                                         |
+| Function value                   | the same function value; every use of a function's name makes a new one                               |
+| Entity                           | its own `operator ==`, else: the same entity, alive or dead                                           |
+| Component                        | the same component of the same entity                                                                 |
+| Contract as a type               | only if the contract declares `operator ==`, else a compile error                                     |
+
+A variable of type `Entity` changes nothing: if both entities have the same type and that type declares `operator ==`,
+it is used. If an entity's own `operator ==` reads a script field of a dead entity, it crashes like any other access.
+
 ---
 

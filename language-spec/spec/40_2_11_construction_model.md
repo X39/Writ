@@ -12,7 +12,7 @@ construction-site initializer replaces that field's default expression. It evalu
 order and packs their results into consecutive registers. If evaluating any expression crashes, no construction
 instruction executes and no object or entity is created.
 
-**Version 9 cross-module defaults:** FieldDef records `has_default` but does not contain the default expression or an
+**Version 10 cross-module defaults:** FieldDef records `has_default` but does not contain the default expression or an
 initializer method. A compiler can inline a default only when it has the declaring source expression. When constructing
 an imported type, the source must therefore provide every field explicitly; omitting an imported field whose metadata
 only says `has_default` is a compile-time error. The compiler must not substitute `Void`, a primitive zero, or an

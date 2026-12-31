@@ -63,6 +63,7 @@ Opcodes are partitioned by category in the high byte (see §2.5 for the scheme).
 | `0x0503` | CMP_EQ_S | RRR   |
 | `0x0504` | CMP_LT_I | RRR   |
 | `0x0505` | CMP_LT_F | RRR   |
+| `0x0506` | CMP_EQ_R | RRR   |
 
 ## 0x06 — Control Flow
 
