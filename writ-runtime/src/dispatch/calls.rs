@@ -388,6 +388,9 @@ pub(super) fn exec_call_extern(
                     let known = entity_types.iter().find(|(at, _)| *at == i);
                     resolve_entity_display_name(*e, known.map(|(_, found)| found), ctx.modules)
                 }
+                Value::Component { entity, .. } => {
+                    format!("<component of entity@{}>", entity.index)
+                }
                 Value::Struct { type_idx, .. } => format!("<struct@{}>", type_idx),
             }
         })
@@ -876,6 +879,7 @@ pub(super) fn resolve_runtime_type_key(
             _ => u32::MAX,
         },
         Value::Entity(_) => find_type_key_by_name(modules, 0, "Entity"),
+        Value::Component { type_key, .. } => type_key,
         Value::Void => u32::MAX,
         Value::Struct { href, .. } => match heap.get_object(href) {
             Ok(HeapObject::Struct { type_key, .. }) => *type_key,

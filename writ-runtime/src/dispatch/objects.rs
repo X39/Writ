@@ -1,10 +1,12 @@
+use crate::entity::ComponentType;
 use crate::gc::GcHeap;
 use crate::heap::HeapObject;
-use crate::value::{HeapRef, Value};
+use crate::host::{HostRequest, HostResponse};
+use crate::value::{EntityId, HeapRef, Value};
 use writ_module::instruction::ArrayDefaultKind;
 use writ_module::tables::FIELD_FLAG_READONLY;
 
-use super::entities::{fields_of, or_end};
+use super::entities::{ask, fields_of, or_end};
 use super::{ExecContext, ExecutionResult, helpers};
 
 // ── Struct Object Model ────────────────────────────────────────
@@ -182,29 +184,12 @@ fn checked_field_register(
     Ok(register)
 }
 
-fn resolve_field_target(
+/// The field that a token names: its module, its type, which field of the module it is, and
+/// its place in the type.
+fn resolve_field(
     ctx: &ExecContext<'_>,
-    object: Value,
     field_operand: u32,
-) -> Result<ResolvedFieldTarget, String> {
-    let (href, entity_identity, is_entity) = match object {
-        Value::Struct { href, .. } | Value::Ref(href) => (href, None, false),
-        Value::Entity(entity) => {
-            let href = ctx.entity_registry.fields(entity).ok_or_else(|| {
-                format!(
-                    "entity {}:{} is not alive or has no script fields",
-                    entity.index, entity.generation
-                )
-            })?;
-            (href, ctx.entity_registry.entity_type(entity), true)
-        }
-        other => {
-            return Err(format!(
-                "expected struct, class, or entity receiver, got {other:?}"
-            ));
-        }
-    };
-
+) -> Result<(usize, usize, usize, usize), String> {
     let token = writ_module::MetadataToken(field_operand);
     if token.is_null() {
         return Err("null field token".into());
@@ -215,7 +200,7 @@ fn resolve_field_target(
         .ok_or_else(|| format!("field token 0x{field_operand:08x} has row zero"))?
         as usize;
 
-    let (target_module_idx, owner_type_idx, field_def_idx, field_offset) =
+    Ok(
         match writ_module::tables::TableId::from_u8(token.table_id()) {
             Some(writ_module::tables::TableId::FieldDef) => {
                 let location = ctx.modules[ctx.current_module_idx]
@@ -279,7 +264,129 @@ fn resolve_field_target(
                     token.table_id()
                 ));
             }
-        };
+        },
+    )
+}
+
+/// A field of a component that a script reads or writes.
+struct ComponentField {
+    component: ComponentType,
+    place: usize,
+    flags: u16,
+    name: String,
+}
+
+fn component_field(
+    ctx: &ExecContext<'_>,
+    type_key: u32,
+    field_operand: u32,
+) -> Result<ComponentField, String> {
+    let (module_idx, owner, field, place) = resolve_field(ctx, field_operand)?;
+    let component = ComponentType::from_key(type_key);
+    if component != ComponentType::new(module_idx, owner) {
+        return Err(format!(
+            "the field is not one of the component {component:?}"
+        ));
+    }
+    let module = &ctx.modules[module_idx].module;
+    let field = &module.field_defs[field];
+    let name = |offset| writ_module::heap::read_string(&module.string_heap, offset);
+    let owner = name(module.type_defs[owner].name).unwrap_or("?");
+    Ok(ComponentField {
+        component,
+        place,
+        flags: field.flags,
+        name: format!("{owner}.{}", name(field.name).unwrap_or("?")),
+    })
+}
+
+/// Read a field of a component. The host has it.
+fn read_component(
+    ctx: &mut ExecContext<'_>,
+    r_dst: usize,
+    entity: EntityId,
+    type_key: u32,
+    field_operand: u32,
+) -> ExecutionResult {
+    let field = match component_field(ctx, type_key, field_operand) {
+        Ok(field) => field,
+        Err(error) => return ExecutionResult::Crash(format!("GetField: {error}")),
+    };
+    let request = HostRequest::FieldRead {
+        task_id: ctx.task.id,
+        entity,
+        component: field.component,
+        field: field.place,
+    };
+    let value = match or_end!(ask(ctx, request)) {
+        HostResponse::Value(value) => value,
+        HostResponse::EntityHandle(entity) => Value::Entity(entity),
+        other => {
+            let message = format!("the host does not give `{}`: {other:?}", field.name);
+            return ExecutionResult::Crash(message);
+        }
+    };
+    ctx.task.call_stack.last_mut().unwrap().registers[r_dst] = value;
+    ExecutionResult::Continue
+}
+
+/// Have the host change a field of a component.
+fn write_component(
+    ctx: &mut ExecContext<'_>,
+    entity: EntityId,
+    type_key: u32,
+    field_operand: u32,
+    value: Value,
+) -> ExecutionResult {
+    let field = match component_field(ctx, type_key, field_operand) {
+        Ok(field) => field,
+        Err(error) => return ExecutionResult::Crash(format!("SetField: {error}")),
+    };
+    if field.flags & FIELD_FLAG_READONLY != 0 {
+        let message = format!("SetField: cannot write to read-only field '{}'", field.name);
+        return ExecutionResult::Crash(message);
+    }
+    let request = HostRequest::FieldWrite {
+        task_id: ctx.task.id,
+        entity,
+        component: field.component,
+        field: field.place,
+        value,
+    };
+    match or_end!(ask(ctx, request)) {
+        HostResponse::Confirmed | HostResponse::Value(_) => ExecutionResult::Continue,
+        other => {
+            let message = format!("the host does not change `{}`: {other:?}", field.name);
+            ExecutionResult::Crash(message)
+        }
+    }
+}
+
+fn resolve_field_target(
+    ctx: &ExecContext<'_>,
+    object: Value,
+    field_operand: u32,
+) -> Result<ResolvedFieldTarget, String> {
+    let (href, entity_identity, is_entity) = match object {
+        Value::Struct { href, .. } | Value::Ref(href) => (href, None, false),
+        Value::Entity(entity) => {
+            let href = ctx.entity_registry.fields(entity).ok_or_else(|| {
+                format!(
+                    "entity {}:{} is not alive or has no script fields",
+                    entity.index, entity.generation
+                )
+            })?;
+            (href, ctx.entity_registry.entity_type(entity), true)
+        }
+        other => {
+            return Err(format!(
+                "expected struct, class, or entity receiver, got {other:?}"
+            ));
+        }
+    };
+
+    let (target_module_idx, owner_type_idx, field_def_idx, field_offset) =
+        resolve_field(ctx, field_operand)?;
     let target_module = &ctx.modules[target_module_idx].module;
     let field_def = target_module.field_defs.get(field_def_idx).ok_or_else(|| {
         format!(
@@ -353,8 +460,14 @@ pub(super) fn exec_get_field(
         Err(error) => return ExecutionResult::Crash(error),
     };
     let object = frame.registers[r_obj];
-    if let Value::Entity(entity) = object {
-        or_end!(fields_of(ctx, entity));
+    match object {
+        Value::Entity(entity) => {
+            or_end!(fields_of(ctx, entity));
+        }
+        Value::Component { entity, type_key } => {
+            return read_component(ctx, r_dst, entity, type_key, field_token);
+        }
+        _ => {}
     }
     let target = match resolve_field_target(ctx, object, field_token) {
         Ok(target) => target,
@@ -390,8 +503,14 @@ pub(super) fn exec_set_field(
     };
     let object = frame.registers[r_obj];
     let val = frame.registers[r_val];
-    if let Value::Entity(entity) = object {
-        or_end!(fields_of(ctx, entity));
+    match object {
+        Value::Entity(entity) => {
+            or_end!(fields_of(ctx, entity));
+        }
+        Value::Component { entity, type_key } => {
+            return write_component(ctx, entity, type_key, field_token, val);
+        }
+        _ => {}
     }
     let target = match resolve_field_target(ctx, object, field_token) {
         Ok(target) => target,
@@ -591,7 +710,7 @@ fn infer_array_kind(value: &Value, heap: &dyn crate::gc::GcHeap) -> ArrayDefault
             Ok(HeapObject::String(_)) => ArrayDefaultKind::String,
             _ => ArrayDefaultKind::NullReference,
         },
-        Value::Entity(_) | Value::Void => ArrayDefaultKind::NullReference,
+        Value::Entity(_) | Value::Component { .. } | Value::Void => ArrayDefaultKind::NullReference,
         Value::Struct { .. } => ArrayDefaultKind::Unavailable,
     }
 }

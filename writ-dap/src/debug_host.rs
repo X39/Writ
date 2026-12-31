@@ -327,14 +327,16 @@ impl RuntimeHost for DebugHost {
                     _ => HostResponse::Value(Value::Void),
                 }
             }
-            HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-            HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
             _ => HostResponse::Confirmed,
         }
     }
 
     fn on_log(&mut self, level: LogLevel, message: &str) {
         self.log_messages.push((level, message.to_string()));
+    }
+
+    fn held_values(&self) -> Vec<Value> {
+        self.entities.held_values()
     }
 
     fn on_gc_complete(&mut self, _stats: &GcStats) {}

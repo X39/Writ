@@ -71,9 +71,9 @@ Every request has `{ id, task: {index, generation}, type, ...fields }`.
 | `entitySpawn` | `entityType` (`{ name }`), `fields`, `components` (`{ name, fields: { name, value }[] }[]`) |
 | `findEntities` | `entityType` or `null` for all |
 | `entityAlive`, `entityTypeOf` | `entity` |
-| `fieldRead` | `entity`, `fieldIndex` |
-| `fieldWrite` | `entity`, `fieldIndex`, `value` |
-| `getComponent` | `entity`, `componentTypeIndex` |
+| `fieldRead` | `entity`, `component`, `field` (names) |
+| `fieldWrite` | `entity`, `component`, `field`, `value` |
+| `getComponent` | `entity`, `component`, `optional`; answer with `void` if there is none |
 | `initEntity`, `destroyEntity` | `entity` |
 | `join` | `targetTask` |
 

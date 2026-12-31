@@ -257,6 +257,22 @@ impl Domain {
         })
     }
 
+    /// The component type with this name, such as `body::Health`, like `find_entity_type`.
+    pub fn find_component_type(&self, name: &str) -> Option<ComponentType> {
+        let modules = self.modules.iter().enumerate().rev();
+        for (module_idx, module) in modules {
+            for (type_def_idx, type_def) in module.module.type_defs.iter().enumerate() {
+                let kind = writ_module::TypeDefKind::from_u8(type_def.kind);
+                if kind == Some(writ_module::TypeDefKind::Component)
+                    && self.type_name_at(module_idx, type_def_idx).as_deref() == Some(name)
+                {
+                    return Some(ComponentType::new(module_idx, type_def_idx));
+                }
+            }
+        }
+        None
+    }
+
     /// The name of a component type with its namespace, such as `body::Health`.
     pub fn component_type_name(&self, component: &ComponentType) -> Option<String> {
         self.type_name_at(component.module_idx, component.type_def_idx)

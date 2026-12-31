@@ -1,6 +1,5 @@
 use crate::entity::{ComponentType, ComponentValues, EntityState, EntityType};
 use crate::frame::CallFrame;
-use crate::gc::GcHeap;
 use crate::heap::HeapObject;
 use crate::host::{HostRequest, HostResponse, RequestId};
 use crate::loader::LoadedModule;
@@ -484,43 +483,46 @@ pub(super) fn exec_get_component(
 ) -> ExecutionResult {
     let entity =
         helpers::extract_entity(&ctx.task.call_stack.last().unwrap().registers[r_entity as usize]);
-    let req_id = RequestId(*ctx.next_request_id);
-    *ctx.next_request_id += 1;
-    let req = HostRequest::GetComponent {
+    let token = MetadataToken(comp_type_idx);
+    let component = resolve_type_location(ctx.current_module_idx, token, ctx.modules);
+    let Some((module_idx, type_def_idx)) = component else {
+        let message = format!("the component type 0x{comp_type_idx:08x} is not there");
+        return ExecutionResult::Crash(message);
+    };
+    let component = ComponentType::new(module_idx, type_def_idx);
+    let request = HostRequest::GetComponent {
         task_id: ctx.task.id,
         entity,
-        comp_type_idx,
+        component: component.clone(),
         optional,
     };
-    let response = ctx.host.on_request(req_id, &req);
-    let found = match response {
-        HostResponse::Value(val) => val,
-        HostResponse::EntityHandle(eid) => Value::Entity(eid),
-        HostResponse::Confirmed => Value::Void,
-        HostResponse::Error(e) => {
-            return ExecutionResult::Crash(format!("host request failed: {:?}", e));
+    let missing = |reason: &str| {
+        let module = &ctx.modules[module_idx].module;
+        let name = read_string(&module.string_heap, module.type_defs[type_def_idx].name);
+        let (index, generation) = (entity.index, entity.generation);
+        let name = name.unwrap_or("?");
+        ExecutionResult::Crash(format!(
+            "entity {index}:{generation} has no component `{name}`{reason}"
+        ))
+    };
+    let found = match or_end!(ask(ctx, request)) {
+        HostResponse::Value(Value::Void) if optional => Value::Void,
+        HostResponse::Value(Value::Void) => return missing(""),
+        HostResponse::Error(error) => return missing(&format!(": {error:?}")),
+        HostResponse::Value(_) | HostResponse::EntityHandle(_) | HostResponse::Confirmed => {
+            let type_key = component.key();
+            let value = Value::Component { entity, type_key };
+            match optional {
+                true => Value::Ref(super::objects::alloc_some(ctx.heap, value)),
+                false => value,
+            }
         }
-        other @ (HostResponse::Entities(_) | HostResponse::EntityType(_)) => {
+        other => {
             return ExecutionResult::Crash(format!("the host answers for a component: {other:?}"));
         }
-        HostResponse::Suspend => {
-            ctx.task.pending_request = Some((req_id, req));
-            ctx.task.pending_r_dst = r_dst;
-            return ExecutionResult::Suspended(req_id);
-        }
     };
-    let found = component_result(found, optional, ctx.heap);
     ctx.task.call_stack.last_mut().unwrap().registers[r_dst as usize] = found;
     ExecutionResult::Continue
-}
-
-/// What a request for a component gives the script. The host answers nothing for a
-/// component that the entity does not have.
-pub(crate) fn component_result(found: Value, optional: bool, heap: &mut dyn GcHeap) -> Value {
-    if !optional || found == Value::Void {
-        return found;
-    }
-    Value::Ref(super::objects::alloc_some(heap, found))
 }
 
 pub(super) fn exec_get_or_create(

@@ -9,7 +9,7 @@ use super::super::ty::{Ty, TyKind};
 use super::CheckCtx;
 use super::check_expr;
 use crate::ast::expr::AstExpr;
-use crate::resolve::def_map::DefKind;
+use crate::resolve::def_map::{DefId, DefKind};
 
 pub(super) fn check_member_access(
     ctx: &mut CheckCtx,
@@ -675,75 +675,8 @@ pub(super) fn check_typed_bracket_access(
                 index: Box::new(typed_index),
             }
         }
-        TyKind::Entity(def_id) => {
-            // Component access: entity[ComponentName]
-            // The index should be an identifier naming the component
-            let component_name = match index {
-                AstExpr::Ident { name, .. } => Some(name.as_str()),
-                AstExpr::Path { segments, .. } if segments.len() == 1 => Some(segments[0].as_str()),
-                _ => None,
-            };
-
-            if let Some(comp_name) = component_name {
-                // Check if the entity has this component declared (guaranteed access)
-                let has_component = ctx
-                    .type_env
-                    .entity_components
-                    .get(&def_id)
-                    .map(|comps| comps.iter().any(|c| c.name == comp_name))
-                    .unwrap_or(false);
-
-                // Look up the component's type by searching for its DefId
-                let comp_def_id = ctx.def_map.find(comp_name, ctx.place());
-                let comp_ty = comp_def_id.and_then(|did| {
-                    let entry = ctx.def_map.get_entry(did);
-                    if matches!(entry.kind, DefKind::Component | DefKind::ExternComponent) {
-                        // Components are struct-like data containers; use TyKind::Struct for now
-                        Some(ctx.interner.intern(TyKind::Struct(did)))
-                    } else {
-                        None
-                    }
-                });
-
-                if let Some(component_ty) = comp_ty {
-                    let _typed_index = check_expr(ctx, index);
-                    if has_component {
-                        // Guaranteed access: return the component type directly
-                        TypedExpr::ComponentAccess {
-                            ty: component_ty,
-                            span,
-                            receiver: Box::new(typed_obj),
-                            component: comp_name.to_string(),
-                        }
-                    } else {
-                        // Optional access: wrap in Option
-                        let opt_ty = ctx.interner.option(component_ty);
-                        TypedExpr::ComponentAccess {
-                            ty: opt_ty,
-                            span,
-                            receiver: Box::new(typed_obj),
-                            component: comp_name.to_string(),
-                        }
-                    }
-                } else {
-                    let _typed_index = check_expr(ctx, index);
-                    TypedExpr::ComponentAccess {
-                        ty: ctx.interner.error(),
-                        span,
-                        receiver: Box::new(typed_obj),
-                        component: comp_name.to_string(),
-                    }
-                }
-            } else {
-                // Not a component access identifier
-                let typed_index = check_expr(ctx, index);
-                TypedExpr::Index {
-                    ty: ctx.interner.error(),
-                    span,
-                    receiver: Box::new(typed_obj),
-                    index: Box::new(typed_index),
-                }
-            }
+        TyKind::Entity(_) | TyKind::AnyEntity => {
+            check_component_access(ctx, typed_obj, index, span)
         }
         _ => {
             let typed_index = check_expr(ctx, index);
@@ -755,5 +688,54 @@ pub(super) fn check_typed_bracket_access(
             }
             no_index(ctx, typed_obj, vec![typed_index], "[]", span)
         }
+    }
+}
+
+/// `guard[Health]`: the component itself if the type of the entity declares it, otherwise
+/// an `Option`.
+fn check_component_access(
+    ctx: &mut CheckCtx,
+    entity: TypedExpr,
+    index: &AstExpr,
+    span: SimpleSpan,
+) -> TypedExpr {
+    let name = match index {
+        AstExpr::Ident { name, .. } => Some(name.clone()),
+        AstExpr::Path { segments, .. } => Some(segments.join("::")),
+        _ => None,
+    };
+    let found = name
+        .as_ref()
+        .and_then(|name| ctx.definition(name, index.span()));
+    let is_component = |found: &DefId| {
+        let kind = ctx.def_map.get_entry(*found).kind;
+        matches!(kind, DefKind::Component | DefKind::ExternComponent)
+    };
+    let (Some(name), Some(component)) = (&name, found.filter(is_component)) else {
+        let ty = ctx.emit_error(TypeError::ComponentExpected {
+            found: name,
+            span: index.span(),
+            file: ctx.current_file,
+        });
+        return TypedExpr::Error { ty, span };
+    };
+    let is_declared = match ctx.interner.kind(entity.ty()) {
+        TyKind::Entity(entity) => {
+            let declared = ctx.type_env.entity_components.get(entity);
+            let mut declared = declared.into_iter().flatten();
+            declared.any(|one| one.def_id == Some(component))
+        }
+        _ => false,
+    };
+    // A component is a type with fields, like a struct, but its values are no copies.
+    let mut ty = ctx.interner.intern(TyKind::Struct(component));
+    if !is_declared {
+        ty = ctx.interner.option(ty);
+    }
+    TypedExpr::ComponentAccess {
+        ty,
+        span,
+        receiver: Box::new(entity),
+        component: name.clone(),
     }
 }

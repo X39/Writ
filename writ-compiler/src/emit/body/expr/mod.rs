@@ -657,16 +657,28 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
         // ── Component access (GET_COMPONENT) ──────────────────────────────────
         TypedExpr::ComponentAccess { receiver, ty, .. } => {
             let r_entity = emit_expr(emitter, receiver);
-            // Resolve the component type token from the component's ty (TyKind::Struct(def_id))
-            let comp_idx = extract_type_def_id(emitter, *ty)
+            // Without the declaration in the entity type, there may be no such component.
+            let (component, is_optional) = match emitter.interner.kind(*ty) {
+                TyKind::Option(component) => (*component, true),
+                _ => (*ty, false),
+            };
+            let comp_type_idx = extract_type_def_id(emitter, component)
                 .and_then(|def_id| emitter.builder.token_for_def(def_id))
                 .map(|t| t.0)
                 .unwrap_or(0);
             let r_dst = emitter.alloc_reg(*ty);
-            emitter.emit(Instruction::GetComponent {
-                r_dst,
-                r_entity,
-                comp_type_idx: comp_idx,
+            emitter.emit(if is_optional {
+                Instruction::GetComponentOpt {
+                    r_dst,
+                    r_entity,
+                    comp_type_idx,
+                }
+            } else {
+                Instruction::GetComponent {
+                    r_dst,
+                    r_entity,
+                    comp_type_idx,
+                }
             });
             r_dst
         }

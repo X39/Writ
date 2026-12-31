@@ -94,6 +94,10 @@ impl RuntimeHost for Host {
         into.push(message.to_string());
     }
 
+    fn held_values(&self) -> Vec<Value> {
+        self.entities.held_values()
+    }
+
     fn on_gc_complete(&mut self, _: &GcStats) {}
 }
 

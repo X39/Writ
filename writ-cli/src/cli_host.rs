@@ -68,6 +68,7 @@ impl CliHost {
             Value::Ref(_) => "<string>".to_string(),
             Value::Void => "void".to_string(),
             Value::Entity(e) => format!("<entity@{}>", e.index),
+            Value::Component { entity, .. } => format!("<component of entity@{}>", entity.index),
             Value::Struct { type_idx, .. } => format!("<struct@{}>", type_idx),
         }
     }
@@ -196,8 +197,6 @@ impl RuntimeHost for CliHost {
                 }
             }
 
-            HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-            HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
             _ => HostResponse::Confirmed,
         }
     }
@@ -211,6 +210,10 @@ impl RuntimeHost for CliHost {
             LogLevel::Error => "ERROR",
         };
         eprintln!("[{prefix}] {message}");
+    }
+
+    fn held_values(&self) -> Vec<Value> {
+        self.entities.held_values()
     }
 
     fn on_gc_complete(&mut self, stats: &GcStats) {

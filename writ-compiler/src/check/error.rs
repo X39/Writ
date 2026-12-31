@@ -145,6 +145,12 @@ pub enum TypeError {
         span: SimpleSpan,
         file: FileId,
     },
+    /// An entity is indexed with something that is no component type.
+    ComponentExpected {
+        found: Option<String>,
+        span: SimpleSpan,
+        file: FileId,
+    },
     /// Something in the handler of a `defer` would end the function or a loop around it.
     LeavesDefer {
         what: String,
@@ -523,6 +529,16 @@ impl From<TypeError> for Diagnostic {
             .with_primary(file, duplicate_span, "duplicate initializer")
             .with_secondary(file, first_span, "first initialized here")
             .build(),
+            TypeError::ComponentExpected { found, span, file } => {
+                let message = match found {
+                    Some(found) => format!("there is no component type `{found}`"),
+                    None => "an entity is indexed with a component type".to_string(),
+                };
+                Diagnostic::error(code::E0134, message)
+                    .with_primary(file, span, "which component?")
+                    .with_help("name the type, as in `guard[Health]`")
+                    .build()
+            }
             TypeError::LeavesDefer { what, span, file } => {
                 let message = format!("`{what}` cannot leave the block of a `defer`");
                 Diagnostic::error(code::E0132, message)

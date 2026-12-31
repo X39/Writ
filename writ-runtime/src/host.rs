@@ -1,4 +1,4 @@
-use crate::entity::{ComponentValues, EntityType};
+use crate::entity::{ComponentType, ComponentValues, EntityType};
 use crate::gc::GcStats;
 use crate::host_entities::HostEntities;
 use crate::value::{EntityId, TaskId, Value};
@@ -85,23 +85,31 @@ pub enum HostRequest {
         task_id: Option<TaskId>,
         entity: EntityId,
     },
+    /// The value that a field of a component has now. The answer is a `Value`.
     FieldRead {
         task_id: TaskId,
         entity: EntityId,
-        field_idx: u32,
+        component: ComponentType,
+        /// The place of the field in the component: see `Domain::component_field_name`.
+        field: usize,
     },
+    /// Change a `mut` field of a component. The answer is `Confirmed` once it has this
+    /// value, or an error, which crashes the task.
     FieldWrite {
         task_id: TaskId,
         entity: EntityId,
-        field_idx: u32,
+        component: ComponentType,
+        field: usize,
         value: Value,
     },
+    /// Does this entity have such a component? The answer is `Value::Void` if not, and
+    /// anything else, such as `Confirmed`, if it does.
     GetComponent {
         task_id: TaskId,
         entity: EntityId,
-        comp_type_idx: u32,
-        /// Whether the script asks if there is such a component. Without one the host
-        /// answers with `Value::Void`.
+        component: ComponentType,
+        /// Whether the script expects that there may be none. Otherwise the type of the
+        /// entity declares it, and the task crashes without it.
         optional: bool,
     },
     InitEntity {
@@ -151,6 +159,12 @@ pub enum HostResponse {
 pub trait RuntimeHost: Send + Sync {
     /// Handle a request from the runtime. Return a response synchronously.
     fn on_request(&mut self, id: RequestId, req: &HostRequest) -> HostResponse;
+
+    /// The values that the host keeps, so that the garbage collection keeps what is in them.
+    /// Numbers and handles do not matter, but strings, arrays, structs and so on do.
+    fn held_values(&self) -> Vec<Value> {
+        Vec::new()
+    }
 
     /// Handle a log message from the runtime.
     fn on_log(&mut self, level: LogLevel, message: &str);
@@ -355,12 +369,13 @@ impl RuntimeHost for NullHost {
             return answer;
         }
         match req {
-            HostRequest::ExternCall { .. } | HostRequest::GetComponent { .. } => {
-                HostResponse::Value(Value::Void)
-            }
-            HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
+            HostRequest::ExternCall { .. } => HostResponse::Value(Value::Void),
             _ => HostResponse::Confirmed,
         }
+    }
+
+    fn held_values(&self) -> Vec<Value> {
+        self.entities.held_values()
     }
 
     fn on_log(&mut self, _level: LogLevel, _message: &str) {
@@ -495,19 +510,51 @@ mod tests {
     }
 
     #[test]
-    fn null_host_field_read_returns_int_zero() {
+    fn null_host_keeps_the_components() {
         let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
-        let entity = crate::value::EntityId::new(0, 0);
-        let req = HostRequest::FieldRead {
+        let component = ComponentType::new(1, 2);
+        let values = ComponentValues {
+            component: component.clone(),
+            fields: vec![(1, Value::Int(3))],
+        };
+        let entity = host.entities.add_with(None, vec![values]);
+        let ask = |component| HostRequest::GetComponent {
             task_id,
             entity,
-            field_idx: 0,
+            component,
+            optional: true,
         };
-        match host.on_request(RequestId(0), &req) {
-            HostResponse::Value(Value::Int(0)) => {}
-            other => panic!("expected Value(Int(0)), got {:?}", other),
+        let has = host.on_request(RequestId(0), &ask(component.clone()));
+        assert!(matches!(has, HostResponse::Confirmed), "{has:?}");
+        let has = host.on_request(RequestId(0), &ask(ComponentType::new(1, 3)));
+        assert!(matches!(has, HostResponse::Value(Value::Void)), "{has:?}");
+
+        let write = HostRequest::FieldWrite {
+            task_id,
+            entity,
+            component: component.clone(),
+            field: 1,
+            value: Value::Int(4),
+        };
+        let read = |field| HostRequest::FieldRead {
+            task_id,
+            entity,
+            component: component.clone(),
+            field,
+        };
+        for expected in [3, 4] {
+            let value = host.on_request(RequestId(0), &read(1));
+            let expected = Value::Int(expected);
+            assert!(
+                matches!(&value, HostResponse::Value(value) if *value == expected),
+                "{value:?}"
+            );
+            let written = host.on_request(RequestId(0), &write);
+            assert!(matches!(written, HostResponse::Confirmed), "{written:?}");
         }
+        let unknown = host.on_request(RequestId(0), &read(0));
+        assert!(matches!(unknown, HostResponse::Error(_)), "{unknown:?}");
     }
 
     #[test]
@@ -541,23 +588,6 @@ mod tests {
     }
 
     #[test]
-    fn null_host_field_write_returns_confirmed() {
-        let mut host = NullHost::default();
-        let task_id = TaskId::new(0, 0);
-        let entity = crate::value::EntityId::new(0, 0);
-        let req = HostRequest::FieldWrite {
-            task_id,
-            entity,
-            field_idx: 0,
-            value: Value::Int(42),
-        };
-        match host.on_request(RequestId(0), &req) {
-            HostResponse::Confirmed => {}
-            other => panic!("expected Confirmed, got {:?}", other),
-        }
-    }
-
-    #[test]
     fn null_host_init_entity_returns_confirmed() {
         let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
@@ -578,23 +608,6 @@ mod tests {
         match host.on_request(RequestId(0), &req) {
             HostResponse::Confirmed => {}
             other => panic!("expected Confirmed, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn null_host_get_component_returns_void() {
-        let mut host = NullHost::default();
-        let task_id = TaskId::new(0, 0);
-        let entity = crate::value::EntityId::new(0, 0);
-        let req = HostRequest::GetComponent {
-            task_id,
-            entity,
-            comp_type_idx: 0,
-            optional: false,
-        };
-        match host.on_request(RequestId(0), &req) {
-            HostResponse::Value(Value::Void) => {}
-            other => panic!("expected Value(Void), got {:?}", other),
         }
     }
 

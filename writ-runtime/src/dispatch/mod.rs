@@ -1,4 +1,4 @@
-pub(crate) use entities::{component_result, type_of_answer};
+pub(crate) use entities::type_of_answer;
 use rustc_hash::FxHashMap;
 use writ_module::Instruction;
 use writ_module::signature::TypeSignature;

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use writ_runtime::host::HostError;
 use writ_runtime::{
-    ComponentValues, EntityId, EntityType, HostRequest, HostResponse, Runtime, RuntimeHost, TaskId,
-    Value,
+    ComponentType, ComponentValues, EntityId, EntityType, HostRequest, HostResponse, Runtime,
+    RuntimeHost, TaskId, Value,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -128,16 +128,20 @@ pub enum WireOperation {
     },
     FieldRead {
         entity: WireHandle,
-        field_index: u32,
+        /// The name of the component type with its namespace, such as `body::Health`.
+        component: String,
+        /// The name of the field.
+        field: String,
     },
     FieldWrite {
         entity: WireHandle,
-        field_index: u32,
+        component: String,
+        field: String,
         value: WireValue,
     },
     GetComponent {
         entity: WireHandle,
-        component_type_index: u32,
+        component: String,
         optional: bool,
     },
     InitEntity {
@@ -172,6 +176,9 @@ pub fn value_to_wire<H: RuntimeHost>(runtime: &Runtime<H>, value: Value) -> Wire
             .unwrap_or_else(|_| WireValue::Opaque {
                 display: "<heap value>".into(),
             }),
+        Value::Component { entity, .. } => WireValue::Opaque {
+            display: format!("<component of entity {}>", entity.index),
+        },
         Value::Struct { type_idx, .. } => WireValue::Opaque {
             display: format!("<struct@{type_idx}>"),
         },
@@ -300,37 +307,41 @@ pub fn request_to_wire<H: RuntimeHost>(
         HostRequest::FieldRead {
             task_id,
             entity,
-            field_idx,
+            component,
+            field,
         } => (
             *task_id,
             WireOperation::FieldRead {
                 entity: handle(*entity),
-                field_index: *field_idx,
+                component: component_name(runtime, component),
+                field: field_name(runtime, component, *field),
             },
         ),
         HostRequest::FieldWrite {
             task_id,
             entity,
-            field_idx,
+            component,
+            field,
             value,
         } => (
             *task_id,
             WireOperation::FieldWrite {
                 entity: handle(*entity),
-                field_index: *field_idx,
+                component: component_name(runtime, component),
+                field: field_name(runtime, component, *field),
                 value: value_to_wire(runtime, *value),
             },
         ),
         HostRequest::GetComponent {
             task_id,
             entity,
-            comp_type_idx,
+            component,
             optional,
         } => (
             *task_id,
             WireOperation::GetComponent {
                 entity: handle(*entity),
-                component_type_index: *comp_type_idx,
+                component: component_name(runtime, component),
                 optional: *optional,
             },
         ),
@@ -377,20 +388,28 @@ fn components_to_wire<H: RuntimeHost>(
     runtime: &Runtime<H>,
     values: &ComponentValues,
 ) -> WireComponentValues {
-    let domain = runtime.domain();
-    let field = |(place, value): &(usize, Value)| {
-        let name = domain.component_field_name(&values.component, *place);
-        WireComponentField {
-            name: name.unwrap_or_default().to_string(),
-            value: value_to_wire(runtime, *value),
-        }
+    let field = |(place, value): &(usize, Value)| WireComponentField {
+        name: field_name(runtime, &values.component, *place),
+        value: value_to_wire(runtime, *value),
     };
     WireComponentValues {
-        name: domain
-            .component_type_name(&values.component)
-            .unwrap_or_default(),
+        name: component_name(runtime, &values.component),
         fields: values.fields.iter().map(field).collect(),
     }
+}
+
+fn component_name<H: RuntimeHost>(runtime: &Runtime<H>, component: &ComponentType) -> String {
+    let name = runtime.domain().component_type_name(component);
+    name.unwrap_or_default()
+}
+
+fn field_name<H: RuntimeHost>(
+    runtime: &Runtime<H>,
+    component: &ComponentType,
+    field: usize,
+) -> String {
+    let name = runtime.domain().component_field_name(component, field);
+    name.unwrap_or_default().to_string()
 }
 
 fn handle<T>(value: writ_runtime::GenHandle<T>) -> WireHandle {

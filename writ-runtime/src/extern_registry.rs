@@ -363,15 +363,14 @@ impl RuntimeHost for ExternHost {
                 } else if let Some(answer) = self.entities.answer(req) {
                     answer
                 } else {
-                    // Default confirmations matching NullHost behavior
-                    match req {
-                        HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-                        HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
-                        _ => HostResponse::Confirmed,
-                    }
+                    HostResponse::Confirmed
                 }
             }
         }
+    }
+
+    fn held_values(&self) -> Vec<Value> {
+        self.entities.held_values()
     }
 
     fn on_extern_call_with_heap(

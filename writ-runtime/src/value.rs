@@ -65,6 +65,12 @@ pub enum Value {
     Bool(bool),
     Ref(HeapRef),
     Entity(EntityId),
+    /// A component of an entity. The host has its fields.
+    Component {
+        entity: EntityId,
+        /// The module of the component type in the upper half, its place there in the lower.
+        type_key: u32,
+    },
     Struct {
         type_idx: u32,
         href: HeapRef,
@@ -80,6 +86,16 @@ impl PartialEq for Value {
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Ref(a), Value::Ref(b)) => a == b,
             (Value::Entity(a), Value::Entity(b)) => a == b,
+            (
+                Value::Component {
+                    entity: a,
+                    type_key: ka,
+                },
+                Value::Component {
+                    entity: b,
+                    type_key: kb,
+                },
+            ) => a == b && ka == kb,
             (
                 Value::Struct {
                     type_idx: a,

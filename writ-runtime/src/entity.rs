@@ -55,6 +55,14 @@ impl ComponentType {
             type_def_idx,
         }
     }
+
+    pub(crate) fn from_key(key: u32) -> Self {
+        Self::new((key >> 16) as usize, (key & 0xffff) as usize)
+    }
+
+    pub(crate) fn key(&self) -> u32 {
+        ((self.module_idx as u32) << 16) | self.type_def_idx as u32
+    }
 }
 
 /// With which values a component of a new entity starts.

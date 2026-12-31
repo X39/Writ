@@ -51,6 +51,7 @@ pub fn format_value(val: &Value, module: &Module, heap: &dyn GcHeap) -> String {
             Err(_) => "<invalid ref>".to_string(),
         },
         Value::Entity(eid) => format!("entity#{}", eid.index),
+        Value::Component { entity, .. } => format!("component of entity#{}", entity.index),
         Value::Struct { type_idx, href } => match heap.get_object(*href) {
             Ok(HeapObject::Struct { fields, .. }) => {
                 format!("struct{}({})", type_idx, fields.len())

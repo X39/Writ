@@ -1,4 +1,4 @@
-use crate::dispatch::{DispatchTable, component_result, type_of_answer};
+use crate::dispatch::{DispatchTable, type_of_answer};
 use crate::domain::Domain;
 use crate::entity::{EntityRegistry, EntityState, EntityType};
 use crate::error::{CrashInfo, RuntimeError};
@@ -297,13 +297,6 @@ impl<H: RuntimeHost> Runtime<H> {
             task.suspend_reason = None;
             self.scheduler.ready_queue.push_back(task_id);
             return Ok(());
-        }
-
-        let mut response = response;
-        if let HostResponse::Value(found) = &mut response
-            && let Some((_, HostRequest::GetComponent { optional, .. })) = task.pending_request
-        {
-            *found = component_result(*found, optional, self.heap.as_mut());
         }
 
         // Deliver the response value to the task's destination register
@@ -741,6 +734,11 @@ impl<H: RuntimeHost> Runtime<H> {
             for global in module_globals {
                 collect_value_refs(global, &mut roots);
             }
+        }
+
+        // What the host keeps, such as the fields of components
+        for value in self.host.held_values() {
+            collect_value_refs(&value, &mut roots);
         }
 
         // The script fields of all entities, also while they are made or destroyed

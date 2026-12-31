@@ -199,10 +199,10 @@ impl RuntimeHost for MyHost {
             HostRequest::EntitySpawn { entity_type, .. } => {
                 HostResponse::EntityHandle(my_world.create(entity_type))
             }
-            HostRequest::FieldRead { entity, field_idx, .. } => {
+            HostRequest::FieldRead { entity, component, field, .. } => {
                 HostResponse::Value(Value::Int(0))
             }
-            HostRequest::FieldWrite { entity, field_idx, value, .. } => {
+            HostRequest::FieldWrite { entity, component, field, value, .. } => {
                 HostResponse::Confirmed
             }
             _ => HostResponse::Confirmed,
@@ -270,7 +270,7 @@ if let Some(idx) = rt.find_method("on_tick") {
 | `EntitySpawn` | `spawn EntityType { ... }` | `EntityHandle(id)`. A handle must never name another entity later |
 | `FieldRead` | Read a component field | `Value(field_value)` |
 | `FieldWrite` | Write a component field | `Confirmed` |
-| `GetComponent` | Access `entity[Component]` | `Value(component_ref)` |
+| `GetComponent` | Access `entity[Component]` | `Value(Value::Void)` if the entity has none, otherwise `Confirmed` |
 | `InitEntity` | Entity construction complete | `Confirmed` |
 | `DestroyEntity` | `Entity.destroy(e)` | `Confirmed` |
 | `FindEntities` | `Entity.findAll<T>()`, `Entity.getOrCreate<T>()` | `Entities(ids)`: the live ones of this type, or all without a type |
