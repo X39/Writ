@@ -4,6 +4,7 @@ use rustc_hash::FxHashMap;
 use writ_module::MetadataToken;
 use writ_module::signature::TypeSignature;
 
+use crate::entity::EntityType;
 use crate::loader::LoadedModule;
 
 const MAX_RESOLUTION_DEPTH: usize = 64;
@@ -18,6 +19,31 @@ pub(crate) enum NominalSpace {
     Contract,
     /// Method signatures may contain both concrete types and contracts.
     Any,
+}
+
+/// Whether there is such an entity type.
+pub(crate) fn is_entity_type(entity_type: &EntityType, modules: &[LoadedModule]) -> bool {
+    modules
+        .get(entity_type.module_idx)
+        .and_then(|loaded| loaded.module.type_defs.get(entity_type.type_def_idx))
+        .is_some_and(|def| {
+            writ_module::TypeDefKind::from_u8(def.kind) == Some(writ_module::TypeDefKind::Entity)
+        })
+}
+
+/// Whether it is the type `Entity`, which every entity has.
+pub(crate) fn is_any_entity(entity_type: &EntityType, modules: &[LoadedModule]) -> bool {
+    if entity_type.module_idx != 0 || !is_entity_type(entity_type, modules) {
+        return false;
+    }
+    let module = &modules[0].module;
+    let name = module.type_defs[entity_type.type_def_idx].name;
+    writ_module::heap::read_string(&module.string_heap, name).is_ok_and(|name| name == "Entity")
+}
+
+/// The key of an entity type in the dispatch table.
+pub(crate) fn entity_type_key(entity_type: &EntityType) -> u32 {
+    ((entity_type.module_idx as u32) << 16) | entity_type.type_def_idx as u32
 }
 
 pub(crate) fn resolve_type_key(

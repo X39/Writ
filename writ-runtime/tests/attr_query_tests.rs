@@ -196,7 +196,7 @@ fn build_runtime_with_quest_attr() -> writ_runtime::Runtime<impl writ_runtime::R
     b.add_attribute_def(typedef_token, 0, "Quest", &encoded);
     let module = b.build();
     RuntimeBuilder::new(module)
-        .with_host(NullHost)
+        .with_host(NullHost::default())
         .build()
         .expect("RuntimeBuilder::build should succeed")
 }

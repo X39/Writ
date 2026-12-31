@@ -18,7 +18,7 @@ pub struct GenHandle<T> {
 }
 
 impl<T> GenHandle<T> {
-    pub fn new(index: u32, generation: u32) -> Self {
+    pub const fn new(index: u32, generation: u32) -> Self {
         Self {
             index,
             generation,

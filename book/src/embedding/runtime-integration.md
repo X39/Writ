@@ -147,11 +147,11 @@ registry.with_log_handler(|level, msg| {
     println!("[{:?}] {}", level, msg);
 });
 
-// Entity lifecycle (optional -- defaults to auto-confirm)
+// Entity lifecycle (optional -- by default, the host keeps a plain list)
 registry.with_entity_handler(|req_id, req| {
     match req {
-        HostRequest::EntitySpawn { type_idx, .. } => {
-            HostResponse::EntityHandle(EntityId::new(0, 0))
+        HostRequest::EntitySpawn { entity_type, .. } => {
+            HostResponse::EntityHandle(my_world.create(entity_type))
         }
         _ => HostResponse::Confirmed,
     }
@@ -196,8 +196,8 @@ impl RuntimeHost for MyHost {
             HostRequest::ExternCall { extern_idx, args, .. } => {
                 HostResponse::Value(Value::Void)
             }
-            HostRequest::EntitySpawn { type_idx, .. } => {
-                HostResponse::EntityHandle(EntityId::new(0, 0))
+            HostRequest::EntitySpawn { entity_type, .. } => {
+                HostResponse::EntityHandle(my_world.create(entity_type))
             }
             HostRequest::FieldRead { entity, field_idx, .. } => {
                 HostResponse::Value(Value::Int(0))
@@ -267,13 +267,15 @@ if let Some(idx) = rt.find_method("on_tick") {
 | Request | When | Expected Response |
 |---------|------|-------------------|
 | `ExternCall` | Script calls an `extern fn` | `Value(result)` or `Suspend` |
-| `EntitySpawn` | `spawn EntityType { ... }` | `EntityHandle(id)` or `Confirmed` |
+| `EntitySpawn` | `spawn EntityType { ... }` | `EntityHandle(id)`. A handle must never name another entity later |
 | `FieldRead` | Read a component field | `Value(field_value)` |
 | `FieldWrite` | Write a component field | `Confirmed` |
 | `GetComponent` | Access `entity[Component]` | `Value(component_ref)` |
 | `InitEntity` | Entity construction complete | `Confirmed` |
 | `DestroyEntity` | `Entity.destroy(e)` | `Confirmed` |
-| `GetOrCreate` | `Entity.getOrCreate<T>()` | `EntityHandle(id)` |
+| `FindEntities` | `Entity.findAll<T>()`, `Entity.getOrCreate<T>()` | `Entities(ids)`: the live ones of this type, or all without a type |
+| `EntityAlive` | `Entity.isAlive(e)` | `Value(Bool)` |
+| `EntityTypeOf` | The runtime needs the type of an entity | `EntityType(type)`, or `Error` if the entity is gone |
 | `Join` | `spawn` task join | `Confirmed` (when target completes) |
 
 ## Garbage Collection
@@ -302,7 +304,7 @@ println!("Collected {} objects, freed {} bytes", stats.collected, stats.freed_by
 | `Value::Float(f64)` | `float` | 64-bit IEEE float |
 | `Value::Bool(bool)` | `bool` | Boolean |
 | `Value::Ref(HeapRef)` | `string`, `T[]`, closures | Heap-allocated object handle |
-| `Value::Entity(EntityId)` | entity types | Generation-indexed entity handle |
+| `Value::Entity(EntityId)` | entity types | Entity handle, made by the host |
 | `Value::Struct { type_idx, href }` | `struct`/`class` | Typed heap object |
 
 ## Complete Example

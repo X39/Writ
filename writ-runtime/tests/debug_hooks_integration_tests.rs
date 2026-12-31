@@ -447,7 +447,7 @@ fn null_host_produces_no_debug_suspension_and_task_completes() {
         Instruction::LoadInt { r_dst: 0, value: 5 },
         Instruction::Ret { r_src: 0 },
     ];
-    let mut runtime = build_runtime_with_host(&instrs, 1, NullHost);
+    let mut runtime = build_runtime_with_host(&instrs, 1, NullHost::default());
     let task_id = runtime.spawn_task(0, vec![]).unwrap();
     runtime.tick(0.0, ExecutionLimit::None);
 

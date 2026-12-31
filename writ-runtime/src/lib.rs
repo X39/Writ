@@ -5,10 +5,11 @@
 //! - `value`          -- Value type, HeapRef, GenHandle, TaskId, EntityId
 //! - `heap`           -- Bump-allocated heap for value storage
 //! - `gc`             -- Mark-sweep garbage collector
-//! - `entity`         -- Entity registry and component storage
+//! - `entity`         -- Script fields of the entities of the host
 //! - `frame`          -- Call frame stack management
 //! - `task`           -- Task state machine and cooperative yielding
 //! - `host`           -- RuntimeHost trait and host request/response protocol
+//! - `host_entities`  -- List of entities for a host without its own
 //! - `error`          -- RuntimeError, CrashInfo, HostError types
 //! - `domain`         -- Type/method/field resolution from loaded modules
 //! - `loader`         -- Module loading and validation
@@ -28,6 +29,7 @@ pub mod frame;
 pub mod gc;
 pub mod heap;
 pub mod host;
+pub mod host_entities;
 pub mod loader;
 pub mod reflection;
 pub mod runtime;
@@ -40,7 +42,7 @@ pub mod virtual_module;
 pub use domain::{
     Domain, DomainAttributeMatch, ResolvedField, ResolvedMethod, ResolvedRefs, ResolvedType,
 };
-pub use entity::{EntityRegistry, EntitySlot, EntityState, EntityTypeIdentity};
+pub use entity::{EntityRegistry, EntityState, EntityType};
 pub use error::{CrashInfo, HostError, RuntimeError, StackFrame};
 pub use extern_registry::{DeferredCall, ExternHandler, ExternHost, ExternRegistry};
 pub use frame::{CallFrame, FrameLocation, RegisterPool};
@@ -50,6 +52,7 @@ pub use host::{
     AttributeMatch, DebugAction, HostRequest, HostResponse, LogLevel, ModuleAttributeView,
     NullHost, RequestId, RuntimeHost,
 };
+pub use host_entities::HostEntities;
 pub use loader::LoadedModule;
 pub use reflection::ReflectionIndex;
 pub use runtime::{ExecutionLimit, PendingRequest, Runtime, RuntimeBuilder, TickResult};

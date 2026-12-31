@@ -10,8 +10,8 @@ use writ_module::module::MethodBody;
 use writ_module::tables::TypeDefKind;
 use writ_module::{HookKind, Instruction, ModuleBuilder};
 use writ_runtime::{
-    ExecutionLimit, GcStats, HostRequest, HostResponse, LogLevel, RequestId, RuntimeBuilder,
-    RuntimeHost, TaskState, Value,
+    ExecutionLimit, GcStats, HostEntities, HostRequest, HostResponse, LogLevel, RequestId,
+    RuntimeBuilder, RuntimeHost, TaskState, Value,
 };
 
 /// The flags of hooks: the runtime goes by these, not by names.
@@ -48,6 +48,7 @@ struct TrackingHost {
     calls: Arc<Mutex<Vec<String>>>,
     /// ExternDef name table for decoding extern_idx tokens.
     extern_names: Vec<String>,
+    entities: HostEntities,
 }
 
 impl TrackingHost {
@@ -55,6 +56,7 @@ impl TrackingHost {
         TrackingHost {
             calls,
             extern_names,
+            entities: HostEntities::default(),
         }
     }
 
@@ -73,20 +75,18 @@ impl TrackingHost {
 
 impl RuntimeHost for TrackingHost {
     fn on_request(&mut self, _id: RequestId, req: &HostRequest) -> HostResponse {
+        if let Some(answer) = self.entities.answer(req) {
+            return answer;
+        }
         match req {
             HostRequest::ExternCall { extern_idx, .. } => {
                 let name = self.resolve_extern_name(*extern_idx);
                 self.calls.lock().unwrap().push(name);
                 HostResponse::Value(Value::Void)
             }
-            HostRequest::EntitySpawn { .. } => HostResponse::Confirmed,
-            HostRequest::InitEntity { .. } => HostResponse::Confirmed,
-            HostRequest::DestroyEntity { .. } => HostResponse::Confirmed,
             HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-            HostRequest::FieldWrite { .. } => HostResponse::Confirmed,
             HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
-            HostRequest::GetOrCreate { .. } => HostResponse::Confirmed,
-            HostRequest::Join { .. } => HostResponse::Confirmed,
+            _ => HostResponse::Confirmed,
         }
     }
 

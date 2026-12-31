@@ -12,8 +12,8 @@ use writ_module::ModuleBuilder;
 use writ_module::module::MethodBody;
 use writ_module::tables::TypeDefKind;
 use writ_runtime::{
-    ExecutionLimit, GcStats, HostRequest, HostResponse, LogLevel, NullHost, RequestId, Runtime,
-    RuntimeBuilder, RuntimeHost, TaskState, Value,
+    ExecutionLimit, GcStats, HostEntities, HostRequest, HostResponse, LogLevel, NullHost,
+    RequestId, Runtime, RuntimeBuilder, RuntimeHost, TaskState, Value,
 };
 
 // ── Encoding helper ──────────────────────────────────────────────
@@ -35,6 +35,7 @@ fn typedef_token(index: u32) -> u32 {
 /// A host that records on_gc_complete calls.
 struct RecordingHost {
     gc_stats: Arc<Mutex<Vec<GcStats>>>,
+    entities: HostEntities,
 }
 
 impl RecordingHost {
@@ -43,6 +44,7 @@ impl RecordingHost {
         (
             RecordingHost {
                 gc_stats: stats.clone(),
+                entities: HostEntities::default(),
             },
             stats,
         )
@@ -51,16 +53,14 @@ impl RecordingHost {
 
 impl RuntimeHost for RecordingHost {
     fn on_request(&mut self, _id: RequestId, req: &HostRequest) -> HostResponse {
+        if let Some(answer) = self.entities.answer(req) {
+            return answer;
+        }
         match req {
             HostRequest::ExternCall { .. } => HostResponse::Value(Value::Void),
             HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-            HostRequest::EntitySpawn { .. } => HostResponse::Confirmed,
-            HostRequest::FieldWrite { .. } => HostResponse::Confirmed,
             HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
-            HostRequest::InitEntity { .. } => HostResponse::Confirmed,
-            HostRequest::DestroyEntity { .. } => HostResponse::Confirmed,
-            HostRequest::GetOrCreate { .. } => HostResponse::Confirmed,
-            HostRequest::Join { .. } => HostResponse::Confirmed,
+            _ => HostResponse::Confirmed,
         }
     }
 
@@ -84,6 +84,9 @@ fn build_gc_runtime_with_type_kind(
 ) -> Runtime<NullHost> {
     let mut builder = ModuleBuilder::new("test");
     builder.add_type_def("TestType", "", type_kind, 0);
+    if type_kind == TypeDefKind::Entity {
+        builder.add_field_def("name", &[0x04], 0);
+    }
     let body = MethodBody {
         register_types: vec![0; reg_count as usize],
         code: encode(instructions),
@@ -193,7 +196,7 @@ fn gc_preserves_entity_data_ref() {
             Instruction::SpawnEntity {
                 r_dst: 0,
                 type_idx: typedef_token(0),
-                field_count: 0,
+                field_count: 1,
                 r_base: 0,
             },
             Instruction::InitEntity { r_entity: 0 },
@@ -222,7 +225,7 @@ fn gc_frees_destroyed_entity_data() {
             Instruction::SpawnEntity {
                 r_dst: 0,
                 type_idx: typedef_token(0),
-                field_count: 0,
+                field_count: 1,
                 r_base: 0,
             },
             Instruction::InitEntity { r_entity: 0 },

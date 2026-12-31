@@ -13,7 +13,7 @@ fn compare(a: f64, b: f64) -> [bool; 6] {
     let bytes = writ_compiler::compile_source(source).unwrap();
     let module = writ_module::Module::from_bytes(&bytes).unwrap();
     let mut runtime = RuntimeBuilder::new(module)
-        .with_host(NullHost)
+        .with_host(NullHost::default())
         .build()
         .unwrap();
     ["less", "more", "at_most", "at_least", "same", "other"].map(|name| {

@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use writ_runtime::host::HostError;
-use writ_runtime::{EntityId, HostRequest, HostResponse, Runtime, RuntimeHost, Value};
+use writ_runtime::{
+    EntityId, EntityType, HostRequest, HostResponse, Runtime, RuntimeHost, TaskId, Value,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -38,11 +40,35 @@ pub struct WireHandle {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WireResponse {
-    Value { value: WireValue },
-    Entity { index: u32, generation: u32 },
+    Value {
+        value: WireValue,
+    },
+    Entity {
+        index: u32,
+        generation: u32,
+    },
+    /// The answer to `findEntities`.
+    Entities {
+        entities: Vec<WireHandle>,
+    },
+    /// The answer to `entityTypeOf`. Without a type, the entity has none of its own in Writ.
+    #[serde(rename_all = "camelCase")]
+    EntityType {
+        entity_type: Option<WireEntityType>,
+    },
     Confirmed,
     Deferred,
-    Error { message: String },
+    Error {
+        message: String,
+    },
+}
+
+/// An entity type of the loaded program. The host only has to give the name back.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireEntityType {
+    /// With its namespace, such as `npc::Guard`.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -67,7 +93,19 @@ pub enum WireOperation {
         args: Vec<WireValue>,
     },
     EntitySpawn {
-        type_index: u32,
+        entity_type: WireEntityType,
+        /// The script fields, in the order of their declaration.
+        fields: Vec<WireValue>,
+    },
+    /// Without a type, all entities.
+    FindEntities {
+        entity_type: Option<WireEntityType>,
+    },
+    EntityAlive {
+        entity: WireHandle,
+    },
+    EntityTypeOf {
+        entity: WireHandle,
     },
     FieldRead {
         entity: WireHandle,
@@ -88,9 +126,6 @@ pub enum WireOperation {
     },
     DestroyEntity {
         entity: WireHandle,
-    },
-    GetOrCreate {
-        type_index: u32,
     },
     Join {
         target_task: WireHandle,
@@ -154,6 +189,19 @@ pub fn response_from_wire<H: RuntimeHost>(
         WireResponse::Entity { index, generation } => {
             Ok(HostResponse::EntityHandle(EntityId::new(index, generation)))
         }
+        WireResponse::Entities { entities } => Ok(HostResponse::Entities(
+            entities
+                .iter()
+                .map(|one| EntityId::new(one.index, one.generation))
+                .collect(),
+        )),
+        WireResponse::EntityType { entity_type: None } => Ok(HostResponse::EntityType(None)),
+        WireResponse::EntityType {
+            entity_type: Some(WireEntityType { name }),
+        } => match runtime.domain().find_entity_type(&name) {
+            Some(entity_type) => Ok(HostResponse::EntityType(Some(entity_type))),
+            None => Err(format!("there is no entity type '{name}'")),
+        },
         WireResponse::Confirmed => Ok(HostResponse::Confirmed),
         WireResponse::Deferred => Ok(HostResponse::Suspend),
         WireResponse::Error { message } => Ok(HostResponse::Error(HostError::Failed(message))),
@@ -187,10 +235,42 @@ pub fn request_to_wire<H: RuntimeHost>(
                     .collect(),
             },
         ),
-        HostRequest::EntitySpawn { task_id, type_idx } => (
+        HostRequest::EntitySpawn {
+            task_id,
+            entity_type,
+            fields,
+        } => (
             *task_id,
             WireOperation::EntitySpawn {
-                type_index: *type_idx,
+                entity_type: entity_type_to_wire(runtime, entity_type),
+                fields: fields
+                    .iter()
+                    .map(|value| value_to_wire(runtime, *value))
+                    .collect(),
+            },
+        ),
+        HostRequest::FindEntities {
+            task_id,
+            entity_type,
+        } => (
+            *task_id,
+            WireOperation::FindEntities {
+                entity_type: entity_type
+                    .as_ref()
+                    .map(|found| entity_type_to_wire(runtime, found)),
+            },
+        ),
+        HostRequest::EntityAlive { task_id, entity } => (
+            *task_id,
+            WireOperation::EntityAlive {
+                entity: handle(*entity),
+            },
+        ),
+        HostRequest::EntityTypeOf { task_id, entity } => (
+            // Only a task can wait, and only what a task waits for gets here.
+            task_id.unwrap_or(TaskId::new(u32::MAX, 0)),
+            WireOperation::EntityTypeOf {
+                entity: handle(*entity),
             },
         ),
         HostRequest::FieldRead {
@@ -242,12 +322,6 @@ pub fn request_to_wire<H: RuntimeHost>(
                 entity: handle(*entity),
             },
         ),
-        HostRequest::GetOrCreate { task_id, type_idx } => (
-            *task_id,
-            WireOperation::GetOrCreate {
-                type_index: *type_idx,
-            },
-        ),
         HostRequest::Join {
             task_id,
             target_task,
@@ -262,6 +336,16 @@ pub fn request_to_wire<H: RuntimeHost>(
         id,
         task: handle(task_id),
         operation,
+    }
+}
+
+fn entity_type_to_wire<H: RuntimeHost>(
+    runtime: &Runtime<H>,
+    entity_type: &EntityType,
+) -> WireEntityType {
+    let name = runtime.domain().entity_type_name(entity_type);
+    WireEntityType {
+        name: name.unwrap_or_default(),
     }
 }
 

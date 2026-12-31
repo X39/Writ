@@ -901,22 +901,38 @@ pub(super) fn check_generic_call(
         // (which will call check_expr on callee and emit the unknown-field error)
     }
 
-    // Special case: Entity.getOrCreate<T>() — returns T (specific entity type)
+    // Special case: Entity.getOrCreate<T>() gives T, and Entity.findAll<T>() gives T[]
     if let AstExpr::MemberAccess {
         object,
         field,
         field_span: _,
         span: member_span,
     } = callee
-        && field == "getOrCreate"
+        && matches!(field.as_str(), "getOrCreate" | "findAll")
         && type_args.len() == 1
         && args.is_empty()
     {
         let typed_obj = check_expr(ctx, object);
         let obj_kind = ctx.interner.kind(typed_obj.ty()).clone();
         if matches!(obj_kind, TyKind::AnyEntity) {
-            let entity_type = ctx.resolve_ast_type(&type_args[0]);
-            if let TyKind::Entity(def_id) = ctx.interner.kind(entity_type).clone()
+            let finds = field == "findAll";
+            let mut entity_type = ctx.resolve_ast_type(&type_args[0]);
+            let fits = match ctx.interner.kind(entity_type) {
+                TyKind::Entity(_) | TyKind::Error => true,
+                TyKind::AnyEntity => finds,
+                _ => false,
+            };
+            if !fits {
+                let found = ctx.display_ty(entity_type);
+                entity_type = ctx.emit_error(TypeError::EntityTypeExpected {
+                    method: field.to_string(),
+                    found: Some(found),
+                    span,
+                    file: ctx.current_file,
+                });
+            }
+            if !finds
+                && let TyKind::Entity(def_id) = ctx.interner.kind(entity_type).clone()
                 && let Some(fields) = ctx.type_env.entity_fields.get(&def_id)
                 && !fields.is_empty()
             {
@@ -928,15 +944,18 @@ pub(super) fn check_generic_call(
                     file: ctx.current_file,
                 });
             }
-            let fn_ty = ctx.interner.func(vec![], entity_type);
+            let ty = match finds {
+                true => ctx.interner.array(entity_type),
+                false => entity_type,
+            };
             let callee_typed = TypedExpr::Field {
-                ty: fn_ty,
+                ty: ctx.interner.func(vec![], ty),
                 span: *member_span,
                 receiver: Box::new(typed_obj),
-                field: "getOrCreate".to_string(),
+                field: field.to_string(),
             };
             return TypedExpr::Call {
-                ty: entity_type,
+                ty,
                 span,
                 callee: Box::new(callee_typed),
                 args: vec![],

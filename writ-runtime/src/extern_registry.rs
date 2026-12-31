@@ -42,6 +42,7 @@ use writ_module::heap::read_string;
 
 use crate::gc::GcHeap;
 use crate::host::{HostRequest, HostResponse, LogLevel, RequestId, RuntimeHost};
+use crate::host_entities::HostEntities;
 use crate::value::{TaskId, Value};
 
 /// Handler for a single extern function.
@@ -82,8 +83,10 @@ pub struct ExternHost {
     /// Log handler (optional override).
     log_handler: Option<Box<dyn FnMut(LogLevel, &str) + Send + Sync>>,
     /// Fallback for non-extern HostRequests (entity spawn, field read, etc.).
-    /// If None, entity/lifecycle requests return default confirmations.
+    /// If None, `entities` answers.
     entity_handler: Option<Box<dyn FnMut(RequestId, &HostRequest) -> HostResponse + Send + Sync>>,
+    /// The entities that scripts make, if no handler keeps them.
+    pub entities: HostEntities,
 }
 
 /// A buffered extern call waiting for the game to process it.
@@ -167,7 +170,7 @@ impl ExternRegistry {
     }
 
     /// Set a handler for entity/lifecycle requests (EntitySpawn, FieldRead, etc.).
-    /// If not set, these return default confirmations.
+    /// If not set, the host keeps a list of entities and confirms the rest.
     pub fn with_entity_handler(
         &mut self,
         handler: impl FnMut(RequestId, &HostRequest) -> HostResponse + Send + Sync + 'static,
@@ -226,6 +229,7 @@ impl ExternRegistry {
             deferred_queue: Vec::new(),
             log_handler: self.log_handler,
             entity_handler: self.entity_handler,
+            entities: HostEntities::default(),
         }
     }
 }
@@ -356,6 +360,8 @@ impl RuntimeHost for ExternHost {
             req => {
                 if let Some(ref mut handler) = self.entity_handler {
                     handler(id, req)
+                } else if let Some(answer) = self.entities.answer(req) {
+                    answer
                 } else {
                     // Default confirmations matching NullHost behavior
                     match req {
@@ -568,11 +574,12 @@ mod tests {
 
         let req = HostRequest::EntitySpawn {
             task_id: TaskId::new(0, 0),
-            type_idx: 5,
+            entity_type: crate::entity::EntityType::new(1, 4),
+            fields: vec![],
         };
         match host.on_request(RequestId(1), &req) {
-            HostResponse::Confirmed => {}
-            other => panic!("expected Confirmed, got {:?}", other),
+            HostResponse::EntityHandle(made) => assert!(host.entities.contains(made)),
+            other => panic!("expected EntityHandle, got {:?}", other),
         }
     }
 
@@ -590,7 +597,8 @@ mod tests {
 
         let req = HostRequest::EntitySpawn {
             task_id: TaskId::new(0, 0),
-            type_idx: 5,
+            entity_type: crate::entity::EntityType::new(1, 4),
+            fields: vec![],
         };
         match host.on_request(RequestId(1), &req) {
             HostResponse::EntityHandle(eid) => assert_eq!(eid.index, 42),

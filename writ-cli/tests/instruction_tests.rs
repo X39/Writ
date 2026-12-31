@@ -30,7 +30,7 @@ fn same(a: &str, b: &str) -> Value {
         "LOAD_INT r3, 1\n NEW r1, token(33554433), 1, r3\n NEW r2, token(33554433), 1, r3\n\
          CMP_EQ_R r4, {a}, {b}"
     );
-    let runtime = RuntimeBuilder::new(module(&body)).with_host(NullHost);
+    let runtime = RuntimeBuilder::new(module(&body)).with_host(NullHost::default());
     let mut runtime = runtime.build().unwrap();
     runtime.call_sync(0, vec![Value::Void]).unwrap()
 }

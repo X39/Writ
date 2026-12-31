@@ -189,16 +189,13 @@ fn resolve_field_target(
     let (href, entity_identity, is_entity) = match object {
         Value::Struct { href, .. } | Value::Ref(href) => (href, None, false),
         Value::Entity(entity) => {
-            let href = ctx
-                .entity_registry
-                .get_data_ref(entity)
-                .map_err(|error| format!("invalid entity receiver: {error}"))?
-                .ok_or_else(|| "entity receiver has no script-field storage".to_string())?;
-            let identity = ctx
-                .entity_registry
-                .get_type_identity(entity)
-                .map_err(|error| format!("invalid entity receiver: {error}"))?;
-            (href, identity, true)
+            let href = ctx.entity_registry.fields(entity).ok_or_else(|| {
+                format!(
+                    "entity {}:{} is not alive or has no script fields",
+                    entity.index, entity.generation
+                )
+            })?;
+            (href, ctx.entity_registry.entity_type(entity), true)
         }
         other => {
             return Err(format!(
@@ -293,12 +290,9 @@ fn resolve_field_target(
         .unwrap_or("<invalid field name>")
         .to_string();
 
-    let expected_identity = crate::entity::EntityTypeIdentity {
-        module_idx: target_module_idx,
-        type_def_idx: owner_type_idx,
-    };
+    let expected_identity = crate::entity::EntityType::new(target_module_idx, owner_type_idx);
     if let Some(actual_identity) = entity_identity {
-        if actual_identity != expected_identity {
+        if *actual_identity != expected_identity {
             return Err(format!(
                 "field token owner mismatch: entity type {:?}, expected {:?}",
                 actual_identity, expected_identity

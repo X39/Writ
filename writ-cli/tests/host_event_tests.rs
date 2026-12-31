@@ -82,8 +82,8 @@ fn an_entity_is_gone_after_the_host_fires_destroy() {
         .unwrap();
     runtime.tick(0.0, ExecutionLimit::None);
     assert_eq!(runtime.host().numbers, [11]);
-    assert!(!runtime.entity_registry().is_alive(guard));
-    assert!(runtime.entity_registry().get_state(guard).is_none());
+    assert!(runtime.entity_registry().is_empty());
+    runtime.host_mut().entities.remove(guard);
     assert!(
         runtime
             .fire_event(guard, HookKind::Destroy, vec![])
@@ -94,7 +94,7 @@ fn an_entity_is_gone_after_the_host_fires_destroy() {
     runtime
         .fire_event(plain, HookKind::Destroy, vec![])
         .unwrap();
-    assert!(runtime.entity_registry().get_state(plain).is_none());
+    assert!(runtime.entity_registry().is_empty());
 }
 
 #[test]
@@ -105,15 +105,14 @@ fn an_entity_does_not_survive_a_crash_of_its_hook() {
         .fire_event(fragile, HookKind::Destroy, vec![])
         .unwrap();
     runtime.tick(0.0, ExecutionLimit::None);
-    assert!(runtime.entity_registry().get_state(fragile).is_none());
+    assert!(runtime.entity_registry().is_empty());
 
-    let other = made(&mut runtime, "fragile");
+    let before = runtime.host().entities.len();
     let break_it = runtime.find_method("break_it").unwrap();
     assert!(runtime.call_sync(break_it, vec![]).is_err());
-    // The slot of the entity that it made is free again, so the next one gets it.
-    let next = made(&mut runtime, "fragile");
-    assert_ne!(next.index, other.index);
-    assert_eq!(next.generation, 1);
+    // The host destroys the entity that it made.
+    assert!(runtime.entity_registry().is_empty());
+    assert_eq!(runtime.host().entities.len(), before);
 }
 
 #[test]

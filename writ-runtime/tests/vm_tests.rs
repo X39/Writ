@@ -1986,8 +1986,8 @@ fn spawn_entity_creates_pending_and_init_commits() {
     // The returned value should be an Entity
     match rt.return_value(tid) {
         Some(Value::Entity(eid)) => {
-            // Entity should be alive in the registry
-            assert!(rt.entity_registry().is_alive(eid));
+            // The host has the entity
+            assert!(rt.host().entities.contains(eid));
         }
         other => panic!("expected Entity, got {:?}", other),
     }
@@ -2071,7 +2071,7 @@ fn get_or_create_singleton_returns_same_entity() {
     // We check by testing EntityIsAlive on the first entity after creating both,
     // then comparing by checking both are alive and have the same index.
     // Use a different approach: get_or_create twice, check both are alive,
-    // then check the entity_registry has exactly 1 alive entity for that type.
+    // then check that the host has exactly 1 entity.
     let mut runtime = build_entity_runtime(
         &[
             Instruction::GetOrCreate {
@@ -2083,37 +2083,25 @@ fn get_or_create_singleton_returns_same_entity() {
                 type_idx: typedef_token(0),
             },
             // Both r0 and r1 should be the same entity
-            // Return r0; r1 should be the same value
-            Instruction::RetVoid,
+            Instruction::CmpEqR {
+                r_dst: 2,
+                r_a: 0,
+                r_b: 1,
+            },
+            Instruction::Ret { r_src: 2 },
         ],
-        2,
+        3,
     );
     let tid = runtime.spawn_task(0, vec![]).unwrap();
     runtime.tick(0.0, ExecutionLimit::None);
     assert_eq!(runtime.task_state(tid), Some(TaskState::Completed));
-    // The entity registry should have exactly 1 alive entity
-    assert_eq!(runtime.entity_registry().alive_count(), 1);
-    // The singleton should be registered under its resolved domain identity.
-    let entity_id = runtime
-        .entity_registry()
-        .alive_entities()
-        .next()
-        .map(|(entity_id, _)| entity_id)
-        .expect("singleton entity should be alive");
-    let identity = runtime
-        .entity_registry()
-        .get_type_identity(entity_id)
-        .expect("entity handle should be valid")
-        .expect("runtime-created entity should retain its resolved type identity");
-    assert_eq!(
-        runtime.entity_registry().get_resolved_singleton(identity),
-        Some(entity_id)
-    );
+    assert_eq!(runtime.return_value(tid), Some(Value::Bool(true)));
+    assert_eq!(runtime.host().entities.len(), 1);
 }
 
 #[test]
 fn entity_is_alive_on_uninitialized_handle_returns_false() {
-    // An entity value that doesn't exist in the registry should return false
+    // A value that is no entity should return false
     let (rt, tid) = run_simple(
         &[
             // Load a fake entity id (u32::MAX, gen 0) via loading Int then treating as entity
@@ -2157,7 +2145,7 @@ fn spawn_init_two_entities_both_alive() {
     runtime.tick(0.0, ExecutionLimit::None);
     assert_eq!(runtime.task_state(tid), Some(TaskState::Completed));
     // Both entities should be alive
-    assert_eq!(runtime.entity_registry().alive_count(), 2);
+    assert_eq!(runtime.host().entities.len(), 2);
 }
 
 #[test]
@@ -2193,7 +2181,7 @@ fn destroy_one_entity_other_survives() {
     assert_eq!(runtime.task_state(tid), Some(TaskState::Completed));
     assert_eq!(runtime.return_value(tid), Some(Value::Bool(false))); // destroyed
     // The other entity should still be alive
-    assert_eq!(runtime.entity_registry().alive_count(), 1);
+    assert_eq!(runtime.host().entities.len(), 1);
 }
 
 // ── CALL_VIRT Dispatch Tests ────────────────────────────────────────

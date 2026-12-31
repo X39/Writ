@@ -1,6 +1,6 @@
-use crate::dispatch::{DispatchTable, component_result};
+use crate::dispatch::{DispatchTable, component_result, type_of_answer};
 use crate::domain::Domain;
-use crate::entity::EntityRegistry;
+use crate::entity::{EntityRegistry, EntityState, EntityType};
 use crate::error::{CrashInfo, RuntimeError};
 use crate::gc::{GcHeap, GcStats, MarkSweepHeap};
 use crate::heap::{BumpHeap, HeapObject};
@@ -55,7 +55,7 @@ impl RuntimeBuilder<NullHost> {
         RuntimeBuilder {
             module,
             libraries: Vec::new(),
-            host: NullHost,
+            host: NullHost::default(),
             use_gc: false,
         }
     }
@@ -290,6 +290,14 @@ impl<H: RuntimeHost> Runtime<H> {
 
         let task = self.scheduler.tasks.get_mut(&task_id).unwrap();
 
+        if task.questions.waits {
+            task.answer(response);
+            task.state = TaskState::Ready;
+            task.suspend_reason = None;
+            self.scheduler.ready_queue.push_back(task_id);
+            return Ok(());
+        }
+
         let mut response = response;
         if let HostResponse::Value(found) = &mut response
             && let Some((_, HostRequest::GetComponent { optional, .. })) = task.pending_request
@@ -324,6 +332,11 @@ impl<H: RuntimeHost> Runtime<H> {
                 return Err(RuntimeError::ExecutionError(format!(
                     "host request failed: {:?}",
                     e
+                )));
+            }
+            HostResponse::Entities(_) | HostResponse::EntityType(_) => {
+                return Err(RuntimeError::ExecutionError(format!(
+                    "{response:?} is no answer to this request"
                 )));
             }
             HostResponse::Suspend => {
@@ -470,15 +483,11 @@ impl<H: RuntimeHost> Runtime<H> {
             let message = format!("the host cannot fire the event `{event}` of an entity");
             return Err(RuntimeError::ExecutionError(message));
         }
-        if !self.scheduler.entity_registry.is_alive(entity) {
-            let message = format!("entity {} is not alive", entity.index);
-            return Err(RuntimeError::ExecutionError(message));
-        }
-        let identity = self.scheduler.entity_registry.get_type_identity(entity)?;
-        let hook = identity.and_then(|identity| {
-            let module = &self.domain.modules[identity.module_idx].module;
-            let method_idx = module.type_hook_index(identity.type_def_idx, event)?;
-            Some((identity.module_idx, method_idx))
+        let entity_type = self.type_for_event(entity)?;
+        let hook = entity_type.as_ref().and_then(|entity_type| {
+            let module = &self.domain.modules[entity_type.module_idx].module;
+            let method_idx = module.type_hook_index(entity_type.type_def_idx, event)?;
+            Some((entity_type.module_idx, method_idx))
         });
         if let Some((module_idx, method_idx)) = hook {
             let method = &self.domain.modules[module_idx].module.method_defs[method_idx];
@@ -492,15 +501,16 @@ impl<H: RuntimeHost> Runtime<H> {
             }
         }
 
-        if event == HookKind::Destroy {
-            self.scheduler.entity_registry.begin_destroy(entity)?;
-        }
+        let registry = &mut self.scheduler.entity_registry;
         let Some((module_idx, method_idx)) = hook else {
             if event == HookKind::Destroy {
-                self.scheduler.entity_registry.complete_destroy(entity)?;
+                registry.end(entity);
             }
             return Ok(None);
         };
+        if event == HookKind::Destroy {
+            registry.begin_destroy(entity, entity_type);
+        }
         let mut values = vec![Value::Entity(entity)];
         values.extend(args);
         let module = &self.domain.modules[module_idx];
@@ -512,6 +522,27 @@ impl<H: RuntimeHost> Runtime<H> {
             task.destroys = Some(entity);
         }
         Ok(Some(task_id))
+    }
+
+    /// The type of an entity that the host has an event for. It must live, and the host
+    /// has to know its type at once.
+    fn type_for_event(&mut self, entity: EntityId) -> Result<Option<EntityType>, RuntimeError> {
+        let registry = &self.scheduler.entity_registry;
+        let error = |message| RuntimeError::ExecutionError(message);
+        match registry.state(entity) {
+            Some(EntityState::Alive) => Ok(registry.entity_type(entity).cloned()),
+            Some(_) => Err(error(format!("entity {} is not alive", entity.index))),
+            None => {
+                let id = RequestId(self.next_request_id);
+                self.next_request_id += 1;
+                let request = HostRequest::EntityTypeOf {
+                    task_id: None,
+                    entity,
+                };
+                let answer = self.host.on_request(id, &request);
+                type_of_answer(entity, answer, &self.domain.modules).map_err(error)
+            }
+        }
     }
 
     /// A new task runs a method of this module, not of the one of the user.
@@ -690,11 +721,6 @@ impl<H: RuntimeHost> Runtime<H> {
         &self.scheduler.entity_registry
     }
 
-    /// Get a mutable reference to the entity registry.
-    pub fn entity_registry_mut(&mut self) -> &mut EntityRegistry {
-        &mut self.scheduler.entity_registry
-    }
-
     /// Trigger garbage collection. Host-controlled, Manual mode (GC-04).
     ///
     /// Collects roots from all task registers, globals, and entity data_refs.
@@ -753,13 +779,8 @@ impl<H: RuntimeHost> Runtime<H> {
             }
         }
 
-        // Entity data refs remain roots throughout construction, normal life,
-        // and destruction hooks.
-        for slot in self.scheduler.entity_registry.gc_root_entities() {
-            if let Some(href) = slot.data_ref {
-                roots.push(href);
-            }
-        }
+        // The script fields of all entities, also while they are made or destroyed
+        roots.extend(self.scheduler.entity_registry.field_roots());
 
         // Reflection index: cached Type/FieldInfo/MethodInfo/etc. heap objects are permanent roots
         self.reflection.collect_roots(&mut roots);

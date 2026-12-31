@@ -1,7 +1,9 @@
 use crate::heap::HeapObject;
 use crate::host::{LogLevel, RequestId};
+use crate::type_specs::entity_type_key;
 use crate::value::Value;
 
+use super::entities::{entity_type, or_end};
 use super::{DispatchTarget, ExecContext, ExecutionResult, IntrinsicId, helpers, intrinsics};
 
 #[inline]
@@ -129,12 +131,10 @@ pub(super) fn exec_call_virt(
 
     // Determine type_key from the object value's runtime type
     let of_entity = match obj_val {
-        Value::Entity(entity) => match ctx.entity_registry.get_type_identity(entity) {
-            Ok(identity) => {
-                identity.map(|it| ((it.module_idx as u32) << 16) | it.type_def_idx as u32)
-            }
-            Err(error) => return ExecutionResult::Crash(format!("CALL_VIRT: {error}")),
-        },
+        Value::Entity(entity) => {
+            let entity_type = or_end!(entity_type(ctx, entity));
+            entity_type.as_ref().map(entity_type_key)
+        }
         _ => None,
     };
     let type_key =
@@ -264,16 +264,18 @@ fn exec_equality(ctx: &mut ExecContext<'_>, r_dst: u16, r_base: u16) -> Executio
         },
         value => value,
     });
-    let keys = values.map(|value| match value {
-        Value::Entity(entity) => {
-            let identity = ctx.entity_registry.get_type_identity(entity);
-            let identity = identity.ok().flatten();
-            identity.map_or(u32::MAX, |it| {
-                ((it.module_idx as u32) << 16) | it.type_def_idx as u32
-            })
-        }
-        value => resolve_runtime_type_key(value, ctx.heap, ctx.modules),
-    });
+    let mut keys = [u32::MAX; 2];
+    for (key, value) in keys.iter_mut().zip(values) {
+        *key = match value {
+            // One that is gone is still the same as itself.
+            Value::Entity(entity) => match entity_type(ctx, entity) {
+                Ok(found) => found.as_ref().map_or(u32::MAX, entity_type_key),
+                Err(ExecutionResult::Crash(_)) => u32::MAX,
+                Err(end) => return end,
+            },
+            value => resolve_runtime_type_key(value, ctx.heap, ctx.modules),
+        };
+    }
     let mut own = None;
     if keys[0] == keys[1] && keys[0] != u32::MAX {
         let spec = resolve_runtime_type_spec(values[0], ctx.heap);
@@ -323,28 +325,40 @@ pub(super) fn exec_call_extern(
         }
     }
 
+    // The types of the entities, for their names. The host may answer later, so they come
+    // before anything runs.
+    let mut entity_types = Vec::new();
+    for (i, v) in args.iter().enumerate() {
+        if let Value::Entity(entity) = v {
+            match entity_type(ctx, *entity) {
+                Ok(Some(found)) => entity_types.push((i, found)),
+                Ok(None) | Err(ExecutionResult::Crash(_)) => {}
+                Err(end) => return end,
+            }
+        }
+    }
+
     // Try Speaker contract dispatch for entity arguments before building display_args.
     // If an entity's type implements Speaker, speaker_name(self) is called synchronously
     // and the result used instead of the type name.
     let mut speaker_overrides: Vec<(usize, String)> = Vec::new();
-    for (i, v) in args.iter().enumerate() {
-        if let Value::Entity(_) = v {
-            if let Some(name) = try_speaker_dispatch(
-                *v,
-                r_dst,
-                ctx.task,
-                ctx.modules,
-                ctx.dispatch_table,
-                ctx.heap,
-                ctx.host,
-                ctx.globals,
-                ctx.next_request_id,
-                ctx.entity_registry,
-                ctx.pool,
-                ctx.reflection,
-            ) {
-                speaker_overrides.push((i, name));
-            }
+    for (i, entity_type) in &entity_types {
+        if let Some(name) = try_speaker_dispatch(
+            args[*i],
+            entity_type_key(entity_type),
+            r_dst,
+            ctx.task,
+            ctx.modules,
+            ctx.dispatch_table,
+            ctx.heap,
+            ctx.host,
+            ctx.globals,
+            ctx.next_request_id,
+            ctx.entity_registry,
+            ctx.pool,
+            ctx.reflection,
+        ) {
+            speaker_overrides.push((*i, name));
         }
     }
 
@@ -369,7 +383,8 @@ pub(super) fn exec_call_extern(
                     .unwrap_or_else(|_| "<ref>".to_string()),
                 Value::Void => "void".to_string(),
                 Value::Entity(e) => {
-                    resolve_entity_display_name(*e, ctx.entity_registry, ctx.modules)
+                    let known = entity_types.iter().find(|(at, _)| *at == i);
+                    resolve_entity_display_name(*e, known.map(|(_, found)| found), ctx.modules)
                 }
                 Value::Struct { type_idx, .. } => format!("<struct@{}>", type_idx),
             }
@@ -410,6 +425,10 @@ pub(super) fn exec_call_extern(
         }
         crate::host::HostResponse::Error(e) => {
             ExecutionResult::Crash(format!("extern call failed: {:?}", e))
+        }
+        other @ (crate::host::HostResponse::Entities(_)
+        | crate::host::HostResponse::EntityType(_)) => {
+            ExecutionResult::Crash(format!("the host answers a call with {other:?}"))
         }
         crate::host::HostResponse::Suspend => {
             // Park this task — the host will call Runtime::confirm() later.
@@ -961,53 +980,21 @@ pub(super) fn resolve_contract_key_from_idx(
     )
 }
 
-/// Resolve an entity's display name, checking for Speaker contract override first.
-///
-/// If the entity's type implements the `Speaker` contract, executes
-/// `speaker_name(self) -> string` via synchronous sub-call and uses the result.
-/// Otherwise falls back to the entity's type name from the TypeDef table.
+/// The name of an entity for people, where its type gives no other: that of the type.
 fn resolve_entity_display_name(
-    entity_id: crate::value::EntityId,
-    entity_registry: &crate::entity::EntityRegistry,
+    entity: crate::value::EntityId,
+    entity_type: Option<&crate::entity::EntityType>,
     modules: &[crate::loader::LoadedModule],
 ) -> String {
-    if let Ok(Some(identity)) = entity_registry.get_type_identity(entity_id)
-        && let Some(module) = modules
-            .get(identity.module_idx)
-            .map(|loaded| &loaded.module)
-        && let Some(type_def) = module.type_defs.get(identity.type_def_idx)
-        && let Ok(name) = writ_module::heap::read_string(&module.string_heap, type_def.name)
-        && !name.is_empty()
-    {
-        return name.to_string();
+    let name = entity_type.and_then(|found| {
+        let module = &modules.get(found.module_idx)?.module;
+        let name = module.type_defs.get(found.type_def_idx)?.name;
+        writ_module::heap::read_string(&module.string_heap, name).ok()
+    });
+    match name {
+        Some(name) if !name.is_empty() => name.to_string(),
+        _ => format!("<entity@{}>", entity.index),
     }
-
-    // Look up entity's type_idx (may fail for destroyed/stale handles)
-    let type_idx = match entity_registry.get_type_idx(entity_id) {
-        Ok(idx) => idx,
-        Err(_) => return format!("<entity@{}>", entity_id.index),
-    };
-
-    // Strip table bits and convert to 0-based index (type_idx may be a metadata token
-    // with table_id in high bits, or a raw 1-based row index)
-    let row = (type_idx & 0x00FF_FFFF).saturating_sub(1) as usize;
-
-    // Search modules in reverse order (user modules first, then virtual module)
-    // so that user-defined entity types are found before writ-runtime builtins.
-    for loaded in modules.iter().rev() {
-        let module = &loaded.module;
-        if row < module.type_defs.len() {
-            if let Ok(name) =
-                writ_module::heap::read_string(&module.string_heap, module.type_defs[row].name)
-            {
-                if !name.is_empty() {
-                    return name.to_string();
-                }
-            }
-        }
-    }
-
-    format!("<entity@{}>", entity_id.index)
 }
 
 /// Try to resolve a Speaker contract display name for an entity via synchronous sub-execution.
@@ -1019,6 +1006,7 @@ fn resolve_entity_display_name(
 #[allow(clippy::too_many_arguments)]
 fn try_speaker_dispatch(
     entity_val: Value,
+    type_key: u32,
     r_dst: u16,
     task: &mut crate::task::Task,
     modules: &[crate::loader::LoadedModule],
@@ -1033,23 +1021,6 @@ fn try_speaker_dispatch(
 ) -> Option<String> {
     // Find Speaker contract key in module 0 (writ-runtime)
     let speaker_key = find_contract_key_by_name(modules, 0, "Speaker")?;
-
-    // Find entity's concrete type key from entity registry (not the base Entity type).
-    // Speaker impls are on concrete entity types (e.g. Merchant), not the base Entity.
-    let entity_id = match entity_val {
-        Value::Entity(eid) => eid,
-        _ => return None,
-    };
-    let type_key = match entity_registry.get_type_identity(entity_id).ok().flatten() {
-        Some(identity) => ((identity.module_idx as u32) << 16) | identity.type_def_idx as u32,
-        None => {
-            // Compatibility fallback for entities created through the public raw registry API.
-            let raw_type_idx = entity_registry.get_type_idx(entity_id).ok()?;
-            let row_0based = (raw_type_idx & 0x00FF_FFFF).saturating_sub(1);
-            let user_mod_idx = modules.len().saturating_sub(1) as u32;
-            (user_mod_idx << 16) | row_0based
-        }
-    };
 
     // Look up Speaker::speaker_name (slot 0) in dispatch table
     let key = super::DispatchKey {
@@ -1119,6 +1090,13 @@ fn try_speaker_dispatch(
             super::ExecutionResult::Continue => continue,
             super::ExecutionResult::Crash(_) => {
                 // Clean up: pop any extra frames pushed during the sub-call
+                while task.call_stack.len() > saved_depth {
+                    let f = task.call_stack.pop().unwrap();
+                    pool.release(f.registers);
+                }
+                return None;
+            }
+            super::ExecutionResult::Suspended(_) if task.gives_up_question() => {
                 while task.call_stack.len() > saved_depth {
                     let f = task.call_stack.pop().unwrap();
                     pool.release(f.registers);

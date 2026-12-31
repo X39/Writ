@@ -7,8 +7,8 @@ use writ_module::{
     Module, ModuleBuilder, heap::read_string, instruction::Instruction, module::MethodBody,
 };
 use writ_runtime::{
-    ExecutionLimit, GcStats, HostRequest, HostResponse, LogLevel, RequestId, RuntimeBuilder,
-    RuntimeHost, TickResult, Value,
+    ExecutionLimit, GcStats, HostEntities, HostRequest, HostResponse, LogLevel, RequestId,
+    RuntimeBuilder, RuntimeHost, TickResult, Value,
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -28,6 +28,7 @@ struct TestSayHost {
     pub captured: Vec<String>,
     /// Captured display_args from ExternCall requests (FIX-03 verification).
     pub display_captured: Vec<Vec<String>>,
+    entities: HostEntities,
 }
 
 impl TestSayHost {
@@ -35,12 +36,16 @@ impl TestSayHost {
         TestSayHost {
             captured: Vec::new(),
             display_captured: Vec::new(),
+            entities: HostEntities::default(),
         }
     }
 }
 
 impl RuntimeHost for TestSayHost {
     fn on_request(&mut self, _id: RequestId, req: &HostRequest) -> HostResponse {
+        if let Some(answer) = self.entities.answer(req) {
+            return answer;
+        }
         match req {
             HostRequest::ExternCall {
                 extern_idx,
@@ -69,14 +74,9 @@ impl RuntimeHost for TestSayHost {
                 self.display_captured.push(display_args.clone());
                 HostResponse::Value(Value::Void)
             }
-            HostRequest::EntitySpawn { .. } => HostResponse::Confirmed,
-            HostRequest::DestroyEntity { .. } => HostResponse::Confirmed,
             HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-            HostRequest::FieldWrite { .. } => HostResponse::Confirmed,
             HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
-            HostRequest::InitEntity { .. } => HostResponse::Confirmed,
-            HostRequest::GetOrCreate { .. } => HostResponse::Confirmed,
-            HostRequest::Join { .. } => HostResponse::Confirmed,
+            _ => HostResponse::Confirmed,
         }
     }
 

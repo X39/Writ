@@ -1,6 +1,6 @@
 use crate::error::CrashInfo;
 use crate::frame::CallFrame;
-use crate::host::{HostRequest, RequestId};
+use crate::host::{HostRequest, HostResponse, RequestId};
 use crate::value::{EntityId, TaskId, Value};
 
 /// Task execution states per spec section 2.17.2.
@@ -41,6 +41,16 @@ pub enum SuspendReason {
     CrashPending { message: String },
 }
 
+/// What an instruction asked the host, and what it said.
+#[derive(Debug, Default)]
+pub(crate) struct Questions {
+    /// Which run the answers belong to, by `Task::instructions_executed`.
+    pub run: u64,
+    pub answered: Vec<(HostRequest, HostResponse)>,
+    /// The pending request is such a question: with its answer the instruction runs again.
+    pub waits: bool,
+}
+
 /// A cooperative task in the runtime scheduler.
 ///
 /// Each task owns a call stack of frames, tracks its lifecycle state,
@@ -69,6 +79,7 @@ pub struct Task {
     /// The entity that is gone once this task ends, because the task runs its
     /// `on destroy` for the host.
     pub destroys: Option<EntityId>,
+    pub(crate) questions: Questions,
 }
 
 impl Task {
@@ -89,8 +100,32 @@ impl Task {
             suspend_count: 0,
             atomic_locks: Vec::new(),
             destroys: None,
+            questions: Questions::default(),
             suspend_reason: None,
         }
+    }
+
+    /// The host has answered the question that the task waits with. The instruction that
+    /// asked runs again and finds the answer.
+    pub(crate) fn answer(&mut self, answer: HostResponse) {
+        self.questions.waits = false;
+        self.questions.run = self.instructions_executed + 1;
+        if let Some((_, request)) = self.pending_request.take() {
+            self.questions.answered.push((request, answer));
+        }
+        if let Some(frame) = self.call_stack.last_mut() {
+            frame.pc -= 1;
+        }
+    }
+
+    /// Whether the task has to wait for an answer where it cannot wait, which ends the
+    /// question.
+    pub(crate) fn gives_up_question(&mut self) -> bool {
+        let waits = std::mem::take(&mut self.questions.waits);
+        if waits {
+            self.pending_request = None;
+        }
+        waits
     }
 }
 

@@ -185,12 +185,12 @@ registry.with_log_handler(|level, msg| {
     println!("[{:?}] {}", level, msg);
 });
 
-// Entity lifecycle (optional — defaults to auto-confirm)
+// Entity lifecycle (optional — by default, the host keeps a plain list)
 registry.with_entity_handler(|req_id, req| {
     match req {
-        HostRequest::EntitySpawn { type_idx, .. } => {
+        HostRequest::EntitySpawn { entity_type, .. } => {
             // Create entity in your ECS
-            HostResponse::EntityHandle(EntityId::new(0, 0))
+            HostResponse::EntityHandle(my_world.create(entity_type))
         }
         _ => HostResponse::Confirmed,
     }
@@ -238,9 +238,9 @@ impl RuntimeHost for MyHost {
                 // Dispatch extern calls
                 HostResponse::Value(Value::Void)
             }
-            HostRequest::EntitySpawn { type_idx, .. } => {
+            HostRequest::EntitySpawn { entity_type, .. } => {
                 // Create entity
-                HostResponse::EntityHandle(EntityId::new(0, 0))
+                HostResponse::EntityHandle(my_world.create(entity_type))
             }
             HostRequest::FieldRead { entity, field_idx, .. } => {
                 // Read component field from ECS
@@ -340,13 +340,15 @@ The runtime communicates with the host via request/response pairs. When a script
 | Request | When | Expected Response |
 |---------|------|-------------------|
 | `ExternCall` | Script calls an `extern fn` | `Value(result)` or `Suspend` |
-| `EntitySpawn` | `spawn EntityType { ... }` | `EntityHandle(id)` or `Confirmed` |
+| `EntitySpawn` | `spawn EntityType { ... }` | `EntityHandle(id)`. A handle must never name another entity later |
 | `FieldRead` | Read a component field | `Value(field_value)` |
 | `FieldWrite` | Write a component field | `Confirmed` |
 | `GetComponent` | Access `entity[Component]` | `Value(component_ref)` |
 | `InitEntity` | Entity construction complete | `Confirmed` |
 | `DestroyEntity` | `Entity.destroy(e)` | `Confirmed` |
-| `GetOrCreate` | `Entity.getOrCreate<T>()` | `EntityHandle(id)` |
+| `FindEntities` | `Entity.findAll<T>()`, `Entity.getOrCreate<T>()` | `Entities(ids)`: the live ones of this type, or all without a type |
+| `EntityAlive` | `Entity.isAlive(e)` | `Value(Bool)` |
+| `EntityTypeOf` | The runtime needs the type of an entity | `EntityType(type)`, or `Error` if the entity is gone |
 | `Join` | `spawn` task join | `Confirmed` (when target completes) |
 
 Returning `HostResponse::Suspend` from any request parks the calling task. Confirm it later:
@@ -423,7 +425,7 @@ if let Some(regs) = rt.frame_registers(task_id, frame_idx) {
 | `Value::Float(f64)` | `float` | 64-bit IEEE float |
 | `Value::Bool(bool)` | `bool` | Boolean |
 | `Value::Ref(HeapRef)` | `string`, `T[]`, closures | Heap-allocated object handle |
-| `Value::Entity(EntityId)` | `entity` types | Generation-indexed entity handle |
+| `Value::Entity(EntityId)` | `entity` types | Entity handle, made by the host |
 | `Value::Struct { type_idx, href }` | `struct`/`class` | Typed heap object |
 
 All `Value` variants are `Copy`. Heap objects are accessed through `HeapRef` handles.

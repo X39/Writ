@@ -12,8 +12,8 @@ use writ_module::ModuleBuilder;
 use writ_module::module::MethodBody;
 use writ_module::tables::TypeDefKind;
 use writ_runtime::{
-    ExecutionLimit, GcStats, HostRequest, HostResponse, LogLevel, RequestId, RuntimeBuilder,
-    RuntimeHost, TaskState, Value,
+    ExecutionLimit, GcStats, HostEntities, HostRequest, HostResponse, LogLevel, RequestId,
+    RuntimeBuilder, RuntimeHost, TaskState, Value,
 };
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -69,6 +69,7 @@ struct DisplayArgsHost {
     /// ExternDef name table for decoding extern_idx tokens.
     #[allow(dead_code)]
     extern_names: Vec<String>,
+    entities: HostEntities,
 }
 
 impl DisplayArgsHost {
@@ -76,6 +77,7 @@ impl DisplayArgsHost {
         DisplayArgsHost {
             display_args_log: log,
             extern_names,
+            entities: HostEntities::default(),
         }
     }
 
@@ -94,6 +96,9 @@ impl DisplayArgsHost {
 
 impl RuntimeHost for DisplayArgsHost {
     fn on_request(&mut self, _id: RequestId, req: &HostRequest) -> HostResponse {
+        if let Some(answer) = self.entities.answer(req) {
+            return answer;
+        }
         match req {
             HostRequest::ExternCall { display_args, .. } => {
                 self.display_args_log
@@ -102,18 +107,9 @@ impl RuntimeHost for DisplayArgsHost {
                     .push(display_args.clone());
                 HostResponse::Value(Value::Void)
             }
-            HostRequest::EntitySpawn { type_idx, .. } => {
-                HostResponse::EntityHandle(writ_runtime::EntityId::new(*type_idx, 0))
-            }
-            HostRequest::InitEntity { .. } => HostResponse::Confirmed,
-            HostRequest::DestroyEntity { .. } => HostResponse::Confirmed,
             HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-            HostRequest::FieldWrite { .. } => HostResponse::Confirmed,
             HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
-            HostRequest::GetOrCreate { type_idx, .. } => {
-                HostResponse::EntityHandle(writ_runtime::EntityId::new(*type_idx, 0))
-            }
-            HostRequest::Join { .. } => HostResponse::Confirmed,
+            _ => HostResponse::Confirmed,
         }
     }
 

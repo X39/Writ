@@ -12,6 +12,7 @@ use writ_module::heap::{read_blob, read_string};
 use writ_module::signature::TypeSignature;
 use writ_module::token::MetadataToken;
 
+use crate::entity::EntityType;
 use crate::error::RuntimeError;
 use crate::loader::LoadedModule;
 
@@ -221,6 +222,39 @@ impl Domain {
             self.modules[src_idx].resolved_refs = resolved;
         }
         Ok(())
+    }
+
+    /// The entity type with this name, such as `npc::Guard`. A later module goes first, so
+    /// the one of the program before one of a library.
+    pub fn find_entity_type(&self, name: &str) -> Option<EntityType> {
+        let modules = self.modules.iter().enumerate().rev();
+        for (module_idx, module) in modules {
+            for type_def_idx in 0..module.module.type_defs.len() {
+                let entity_type = EntityType::new(module_idx, type_def_idx);
+                if self.is_entity_type(&entity_type)
+                    && self.entity_type_name(&entity_type).as_deref() == Some(name)
+                {
+                    return Some(entity_type);
+                }
+            }
+        }
+        None
+    }
+
+    /// The name of an entity type with its namespace, such as `npc::Guard`.
+    pub fn entity_type_name(&self, entity_type: &EntityType) -> Option<String> {
+        let module = &self.modules.get(entity_type.module_idx)?.module;
+        let type_def = module.type_defs.get(entity_type.type_def_idx)?;
+        let read = |offset| writ_module::heap::read_string(&module.string_heap, offset).ok();
+        let (namespace, name) = (read(type_def.namespace)?, read(type_def.name)?);
+        Some(match namespace {
+            "" => name.to_string(),
+            namespace => format!("{namespace}::{name}"),
+        })
+    }
+
+    fn is_entity_type(&self, entity_type: &EntityType) -> bool {
+        crate::type_specs::is_entity_type(entity_type, &self.modules)
     }
 
     // ── Resolution implementation ─────────────────────────────────

@@ -287,18 +287,18 @@ pub(super) fn check_typed_member_access(
             let void_ty = ctx.interner.void();
             let bool_ty = ctx.interner.bool_ty();
             let fn_ty = match field {
-                "getOrCreate" => {
-                    // Generic: fn<T>() -> T — the return type is resolved at the call site
-                    // via check_generic_call. For member access, return fn() -> Entity.
-                    ctx.interner.func(vec![], entity_ty)
+                // With the type of the entities, the call has been checked already.
+                "getOrCreate" | "findAll" => {
+                    let err_ty = ctx.emit_error(TypeError::EntityTypeExpected {
+                        method: field.to_string(),
+                        found: None,
+                        span: field_span,
+                        file: ctx.current_file,
+                    });
+                    ctx.interner.func(vec![], err_ty)
                 }
                 "destroy" => ctx.interner.func(vec![entity_ty], void_ty),
                 "isAlive" => ctx.interner.func(vec![entity_ty], bool_ty),
-                "findAll" => {
-                    // Generic: fn<T>() -> EntityList<T> — simplified as fn() -> Entity[]
-                    let arr_ty = ctx.interner.array(entity_ty);
-                    ctx.interner.func(vec![], arr_ty)
-                }
                 _ => {
                     let ty_name = ctx.display_ty(obj_ty);
                     let err_ty = ctx.emit_error(TypeError::UnknownField {

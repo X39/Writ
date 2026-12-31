@@ -295,10 +295,17 @@ pub(super) fn try_emit_builtin_method(
                         }
                         "findAll" => {
                             // Entity.findAll<T>() → FIND_ALL { r_dst, type_idx }
-                            let type_idx = extract_type_def_id(emitter, ty)
+                            // The call gives `T[]`. `Entity` stands for all entities.
+                            let of = match emitter.interner.kind(ty) {
+                                TyKind::Array(of) => *of,
+                                _ => ty,
+                            };
+                            let type_idx = extract_type_def_id(emitter, of)
                                 .and_then(|def_id| emitter.builder.token_for_def(def_id))
                                 .map(|t| t.0)
-                                .unwrap_or(0);
+                                .unwrap_or_else(|| {
+                                    emitter.builder.type_ref_token_by_name("Entity")
+                                });
                             let r_dst = emitter.alloc_reg(ty);
                             emitter.emit(Instruction::FindAll { r_dst, type_idx });
                             return Some(r_dst);

@@ -8,8 +8,8 @@ use crate::breakpoints::BreakpointTable;
 use std::collections::HashMap;
 use writ_module::{heap::read_string, module::Module};
 use writ_runtime::{
-    DebugAction, GcStats, HostRequest, HostResponse, LogLevel, RequestId, RuntimeHost, TaskId,
-    Value,
+    DebugAction, GcStats, HostEntities, HostRequest, HostResponse, LogLevel, RequestId,
+    RuntimeHost, TaskId, Value,
 };
 
 /// Why the debugger stopped execution.
@@ -74,6 +74,9 @@ pub struct DebugHost {
     extern_names: Vec<String>,
     /// Buffered log messages to drain via DAP Event::Output.
     pub log_messages: Vec<(LogLevel, String)>,
+
+    /// The entities that the debugged program makes.
+    entities: HostEntities,
     /// Suppress breakpoint re-hit at this domain-qualified location on the next
     /// `before_instruction` call. Set when a breakpoint fires so that after
     /// resume the same breakpoint doesn't immediately re-trigger (the runtime
@@ -102,6 +105,7 @@ impl DebugHost {
             extern_names,
             log_messages: Vec::new(),
             suppress_breakpoint_at: None,
+            entities: HostEntities::default(),
         }
     }
 
@@ -282,6 +286,9 @@ impl RuntimeHost for DebugHost {
     fn on_request(&mut self, _id: RequestId, req: &HostRequest) -> HostResponse {
         // Auto-confirm all game-host requests with default values.
         // The DAP server is not a real game host — it just needs execution to proceed.
+        if let Some(answer) = self.entities.answer(req) {
+            return answer;
+        }
         match req {
             HostRequest::ExternCall {
                 extern_idx,
@@ -321,13 +328,8 @@ impl RuntimeHost for DebugHost {
                 }
             }
             HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-            HostRequest::EntitySpawn { .. } => HostResponse::Confirmed,
-            HostRequest::FieldWrite { .. } => HostResponse::Confirmed,
             HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
-            HostRequest::InitEntity { .. } => HostResponse::Confirmed,
-            HostRequest::DestroyEntity { .. } => HostResponse::Confirmed,
-            HostRequest::GetOrCreate { .. } => HostResponse::Confirmed,
-            HostRequest::Join { .. } => HostResponse::Confirmed,
+            _ => HostResponse::Confirmed,
         }
     }
 

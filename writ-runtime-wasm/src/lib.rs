@@ -14,7 +14,7 @@ use writ_runtime::{
     RuntimeBuilder, RuntimeHost, TaskId, TaskState, TickResult,
 };
 
-pub use wire::{WireHandle, WireOperation, WireRequest, WireResponse, WireValue};
+pub use wire::{WireEntityType, WireHandle, WireOperation, WireRequest, WireResponse, WireValue};
 
 #[derive(Default)]
 struct WasmHost {

@@ -145,6 +145,14 @@ pub enum TypeError {
         span: SimpleSpan,
         file: FileId,
     },
+    /// `Entity.findAll` or `Entity.getOrCreate` without a type that it can be asked for.
+    EntityTypeExpected {
+        method: String,
+        /// The type that it got.
+        found: Option<String>,
+        span: SimpleSpan,
+        file: FileId,
+    },
     NotIterable {
         ty_name: String,
         span: SimpleSpan,
@@ -503,6 +511,24 @@ impl From<TypeError> for Diagnostic {
             .with_primary(file, duplicate_span, "duplicate initializer")
             .with_secondary(file, first_span, "first initialized here")
             .build(),
+            TypeError::EntityTypeExpected {
+                method,
+                found,
+                span,
+                file,
+            } => {
+                let message = match found {
+                    Some(found) => {
+                        format!("`Entity.{method}` needs an entity type, but `{found}` is none")
+                    }
+                    None => format!("`Entity.{method}` needs an entity type"),
+                };
+                let help = format!("name the type, as in `Entity.{method}<Guard>()`");
+                Diagnostic::error(code::E0131, message)
+                    .with_primary(file, span, "of which entities?")
+                    .with_help(help)
+                    .build()
+            }
             TypeError::GetOrCreateEntityHasFields {
                 type_name,
                 field_count,

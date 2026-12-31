@@ -1,4 +1,6 @@
+use crate::entity::EntityType;
 use crate::gc::GcStats;
+use crate::host_entities::HostEntities;
 use crate::value::{EntityId, TaskId, Value};
 
 /// Actions the host can request after a debug hook fires.
@@ -35,7 +37,7 @@ pub enum LogLevel {
 /// Requests emitted by the runtime to the host at transition points.
 ///
 /// Each variant carries the requesting `task_id` for host tracking.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum HostRequest {
     ExternCall {
         task_id: TaskId,
@@ -49,9 +51,36 @@ pub enum HostRequest {
         /// display purposes (e.g. say() output) rather than formatting `args` directly.
         display_args: Vec<String>,
     },
+    /// Make an entity of this type. The answer is its handle, `EntityHandle`: what it
+    /// contains is up to the host, but it must never name another entity later.
+    ///
+    /// `InitEntity` follows when the entity is complete, and then its `on create` runs.
     EntitySpawn {
         task_id: TaskId,
-        type_idx: u32,
+        entity_type: EntityType,
+        /// The values of the script fields, in the order of their declaration. The runtime
+        /// keeps them.
+        fields: Vec<Value>,
+    },
+    /// Which entities of exactly this type live now? Without a type: which at all? The
+    /// answer is `Entities`.
+    FindEntities {
+        task_id: TaskId,
+        entity_type: Option<EntityType>,
+    },
+    /// Does this entity exist? The answer is a `Value::Bool`, also for one that is gone.
+    EntityAlive {
+        task_id: TaskId,
+        entity: EntityId,
+    },
+    /// Which type does this entity have? The answer is `EntityType`, or an error if there
+    /// is no such entity any more.
+    ///
+    /// Without a task, the host itself wants something of the entity, such as
+    /// `Runtime::fire_event`. Then the answer cannot wait.
+    EntityTypeOf {
+        task_id: Option<TaskId>,
+        entity: EntityId,
     },
     FieldRead {
         task_id: TaskId,
@@ -80,10 +109,6 @@ pub enum HostRequest {
         task_id: TaskId,
         entity: EntityId,
     },
-    GetOrCreate {
-        task_id: TaskId,
-        type_idx: u32,
-    },
     Join {
         task_id: TaskId,
         target_task: TaskId,
@@ -102,6 +127,10 @@ pub enum HostError {
 pub enum HostResponse {
     Value(Value),
     EntityHandle(EntityId),
+    /// The answer to `FindEntities`.
+    Entities(Vec<EntityId>),
+    /// The answer to `EntityTypeOf`. `None` for an entity without a type of its own in Writ.
+    EntityType(Option<EntityType>),
     Confirmed,
     Error(HostError),
     /// Suspend the calling task until the host calls `Runtime::confirm()`.
@@ -311,21 +340,23 @@ impl<'a> ModuleAttributeView<'a> {
 /// No-op host that auto-confirms all requests with default responses.
 ///
 /// Tasks never actually suspend when using NullHost — all requests are
-/// immediately resolved. Used for testing.
-pub struct NullHost;
+/// immediately resolved. It keeps a list of the entities that scripts make. Used for testing.
+#[derive(Debug, Default)]
+pub struct NullHost {
+    pub entities: HostEntities,
+}
 
 impl RuntimeHost for NullHost {
     fn on_request(&mut self, _id: RequestId, req: &HostRequest) -> HostResponse {
+        if let Some(answer) = self.entities.answer(req) {
+            return answer;
+        }
         match req {
-            HostRequest::ExternCall { .. } => HostResponse::Value(Value::Void),
+            HostRequest::ExternCall { .. } | HostRequest::GetComponent { .. } => {
+                HostResponse::Value(Value::Void)
+            }
             HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-            HostRequest::EntitySpawn { .. } => HostResponse::Confirmed,
-            HostRequest::FieldWrite { .. } => HostResponse::Confirmed,
-            HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
-            HostRequest::InitEntity { .. } => HostResponse::Confirmed,
-            HostRequest::DestroyEntity { .. } => HostResponse::Confirmed,
-            HostRequest::GetOrCreate { .. } => HostResponse::Confirmed,
-            HostRequest::Join { .. } => HostResponse::Confirmed,
+            _ => HostResponse::Confirmed,
         }
     }
 
@@ -416,20 +447,20 @@ mod tests {
     fn null_host_on_module_load_returns_ok() {
         let module = make_module_with_attrs();
         let view = ModuleAttributeView::new(&module);
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let result = host.on_module_load(&view);
         assert!(result.is_ok());
     }
 
     #[test]
     fn null_host_debug_enabled_returns_false() {
-        let host = NullHost;
+        let host = NullHost::default();
         assert!(!host.debug_enabled());
     }
 
     #[test]
     fn null_host_before_instruction_returns_continue() {
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
         let action = host.before_instruction(task_id, 0, 0, 0, 1, 0);
         assert_eq!(action, DebugAction::Continue);
@@ -437,7 +468,7 @@ mod tests {
 
     #[test]
     fn null_host_function_hooks_are_callable() {
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
         host.on_function_enter(task_id, 0, 0);
         host.on_function_exit(task_id, 0, 0);
@@ -446,7 +477,7 @@ mod tests {
 
     #[test]
     fn null_host_extern_call_returns_void() {
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
         let req = HostRequest::ExternCall {
             task_id,
@@ -462,7 +493,7 @@ mod tests {
 
     #[test]
     fn null_host_field_read_returns_int_zero() {
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
         let entity = crate::value::EntityId::new(0, 0);
         let req = HostRequest::FieldRead {
@@ -477,22 +508,37 @@ mod tests {
     }
 
     #[test]
-    fn null_host_entity_spawn_returns_confirmed() {
-        let mut host = NullHost;
+    fn null_host_keeps_the_entities() {
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
-        let req = HostRequest::EntitySpawn {
+        let entity_type = EntityType::new(1, 0);
+        let spawn = HostRequest::EntitySpawn {
             task_id,
-            type_idx: 0,
+            entity_type: entity_type.clone(),
+            fields: vec![],
         };
-        match host.on_request(RequestId(0), &req) {
-            HostResponse::Confirmed => {}
-            other => panic!("expected Confirmed, got {:?}", other),
+        let HostResponse::EntityHandle(entity) = host.on_request(RequestId(0), &spawn) else {
+            panic!("a new entity has a handle");
+        };
+        let find = |entity_type| HostRequest::FindEntities {
+            task_id,
+            entity_type,
+        };
+        for (which, expected) in [
+            (None, vec![entity]),
+            (Some(entity_type), vec![entity]),
+            (Some(EntityType::new(1, 1)), vec![]),
+        ] {
+            match host.on_request(RequestId(1), &find(which)) {
+                HostResponse::Entities(found) => assert_eq!(found, expected),
+                other => panic!("expected Entities, got {:?}", other),
+            }
         }
     }
 
     #[test]
     fn null_host_field_write_returns_confirmed() {
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
         let entity = crate::value::EntityId::new(0, 0);
         let req = HostRequest::FieldWrite {
@@ -509,7 +555,7 @@ mod tests {
 
     #[test]
     fn null_host_init_entity_returns_confirmed() {
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
         let entity = crate::value::EntityId::new(0, 0);
         let req = HostRequest::InitEntity { task_id, entity };
@@ -521,7 +567,7 @@ mod tests {
 
     #[test]
     fn null_host_destroy_entity_returns_confirmed() {
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
         let entity = crate::value::EntityId::new(0, 0);
         let req = HostRequest::DestroyEntity { task_id, entity };
@@ -533,7 +579,7 @@ mod tests {
 
     #[test]
     fn null_host_get_component_returns_void() {
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
         let entity = crate::value::EntityId::new(0, 0);
         let req = HostRequest::GetComponent {
@@ -549,22 +595,8 @@ mod tests {
     }
 
     #[test]
-    fn null_host_get_or_create_returns_confirmed() {
-        let mut host = NullHost;
-        let task_id = TaskId::new(0, 0);
-        let req = HostRequest::GetOrCreate {
-            task_id,
-            type_idx: 0,
-        };
-        match host.on_request(RequestId(0), &req) {
-            HostResponse::Confirmed => {}
-            other => panic!("expected Confirmed, got {:?}", other),
-        }
-    }
-
-    #[test]
     fn null_host_join_returns_confirmed() {
-        let mut host = NullHost;
+        let mut host = NullHost::default();
         let task_id = TaskId::new(0, 0);
         let target = TaskId::new(1, 0);
         let req = HostRequest::Join {

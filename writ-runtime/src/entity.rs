@@ -1,433 +1,151 @@
-use rustc_hash::{FxHashMap, FxHashSet};
+//! What the runtime knows about entities.
+//!
+//! The entities belong to the host. The runtime keeps their script fields, and in which
+//! part of its life an entity is while a script makes or destroys it. Everything else it
+//! asks the host.
+
+use rustc_hash::FxHashMap;
 
 use crate::error::RuntimeError;
 use crate::value::{EntityId, HeapRef};
 
-/// State of an entity slot.
+/// Where in its life an entity is that the runtime keeps something about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityState {
-    /// Slot is in the free list (not allocated).
-    Free,
-    /// Entity is being constructed (between SPAWN_ENTITY and INIT_ENTITY).
+    /// The host made it, but it is not complete: between SPAWN_ENTITY and INIT_ENTITY.
     Pending,
-    /// Entity is alive and usable.
     Alive,
-    /// Entity is in the process of being destroyed (on_destroy hook is running).
-    /// When DESTROY_ENTITY re-executes after the hook, it sees this state and
-    /// completes the destruction without re-firing the hook.
+    /// Its `on destroy` runs, or the host is about to destroy it.
     Destroying,
-    /// Entity has been destroyed.
-    Destroyed,
 }
 
-/// Canonical identity of an entity type in a loaded module domain.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct EntityTypeIdentity {
+/// An entity type of a loaded program: which module declares it, and which of the types
+/// of this module it is.
+///
+/// `Domain::entity_type_name` and `Domain::find_entity_type` translate it, since the
+/// numbers are only good for the program that is loaded now.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct EntityType {
     pub module_idx: usize,
     pub type_def_idx: usize,
 }
 
-/// A slot in the entity registry.
-#[derive(Debug)]
-pub struct EntitySlot {
-    pub generation: u32,
-    pub state: EntityState,
-    pub type_idx: u32,
-    pub type_identity: Option<EntityTypeIdentity>,
-    pub data_ref: Option<HeapRef>,
+impl EntityType {
+    pub fn new(module_idx: usize, type_def_idx: usize) -> Self {
+        Self {
+            module_idx,
+            type_def_idx,
+        }
+    }
 }
 
-/// Manages entity lifecycle through generation-indexed handles.
+/// What the runtime keeps about one entity.
+#[derive(Debug)]
+struct EntitySlot {
+    state: EntityState,
+    /// `None` for an entity without a type of its own in Writ.
+    entity_type: Option<EntityType>,
+    /// The script fields. `None` if the type has none.
+    fields: Option<HeapRef>,
+}
+
+/// The script fields of entities by the handles of the host.
 ///
-/// Entities are allocated in a slot array. Each slot tracks a generation counter
-/// that is bumped on destroy, allowing stale-handle detection. Destroyed slots
-/// are recycled via a free list.
+/// An entity without script fields is only here while a script makes or destroys it.
+#[derive(Debug, Default)]
 pub struct EntityRegistry {
-    slots: Vec<EntitySlot>,
-    free_list: Vec<u32>,
-    singletons: FxHashMap<u32, EntityId>,
-    resolved_singletons: FxHashMap<EntityTypeIdentity, EntityId>,
-    pending: FxHashSet<u32>, // slot indices awaiting INIT_ENTITY
+    entities: FxHashMap<EntityId, EntitySlot>,
 }
 
 impl EntityRegistry {
-    /// Create an empty entity registry.
     pub fn new() -> Self {
-        Self {
-            slots: Vec::new(),
-            free_list: Vec::new(),
-            singletons: FxHashMap::default(),
-            resolved_singletons: FxHashMap::default(),
-            pending: FxHashSet::default(),
-        }
+        Self::default()
     }
 
-    /// Allocate a new entity slot in Alive state.
-    pub fn allocate(&mut self, type_idx: u32) -> EntityId {
-        self.allocate_with_identity(type_idx, None)
-    }
-
-    pub fn allocate_resolved(&mut self, type_idx: u32, identity: EntityTypeIdentity) -> EntityId {
-        self.allocate_with_identity(type_idx, Some(identity))
-    }
-
-    fn allocate_with_identity(
+    /// The host made an entity for a script. It is pending until `commit_init`.
+    pub(crate) fn begin_spawn(
         &mut self,
-        type_idx: u32,
-        type_identity: Option<EntityTypeIdentity>,
-    ) -> EntityId {
-        if let Some(idx) = self.free_list.pop() {
-            let slot = &mut self.slots[idx as usize];
-            slot.state = EntityState::Alive;
-            slot.type_idx = type_idx;
-            slot.type_identity = type_identity;
-            slot.data_ref = None;
-            EntityId::new(idx, slot.generation)
-        } else {
-            let idx = self.slots.len() as u32;
-            self.slots.push(EntitySlot {
-                generation: 0,
-                state: EntityState::Alive,
-                type_idx,
-                type_identity,
-                data_ref: None,
-            });
-            EntityId::new(idx, 0)
-        }
-    }
-
-    /// Begin spawning a new entity (enters Pending state).
-    ///
-    /// The entity is not visible to the host until `commit_init` is called.
-    pub fn begin_spawn(&mut self, type_idx: u32) -> EntityId {
-        self.begin_spawn_with_identity(type_idx, None)
-    }
-
-    pub fn begin_spawn_resolved(
-        &mut self,
-        type_idx: u32,
-        identity: EntityTypeIdentity,
-    ) -> EntityId {
-        self.begin_spawn_with_identity(type_idx, Some(identity))
-    }
-
-    fn begin_spawn_with_identity(
-        &mut self,
-        type_idx: u32,
-        type_identity: Option<EntityTypeIdentity>,
-    ) -> EntityId {
-        let entity_id = if let Some(idx) = self.free_list.pop() {
-            let slot = &mut self.slots[idx as usize];
-            slot.state = EntityState::Pending;
-            slot.type_idx = type_idx;
-            slot.type_identity = type_identity;
-            slot.data_ref = None;
-            EntityId::new(idx, slot.generation)
-        } else {
-            let idx = self.slots.len() as u32;
-            self.slots.push(EntitySlot {
-                generation: 0,
-                state: EntityState::Pending,
-                type_idx,
-                type_identity,
-                data_ref: None,
-            });
-            EntityId::new(idx, 0)
-        };
-
-        self.pending.insert(entity_id.index);
-
-        entity_id
-    }
-
-    /// Commit an entity init, transitioning from Pending to Alive.
-    pub fn commit_init(&mut self, entity_id: EntityId) -> Result<(), RuntimeError> {
-        self.validate_handle(entity_id)?;
-        let slot = &self.slots[entity_id.index as usize];
-        if slot.state != EntityState::Pending {
-            return Err(RuntimeError::ExecutionError(format!(
-                "entity {} is not pending (state: {:?})",
-                entity_id.index, slot.state
-            )));
-        }
-
-        if !self.pending.remove(&entity_id.index) {
-            return Err(RuntimeError::ExecutionError(format!(
-                "no pending entity for index {}",
-                entity_id.index
-            )));
-        }
-        self.slots[entity_id.index as usize].state = EntityState::Alive;
-        Ok(())
-    }
-
-    /// Check if an entity is alive (valid handle and Alive state).
-    pub fn is_alive(&self, entity_id: EntityId) -> bool {
-        let idx = entity_id.index as usize;
-        if idx >= self.slots.len() {
-            return false;
-        }
-        let slot = &self.slots[idx];
-        slot.generation == entity_id.generation && slot.state == EntityState::Alive
-    }
-
-    /// Get the state of an entity, returning None for stale handles.
-    pub fn get_state(&self, entity_id: EntityId) -> Option<EntityState> {
-        let idx = entity_id.index as usize;
-        if idx >= self.slots.len() {
-            return None;
-        }
-        let slot = &self.slots[idx];
-        if slot.generation != entity_id.generation {
-            return None;
-        }
-        Some(slot.state)
-    }
-
-    /// Begin destruction of an entity (sets state to Destroying).
-    ///
-    /// Used by the dispatch loop to enter the two-phase destroy protocol:
-    /// 1. Set state to Destroying, fire on_destroy hook
-    /// 2. When DESTROY_ENTITY re-executes, complete_destroy finalizes it
-    pub fn begin_destroy(&mut self, entity_id: EntityId) -> Result<(), RuntimeError> {
-        self.validate_handle(entity_id)?;
-        let slot = &self.slots[entity_id.index as usize];
-        if slot.state != EntityState::Alive {
-            return Err(RuntimeError::ExecutionError(format!(
-                "cannot destroy entity {} in state {:?}",
-                entity_id.index, slot.state
-            )));
-        }
-        self.slots[entity_id.index as usize].state = EntityState::Destroying;
-        Ok(())
-    }
-
-    /// Complete destruction of an entity that is in the Destroying state.
-    ///
-    /// Bumps the generation counter and adds the slot to the free list.
-    /// If the entity is a singleton, it is removed from the singleton map.
-    pub fn complete_destroy(&mut self, entity_id: EntityId) -> Result<(), RuntimeError> {
-        self.validate_handle(entity_id)?;
-        let slot = &self.slots[entity_id.index as usize];
-        if slot.state != EntityState::Destroying {
-            return Err(RuntimeError::ExecutionError(format!(
-                "cannot complete_destroy entity {} in state {:?} (expected Destroying)",
-                entity_id.index, slot.state
-            )));
-        }
-
-        let type_idx = slot.type_idx;
-        let type_identity = slot.type_identity;
-
-        let slot = &mut self.slots[entity_id.index as usize];
-        slot.state = EntityState::Destroyed;
-        slot.generation += 1;
-        slot.data_ref = None;
-        self.free_list.push(entity_id.index);
-
-        // Remove from singletons if this entity was registered as one
-        if let Some(&singleton_id) = self.singletons.get(&type_idx)
-            && singleton_id.index == entity_id.index
-            && singleton_id.generation == entity_id.generation
-        {
-            self.singletons.remove(&type_idx);
-        }
-        if let Some(type_identity) = type_identity
-            && self
-                .resolved_singletons
-                .get(&type_identity)
-                .is_some_and(|singleton_id| {
-                    singleton_id.index == entity_id.index
-                        && singleton_id.generation == entity_id.generation
-                })
-        {
-            self.resolved_singletons.remove(&type_identity);
-        }
-
-        Ok(())
-    }
-
-    /// Destroy an entity. Returns error if handle is stale or entity is not alive.
-    ///
-    /// Bumps the generation counter and adds the slot to the free list.
-    /// If the entity is a singleton, it is removed from the singleton map.
-    pub fn destroy(&mut self, entity_id: EntityId) -> Result<(), RuntimeError> {
-        self.validate_handle(entity_id)?;
-        let slot = &self.slots[entity_id.index as usize];
-        if slot.state != EntityState::Alive {
-            return Err(RuntimeError::ExecutionError(format!(
-                "cannot destroy entity {} in state {:?}",
-                entity_id.index, slot.state
-            )));
-        }
-
-        let type_idx = slot.type_idx;
-        let type_identity = slot.type_identity;
-
-        let slot = &mut self.slots[entity_id.index as usize];
-        slot.state = EntityState::Destroyed;
-        slot.generation += 1;
-        slot.data_ref = None;
-        self.free_list.push(entity_id.index);
-
-        // Remove from singletons if this entity was registered as one
-        if let Some(&singleton_id) = self.singletons.get(&type_idx)
-            && singleton_id.index == entity_id.index
-            && singleton_id.generation == entity_id.generation
-        {
-            self.singletons.remove(&type_idx);
-        }
-        if let Some(type_identity) = type_identity
-            && self
-                .resolved_singletons
-                .get(&type_identity)
-                .is_some_and(|singleton_id| {
-                    singleton_id.index == entity_id.index
-                        && singleton_id.generation == entity_id.generation
-                })
-        {
-            self.resolved_singletons.remove(&type_identity);
-        }
-
-        Ok(())
-    }
-
-    /// Get the type index of an alive entity.
-    pub fn get_type_idx(&self, entity_id: EntityId) -> Result<u32, RuntimeError> {
-        self.validate_alive(entity_id)?;
-        Ok(self.slots[entity_id.index as usize].type_idx)
-    }
-
-    /// Return the domain-wide type identity for an active runtime-created entity.
-    pub fn get_type_identity(
-        &self,
-        entity_id: EntityId,
-    ) -> Result<Option<EntityTypeIdentity>, RuntimeError> {
-        self.validate_active(entity_id)?;
-        Ok(self.slots[entity_id.index as usize].type_identity)
-    }
-
-    /// Set the heap data reference for an entity.
-    pub fn set_data_ref(&mut self, entity_id: EntityId, href: HeapRef) -> Result<(), RuntimeError> {
-        self.validate_active(entity_id)?;
-        self.slots[entity_id.index as usize].data_ref = Some(href);
-        Ok(())
-    }
-
-    /// Get the heap data reference for an active entity (Pending, Alive, or Destroying).
-    pub fn get_data_ref(&self, entity_id: EntityId) -> Result<Option<HeapRef>, RuntimeError> {
-        self.validate_active(entity_id)?;
-        Ok(self.slots[entity_id.index as usize].data_ref)
-    }
-
-    /// Register an entity as a singleton for a given type.
-    pub fn register_singleton(&mut self, type_idx: u32, entity_id: EntityId) {
-        self.singletons.insert(type_idx, entity_id);
-    }
-
-    /// Look up a singleton entity by type index.
-    pub fn get_singleton(&self, type_idx: u32) -> Option<EntityId> {
-        self.singletons.get(&type_idx).copied()
-    }
-
-    pub fn register_resolved_singleton(
-        &mut self,
-        identity: EntityTypeIdentity,
-        entity_id: EntityId,
+        entity: EntityId,
+        entity_type: EntityType,
+        fields: Option<HeapRef>,
     ) {
-        self.resolved_singletons.insert(identity, entity_id);
+        let slot = EntitySlot {
+            state: EntityState::Pending,
+            entity_type: Some(entity_type),
+            fields,
+        };
+        self.entities.insert(entity, slot);
     }
 
-    pub fn get_resolved_singleton(&self, identity: EntityTypeIdentity) -> Option<EntityId> {
-        self.resolved_singletons.get(&identity).copied()
-    }
-
-    /// Iterate over all alive entity slots (for GC root collection).
-    pub fn alive_entities(&self) -> impl Iterator<Item = (EntityId, &EntitySlot)> {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| slot.state == EntityState::Alive)
-            .map(|(idx, slot)| (EntityId::new(idx as u32, slot.generation), slot))
-    }
-
-    /// Iterate over entity slots whose script-field storage remains a GC root.
-    ///
-    /// Pending entities already contain their complete constructor state, and
-    /// destroying entities can still execute lifecycle hooks. Their data must
-    /// therefore remain rooted even though `is_alive` is false.
-    pub(crate) fn gc_root_entities(&self) -> impl Iterator<Item = &EntitySlot> {
-        self.slots.iter().filter(|slot| {
-            matches!(
-                slot.state,
-                EntityState::Pending | EntityState::Alive | EntityState::Destroying
-            )
-        })
-    }
-
-    /// Return the number of alive entities.
-    pub fn alive_count(&self) -> usize {
-        self.slots
-            .iter()
-            .filter(|s| s.state == EntityState::Alive)
-            .count()
-    }
-
-    /// Return the total number of slots (including free/destroyed).
-    pub fn slot_count(&self) -> usize {
-        self.slots.len()
-    }
-
-    // ── Internal helpers ────────────────────────────────────────
-
-    fn validate_handle(&self, entity_id: EntityId) -> Result<(), RuntimeError> {
-        let idx = entity_id.index as usize;
-        if idx >= self.slots.len() {
-            return Err(RuntimeError::ExecutionError(format!(
-                "invalid entity index: {}",
-                entity_id.index
-            )));
-        }
-        let slot = &self.slots[idx];
-        if slot.generation != entity_id.generation {
-            return Err(RuntimeError::ExecutionError(format!(
-                "stale entity handle: index={}, expected gen={}, got gen={}",
-                entity_id.index, slot.generation, entity_id.generation
-            )));
-        }
-        Ok(())
-    }
-
-    fn validate_alive(&self, entity_id: EntityId) -> Result<(), RuntimeError> {
-        self.validate_handle(entity_id)?;
-        let slot = &self.slots[entity_id.index as usize];
-        if slot.state != EntityState::Alive {
-            return Err(RuntimeError::ExecutionError(format!(
-                "entity {} is not alive (state: {:?})",
-                entity_id.index, slot.state
-            )));
-        }
-        Ok(())
-    }
-
-    /// Validate that an entity handle is valid and in an active state
-    /// (Pending, Alive, or Destroying — not Free or Destroyed).
-    fn validate_active(&self, entity_id: EntityId) -> Result<(), RuntimeError> {
-        self.validate_handle(entity_id)?;
-        let slot = &self.slots[entity_id.index as usize];
-        match slot.state {
-            EntityState::Pending | EntityState::Alive | EntityState::Destroying => Ok(()),
+    /// The type of an entity that a script has begun to make.
+    pub(crate) fn pending_type(&self, entity: EntityId) -> Result<EntityType, RuntimeError> {
+        match self.entities.get(&entity) {
+            Some(EntitySlot {
+                state: EntityState::Pending,
+                entity_type: Some(entity_type),
+                ..
+            }) => Ok(entity_type.clone()),
             _ => Err(RuntimeError::ExecutionError(format!(
-                "entity {} is not active (state: {:?})",
-                entity_id.index, slot.state
+                "entity {}:{} is not pending",
+                entity.index, entity.generation
             ))),
         }
     }
-}
 
-impl Default for EntityRegistry {
-    fn default() -> Self {
-        Self::new()
+    /// A pending entity is complete and lives.
+    pub(crate) fn commit_init(&mut self, entity: EntityId) {
+        if let Some(slot) = self.entities.get_mut(&entity) {
+            slot.state = EntityState::Alive;
+            if slot.fields.is_none() {
+                self.entities.remove(&entity);
+            }
+        }
+    }
+
+    /// The end of an entity begins. Its script fields stay until `end`.
+    pub(crate) fn begin_destroy(&mut self, entity: EntityId, entity_type: Option<EntityType>) {
+        let slot = self.entities.entry(entity).or_insert(EntitySlot {
+            state: EntityState::Destroying,
+            entity_type,
+            fields: None,
+        });
+        slot.state = EntityState::Destroying;
+    }
+
+    /// The entity is gone, and its script fields with it.
+    pub(crate) fn end(&mut self, entity: EntityId) {
+        self.entities.remove(&entity);
+    }
+
+    /// In which part of its life an entity is. `None` if the runtime keeps nothing about
+    /// it: then only the host knows whether it lives.
+    pub fn state(&self, entity: EntityId) -> Option<EntityState> {
+        self.entities.get(&entity).map(|slot| slot.state)
+    }
+
+    /// The type of an entity that the runtime keeps something about.
+    pub fn entity_type(&self, entity: EntityId) -> Option<&EntityType> {
+        self.entities.get(&entity)?.entity_type.as_ref()
+    }
+
+    /// The script fields of an entity, also while it is made or destroyed.
+    pub fn fields(&self, entity: EntityId) -> Option<HeapRef> {
+        self.entities.get(&entity)?.fields
+    }
+
+    /// The script fields of all entities, for the garbage collection.
+    pub(crate) fn field_roots(&self) -> impl Iterator<Item = HeapRef> {
+        self.entities.values().filter_map(|slot| slot.fields)
+    }
+
+    /// Of how many entities the runtime keeps something.
+    pub fn len(&self) -> usize {
+        self.entities.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entities.is_empty()
     }
 }
 
@@ -435,216 +153,44 @@ impl Default for EntityRegistry {
 mod tests {
     use super::*;
 
+    const GUARD: EntityId = EntityId::new(7, 3);
+
     #[test]
-    fn allocate_returns_entity_id() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(42);
-        assert_eq!(eid.index, 0);
-        assert_eq!(eid.generation, 0);
-        assert!(reg.is_alive(eid));
+    fn script_fields_stay_until_the_end() {
+        let mut registry = EntityRegistry::new();
+        let guard = EntityType::new(1, 2);
+        registry.begin_spawn(GUARD, guard.clone(), Some(HeapRef(5)));
+        assert_eq!(registry.state(GUARD), Some(EntityState::Pending));
+        assert_eq!(registry.pending_type(GUARD).ok(), Some(guard.clone()));
+        registry.commit_init(GUARD);
+        assert_eq!(registry.state(GUARD), Some(EntityState::Alive));
+        assert!(registry.pending_type(GUARD).is_err());
+        registry.begin_destroy(GUARD, Some(guard));
+        assert_eq!(registry.state(GUARD), Some(EntityState::Destroying));
+        assert_eq!(registry.fields(GUARD), Some(HeapRef(5)));
+        assert_eq!(registry.field_roots().count(), 1);
+        registry.end(GUARD);
+        assert!(registry.is_empty());
     }
 
     #[test]
-    fn allocate_multiple_entities() {
-        let mut reg = EntityRegistry::new();
-        let a = reg.allocate(1);
-        let b = reg.allocate(2);
-        assert_eq!(a.index, 0);
-        assert_eq!(b.index, 1);
-        assert!(reg.is_alive(a));
-        assert!(reg.is_alive(b));
+    fn without_script_fields_only_the_making_and_the_end_are_kept() {
+        let mut registry = EntityRegistry::new();
+        let cat = EntityType::new(1, 0);
+        registry.begin_spawn(GUARD, cat.clone(), None);
+        assert_eq!(registry.len(), 1);
+        registry.commit_init(GUARD);
+        assert!(registry.is_empty());
+        registry.begin_destroy(GUARD, Some(cat.clone()));
+        assert_eq!(registry.entity_type(GUARD), Some(&cat));
+        registry.end(GUARD);
+        assert!(registry.is_empty());
     }
 
     #[test]
-    fn is_alive_returns_false_for_stale_handle() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(0);
-        reg.destroy(eid).unwrap();
-
-        // Original handle is now stale (generation bumped)
-        assert!(!reg.is_alive(eid));
-    }
-
-    #[test]
-    fn destroy_transitions_state() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(0);
-        assert_eq!(reg.get_state(eid), Some(EntityState::Alive));
-
-        reg.destroy(eid).unwrap();
-
-        // Original handle is stale — get_state returns None
-        assert_eq!(reg.get_state(eid), None);
-    }
-
-    #[test]
-    fn double_destroy_returns_error() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(0);
-        reg.destroy(eid).unwrap();
-        assert!(reg.destroy(eid).is_err());
-    }
-
-    #[test]
-    fn destroyed_slot_recycled_via_free_list() {
-        let mut reg = EntityRegistry::new();
-        let first = reg.allocate(0);
-        assert_eq!(first.index, 0);
-        assert_eq!(first.generation, 0);
-
-        reg.destroy(first).unwrap();
-
-        // Allocate again — should reuse slot 0 with bumped generation
-        let reused = reg.allocate(1);
-        assert_eq!(reused.index, 0);
-        assert_eq!(reused.generation, 1);
-
-        // Old handle is stale
-        assert!(!reg.is_alive(first));
-        // New handle is alive
-        assert!(reg.is_alive(reused));
-    }
-
-    #[test]
-    fn get_type_idx_for_alive_entity() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(42);
-        assert_eq!(reg.get_type_idx(eid).unwrap(), 42);
-    }
-
-    #[test]
-    fn get_type_idx_for_stale_handle_returns_error() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(42);
-        reg.destroy(eid).unwrap();
-        assert!(reg.get_type_idx(eid).is_err());
-    }
-
-    #[test]
-    fn set_and_get_data_ref() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(0);
-        assert_eq!(reg.get_data_ref(eid).unwrap(), None);
-
-        let href = HeapRef(5);
-        reg.set_data_ref(eid, href).unwrap();
-        assert_eq!(reg.get_data_ref(eid).unwrap(), Some(HeapRef(5)));
-    }
-
-    #[test]
-    fn register_and_get_singleton() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(10);
-        reg.register_singleton(10, eid);
-
-        assert_eq!(reg.get_singleton(10), Some(eid));
-        assert_eq!(reg.get_singleton(99), None);
-    }
-
-    #[test]
-    fn destroying_singleton_removes_from_map() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(10);
-        reg.register_singleton(10, eid);
-        assert_eq!(reg.get_singleton(10), Some(eid));
-
-        reg.destroy(eid).unwrap();
-        assert_eq!(reg.get_singleton(10), None);
-    }
-
-    #[test]
-    fn begin_spawn_creates_pending_entity() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.begin_spawn(5);
-        assert_eq!(reg.get_state(eid), Some(EntityState::Pending));
-        assert!(!reg.is_alive(eid)); // Pending is not Alive
-    }
-
-    #[test]
-    fn commit_init_transitions_to_alive() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.begin_spawn(5);
-
-        reg.commit_init(eid).unwrap();
-
-        assert!(reg.is_alive(eid));
-        assert_eq!(reg.get_state(eid), Some(EntityState::Alive));
-    }
-
-    #[test]
-    fn commit_init_on_alive_fails() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(0);
-        assert!(reg.commit_init(eid).is_err());
-    }
-
-    #[test]
-    fn alive_entities_iterator() {
-        let mut reg = EntityRegistry::new();
-        let a = reg.allocate(1);
-        let _b = reg.allocate(2);
-        let c = reg.allocate(3);
-
-        // Destroy b
-        reg.destroy(_b).unwrap();
-
-        let alive: Vec<_> = reg.alive_entities().collect();
-        assert_eq!(alive.len(), 2);
-        assert_eq!(alive[0].0, a);
-        assert_eq!(alive[1].0, c);
-    }
-
-    #[test]
-    fn alive_count_tracks_correctly() {
-        let mut reg = EntityRegistry::new();
-        assert_eq!(reg.alive_count(), 0);
-
-        let a = reg.allocate(0);
-        let b = reg.allocate(0);
-        assert_eq!(reg.alive_count(), 2);
-
-        reg.destroy(a).unwrap();
-        assert_eq!(reg.alive_count(), 1);
-
-        reg.destroy(b).unwrap();
-        assert_eq!(reg.alive_count(), 0);
-    }
-
-    #[test]
-    fn stale_handle_after_reuse() {
-        let mut reg = EntityRegistry::new();
-        let first = reg.allocate(0);
-        reg.destroy(first).unwrap();
-        let second = reg.allocate(1);
-
-        // First handle is stale — same index but wrong generation
-        assert!(!reg.is_alive(first));
-        assert!(reg.is_alive(second));
-        assert!(reg.get_type_idx(first).is_err());
-        assert_eq!(reg.get_type_idx(second).unwrap(), 1);
-    }
-
-    #[test]
-    fn pending_entity_slot_recycled_after_init_and_destroy() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.begin_spawn(5);
-        reg.commit_init(eid).unwrap();
-        reg.destroy(eid).unwrap();
-
-        let reused = reg.allocate(6);
-        assert_eq!(reused.index, 0);
-        assert_eq!(reused.generation, 1);
-    }
-
-    #[test]
-    fn data_ref_cleared_on_destroy() {
-        let mut reg = EntityRegistry::new();
-        let eid = reg.allocate(0);
-        reg.set_data_ref(eid, HeapRef(10)).unwrap();
-        reg.destroy(eid).unwrap();
-
-        // Reuse the slot
-        let reused = reg.allocate(1);
-        assert_eq!(reg.get_data_ref(reused).unwrap(), None);
+    fn another_generation_is_another_entity() {
+        let mut registry = EntityRegistry::new();
+        registry.begin_spawn(GUARD, EntityType::new(1, 0), Some(HeapRef(5)));
+        assert_eq!(registry.state(EntityId::new(7, 4)), None);
     }
 }

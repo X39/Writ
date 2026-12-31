@@ -68,12 +68,13 @@ Every request has `{ id, task: {index, generation}, type, ...fields }`.
 | `type` | Additional fields |
 |---|---|
 | `externCall` | `name`, `externIndex`, `args` |
-| `entitySpawn` | `typeIndex` |
+| `entitySpawn` | `entityType` (`{ name }`), `fields` |
+| `findEntities` | `entityType` or `null` for all |
+| `entityAlive`, `entityTypeOf` | `entity` |
 | `fieldRead` | `entity`, `fieldIndex` |
 | `fieldWrite` | `entity`, `fieldIndex`, `value` |
 | `getComponent` | `entity`, `componentTypeIndex` |
 | `initEntity`, `destroyEntity` | `entity` |
-| `getOrCreate` | `typeIndex` |
 | `join` | `targetTask` |
 
 The callback returns one response:
@@ -82,6 +83,8 @@ The callback returns one response:
 type HostResponse =
   | { kind: "value", value: WritValue }
   | { kind: "entity", index: number, generation: number }
+  | { kind: "entities", entities: { index: number, generation: number }[] } // findEntities
+  | { kind: "entityType", entityType: { name: string } | null }             // entityTypeOf
   | { kind: "confirmed" }
   | { kind: "deferred" }
   | { kind: "error", message: string };

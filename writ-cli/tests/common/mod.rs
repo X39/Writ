@@ -3,8 +3,8 @@
 use writ_diagnostics::{FileId, Severity};
 use writ_module::Module;
 use writ_runtime::{
-    GcStats, HostRequest, HostResponse, LogLevel, RequestId, Runtime, RuntimeBuilder, RuntimeHost,
-    Value,
+    GcStats, HostEntities, HostRequest, HostResponse, LogLevel, RequestId, Runtime, RuntimeBuilder,
+    RuntimeHost, Value,
 };
 
 /// Compile the files of one program, with the places of the source. Every error of
@@ -65,10 +65,14 @@ pub struct Host {
     pub numbers: Vec<i64>,
     pub said: Vec<String>,
     pub errors: Vec<String>,
+    pub entities: HostEntities,
 }
 
 impl RuntimeHost for Host {
     fn on_request(&mut self, _: RequestId, request: &HostRequest) -> HostResponse {
+        if let Some(answer) = self.entities.answer(request) {
+            return answer;
+        }
         match request {
             HostRequest::ExternCall { args, .. } => {
                 let numbers = args.iter().filter_map(|value| match value {

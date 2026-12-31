@@ -2,19 +2,21 @@ use writ_module::module::MethodBody;
 use writ_module::tables::{FIELD_FLAG_READONLY, TypeDefKind};
 use writ_module::{Instruction, ModuleBuilder};
 use writ_runtime::{
-    ExecutionLimit, HostRequest, HostResponse, LogLevel, RequestId, Runtime, RuntimeBuilder,
-    RuntimeHost, TaskState, Value,
+    ExecutionLimit, HostEntities, HostRequest, HostResponse, LogLevel, RequestId, Runtime,
+    RuntimeBuilder, RuntimeHost, TaskState, Value,
 };
 
 #[derive(Default)]
 struct RecordingHost {
     requests: usize,
+    entities: HostEntities,
 }
 
 impl RuntimeHost for RecordingHost {
-    fn on_request(&mut self, _id: RequestId, _request: &HostRequest) -> HostResponse {
+    fn on_request(&mut self, _id: RequestId, request: &HostRequest) -> HostResponse {
         self.requests += 1;
-        HostResponse::Confirmed
+        let answer = self.entities.answer(request);
+        answer.unwrap_or(HostResponse::Confirmed)
     }
 
     fn on_log(&mut self, _level: LogLevel, _message: &str) {}
@@ -168,7 +170,7 @@ fn new_rejects_entity_kind_without_allocating_or_registering_an_entity() {
 
     assert_eq!(runtime.task_state(task), Some(TaskState::Cancelled));
     assert_eq!(runtime.heap().object_count(), heap_before);
-    assert_eq!(runtime.entity_registry().slot_count(), 0);
+    assert_eq!(runtime.entity_registry().len(), 0);
 }
 
 #[test]
@@ -248,12 +250,12 @@ fn spawn_entity_wrong_field_count_has_no_heap_registry_host_or_destination_side_
         ],
     );
     let heap_before = runtime.heap().object_count();
-    let slots_before = runtime.entity_registry().slot_count();
+    let slots_before = runtime.entity_registry().len();
     let task = run(&mut runtime);
 
     assert_eq!(runtime.task_state(task), Some(TaskState::Cancelled));
     assert_eq!(runtime.heap().object_count(), heap_before);
-    assert_eq!(runtime.entity_registry().slot_count(), slots_before);
+    assert_eq!(runtime.entity_registry().len(), slots_before);
     assert_eq!(runtime.host().requests, 0);
 }
 
@@ -346,7 +348,7 @@ fn spawn_entity_publishes_complete_fields_before_init() {
 
     assert_eq!(runtime.task_state(task), Some(TaskState::Completed));
     assert_eq!(runtime.return_value(task), Some(Value::Int(73)));
-    assert_eq!(runtime.entity_registry().alive_count(), 1);
+    assert_eq!(runtime.host().entities.len(), 1);
     assert_eq!(runtime.host().requests, 2);
 }
 
@@ -369,12 +371,12 @@ fn get_or_create_rejects_script_fields_without_side_effects() {
         ],
     );
     let heap_before = runtime.heap().object_count();
-    let slots_before = runtime.entity_registry().slot_count();
+    let slots_before = runtime.entity_registry().len();
     let task = run(&mut runtime);
 
     assert_eq!(runtime.task_state(task), Some(TaskState::Cancelled));
     assert_eq!(runtime.heap().object_count(), heap_before);
-    assert_eq!(runtime.entity_registry().slot_count(), slots_before);
+    assert_eq!(runtime.entity_registry().len(), slots_before);
     assert_eq!(runtime.host().requests, 0);
 }
 

@@ -1,4 +1,4 @@
-pub(crate) use entities::component_result;
+pub(crate) use entities::{component_result, type_of_answer};
 use rustc_hash::FxHashMap;
 use writ_module::Instruction;
 use writ_module::signature::TypeSignature;
@@ -1126,6 +1126,12 @@ pub(crate) fn execute_defer_handler(
             ExecutionResult::Completed(_) => {
                 return Ok(());
             }
+            ExecutionResult::Suspended(_) if task.gives_up_question() => {
+                if let Some(frame) = task.call_stack.last_mut() {
+                    frame.pc = saved_pc;
+                }
+                return Err("a defer cannot wait for an answer of the host".into());
+            }
             _ => continue,
         }
     }
@@ -1177,7 +1183,7 @@ fn entity_in_destruction(
     let Value::Entity(entity) = frame.registers.get(*r_entity as usize)? else {
         return None;
     };
-    (entities.get_state(*entity) == Some(EntityState::Destroying)).then_some(*entity)
+    (entities.state(*entity) == Some(EntityState::Destroying)).then_some(*entity)
 }
 
 /// Tell the host about a crash inside a lifecycle hook.
@@ -1290,6 +1296,10 @@ pub(crate) fn execute_crash(
             .collect(),
     };
 
+    let destroyed_by_host = match task.pending_request {
+        Some((_, HostRequest::DestroyEntity { entity, .. })) => Some(entity),
+        _ => None,
+    };
     // An entity does not survive a crash of its `on destroy`.
     let frames = task.call_stack.iter();
     let dying: Vec<EntityId> = frames
@@ -1297,6 +1307,13 @@ pub(crate) fn execute_crash(
             entity_in_destruction(frame, modules, current_module_idx, entity_registry)
         })
         .collect();
+
+    // The host already knows that it has to destroy this one.
+    if task.gives_up_question()
+        && let Some(entity) = destroyed_by_host
+    {
+        entity_registry.end(entity);
+    }
 
     // Unwind all frames, executing defers at each level
     while !task.call_stack.is_empty() {
@@ -1329,15 +1346,14 @@ pub(crate) fn execute_crash(
     }
 
     for entity in dying {
-        if entity_registry.complete_destroy(entity).is_ok() {
-            let req_id = RequestId(*next_request_id);
-            *next_request_id += 1;
-            let task_id = task.id;
-            let _ = host.on_request(req_id, &HostRequest::DestroyEntity { task_id, entity });
-        }
+        entity_registry.end(entity);
+        let req_id = RequestId(*next_request_id);
+        *next_request_id += 1;
+        let task_id = task.id;
+        let _ = host.on_request(req_id, &HostRequest::DestroyEntity { task_id, entity });
     }
     if let Some(entity) = task.destroys.take() {
-        let _ = entity_registry.complete_destroy(entity);
+        entity_registry.end(entity);
     }
 
     task.state = TaskState::Cancelled;

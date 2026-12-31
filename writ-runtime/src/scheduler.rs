@@ -121,7 +121,7 @@ impl Scheduler {
                     task.state = TaskState::Completed;
                     task.return_value = Some(val.clone());
                     if let Some(entity) = task.destroys.take() {
-                        let _ = self.entity_registry.complete_destroy(entity);
+                        self.entity_registry.end(entity);
                     }
                     // Wake any tasks waiting to JOIN this one
                     self.wake_joiners(task_id, Some(val.clone()));

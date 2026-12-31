@@ -14,7 +14,9 @@
 /// so `display_args` always contains actual string content. CliHost uses `display_args` for
 /// say() output instead of `format_value()`, which produced `<string>` placeholders for Ref args.
 use writ_module::{Module, heap::read_string};
-use writ_runtime::{GcStats, HostRequest, HostResponse, LogLevel, RequestId, RuntimeHost, Value};
+use writ_runtime::{
+    GcStats, HostEntities, HostRequest, HostResponse, LogLevel, RequestId, RuntimeHost, Value,
+};
 
 /// A RuntimeHost implementation for CLI use with annotated output.
 pub struct CliHost {
@@ -26,6 +28,7 @@ pub struct CliHost {
     verbose: bool,
     /// Count of on_request calls (approximate request volume tracking).
     request_count: u64,
+    entities: HostEntities,
 }
 
 impl CliHost {
@@ -48,6 +51,7 @@ impl CliHost {
             interactive,
             verbose,
             request_count: 0,
+            entities: HostEntities::default(),
         }
     }
 
@@ -95,6 +99,20 @@ impl RuntimeHost for CliHost {
     fn on_request(&mut self, _id: RequestId, req: &HostRequest) -> HostResponse {
         self.request_count += 1;
 
+        match req {
+            HostRequest::EntitySpawn { entity_type, .. } => {
+                let (module, row) = (entity_type.module_idx, entity_type.type_def_idx);
+                println!("[entity:spawn] type={module}:{row}");
+            }
+            HostRequest::DestroyEntity { entity, .. } => println!(
+                "[entity:destroy] entity={}:{}",
+                entity.index, entity.generation
+            ),
+            _ => {}
+        }
+        if let Some(answer) = self.entities.answer(req) {
+            return answer;
+        }
         match req {
             HostRequest::ExternCall {
                 extern_idx,
@@ -178,25 +196,9 @@ impl RuntimeHost for CliHost {
                 }
             }
 
-            HostRequest::EntitySpawn { type_idx, .. } => {
-                println!("[entity:spawn] type={type_idx}");
-                HostResponse::Confirmed
-            }
-
-            HostRequest::DestroyEntity { entity, .. } => {
-                println!(
-                    "[entity:destroy] entity={}:{}",
-                    entity.index, entity.generation
-                );
-                HostResponse::Confirmed
-            }
-
             HostRequest::FieldRead { .. } => HostResponse::Value(Value::Int(0)),
-            HostRequest::FieldWrite { .. } => HostResponse::Confirmed,
             HostRequest::GetComponent { .. } => HostResponse::Value(Value::Void),
-            HostRequest::InitEntity { .. } => HostResponse::Confirmed,
-            HostRequest::GetOrCreate { .. } => HostResponse::Confirmed,
-            HostRequest::Join { .. } => HostResponse::Confirmed,
+            _ => HostResponse::Confirmed,
         }
     }
 
@@ -280,16 +282,17 @@ mod tests {
     }
 
     #[test]
-    fn test_cli_host_entity_spawn_returns_confirmed() {
+    fn test_cli_host_entity_spawn_returns_a_handle() {
         let module = Module::new();
         let mut host = CliHost::new(&module, false, false);
         let req = HostRequest::EntitySpawn {
             task_id: TaskId::new(0, 0),
-            type_idx: 5,
+            entity_type: writ_runtime::EntityType::new(1, 4),
+            fields: vec![],
         };
         match host.on_request(RequestId(0), &req) {
-            HostResponse::Confirmed => {}
-            other => panic!("expected Confirmed, got {:?}", other),
+            HostResponse::EntityHandle(_) => {}
+            other => panic!("expected EntityHandle, got {:?}", other),
         }
     }
 

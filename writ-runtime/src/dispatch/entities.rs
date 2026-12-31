@@ -1,11 +1,158 @@
-use crate::entity::{EntityState, EntityTypeIdentity};
+use crate::entity::{EntityState, EntityType};
 use crate::gc::GcHeap;
-use crate::host::{HostRequest, HostResponse, LogLevel, RequestId};
-use crate::value::Value;
+use crate::heap::HeapObject;
+use crate::host::{HostRequest, HostResponse, RequestId};
+use crate::loader::LoadedModule;
+use crate::type_specs::{is_any_entity, is_entity_type};
+use crate::value::{EntityId, Value};
 use writ_module::HookKind;
 use writ_module::instruction::ArrayDefaultKind;
 
 use super::{ExecContext, ExecutionResult, helpers};
+
+/// Gives the value, or ends the instruction: it crashes, or it waits for the host.
+macro_rules! or_end {
+    ($result:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(end) => return end,
+        }
+    };
+}
+pub(super) use or_end;
+
+// ── Questions to the host ──────────────────────────────────────
+
+/// Ask the host for something that this instruction needs to go on.
+///
+/// If the host answers later, the task waits, and then the instruction runs again from the
+/// start. It finds all answers that it had, so that nothing is asked or made twice. Until
+/// its last question, an instruction must not change anything that it would change again.
+pub(super) fn ask(
+    ctx: &mut ExecContext<'_>,
+    request: HostRequest,
+) -> Result<HostResponse, ExecutionResult> {
+    let run = ctx.task.instructions_executed;
+    let questions = &mut ctx.task.questions;
+    if questions.run != run {
+        questions.run = run;
+        questions.answered.clear();
+    }
+    let mut answered = questions.answered.iter();
+    if let Some((_, answer)) = answered.find(|(asked, _)| *asked == request) {
+        return Ok(answer.clone());
+    }
+    let id = RequestId(*ctx.next_request_id);
+    *ctx.next_request_id += 1;
+    match ctx.host.on_request(id, &request) {
+        HostResponse::Suspend => {
+            ctx.task.questions.waits = true;
+            ctx.task.pending_request = Some((id, request));
+            Err(ExecutionResult::Suspended(id))
+        }
+        answer => {
+            let answered = &mut ctx.task.questions.answered;
+            answered.push((request, answer.clone()));
+            Ok(answer)
+        }
+    }
+}
+
+/// The type of a live entity. `None` for one without a type of its own in Writ. For one
+/// that is gone it is a crash.
+pub(super) fn entity_type(
+    ctx: &mut ExecContext<'_>,
+    entity: EntityId,
+) -> Result<Option<EntityType>, ExecutionResult> {
+    if let Some(entity_type) = ctx.entity_registry.entity_type(entity) {
+        return Ok(Some(entity_type.clone()));
+    }
+    let task_id = Some(ctx.task.id);
+    let answer = ask(ctx, HostRequest::EntityTypeOf { task_id, entity })?;
+    type_of_answer(entity, answer, ctx.modules).map_err(ExecutionResult::Crash)
+}
+
+/// What the host says about the type of an entity.
+pub(crate) fn type_of_answer(
+    entity: EntityId,
+    answer: HostResponse,
+    modules: &[LoadedModule],
+) -> Result<Option<EntityType>, String> {
+    let EntityId {
+        index, generation, ..
+    } = entity;
+    match answer {
+        HostResponse::EntityType(None) => Ok(None),
+        HostResponse::EntityType(Some(found)) if is_any_entity(&found, modules) => Ok(None),
+        HostResponse::EntityType(Some(found)) if is_entity_type(&found, modules) => Ok(Some(found)),
+        HostResponse::EntityType(Some(found)) => Err(format!(
+            "the host gives entity {index}:{generation} a type that is no entity type: {found:?}"
+        )),
+        HostResponse::Error(error) => Err(format!(
+            "entity {index}:{generation} is not alive: {error:?}"
+        )),
+        other => Err(format!(
+            "the host has to answer with the type of entity {index}:{generation}, not {other:?}"
+        )),
+    }
+}
+
+/// Have the host make an entity. Until `init`, it is pending.
+fn spawn(
+    ctx: &mut ExecContext<'_>,
+    entity_type: EntityType,
+    fields: Vec<Value>,
+) -> Result<EntityId, ExecutionResult> {
+    let request = HostRequest::EntitySpawn {
+        task_id: ctx.task.id,
+        entity_type: entity_type.clone(),
+        fields: fields.clone(),
+    };
+    let entity = match ask(ctx, request)? {
+        HostResponse::EntityHandle(entity) | HostResponse::Value(Value::Entity(entity)) => entity,
+        HostResponse::Error(error) => {
+            let message = format!("the host cannot make the entity: {error:?}");
+            return Err(ExecutionResult::Crash(message));
+        }
+        other => {
+            let message =
+                format!("the host has to answer with the handle of the new entity, not {other:?}");
+            return Err(ExecutionResult::Crash(message));
+        }
+    };
+    // GET_OR_CREATE comes here again if it had to wait in `init`.
+    if ctx.entity_registry.state(entity).is_none() {
+        let fields =
+            (!fields.is_empty()).then(|| ctx.heap.alloc_struct_initialized(u32::MAX, None, fields));
+        ctx.entity_registry.begin_spawn(entity, entity_type, fields);
+    }
+    Ok(entity)
+}
+
+/// A pending entity is complete: the host hears of it, and `on create` runs.
+fn init(ctx: &mut ExecContext<'_>, entity: EntityId) -> Result<(), ExecutionResult> {
+    let entity_type = ctx.entity_registry.pending_type(entity);
+    let entity_type =
+        entity_type.map_err(|error| ExecutionResult::Crash(format!("InitEntity: {error}")))?;
+    let task_id = ctx.task.id;
+    if let HostResponse::Error(error) = ask(ctx, HostRequest::InitEntity { task_id, entity })? {
+        ctx.entity_registry.end(entity);
+        let message = format!("InitEntity failed: {error:?}");
+        return Err(ExecutionResult::Crash(message));
+    }
+    ctx.entity_registry.commit_init(entity);
+    run_hook(ctx, &entity_type, HookKind::Create, entity);
+    Ok(())
+}
+
+/// Start a lifecycle hook, if the type declares it.
+fn run_hook(ctx: &mut ExecContext<'_>, entity_type: &EntityType, kind: HookKind, entity: EntityId) {
+    let module = &ctx.modules[entity_type.module_idx].module;
+    if let Some(hook) = module.type_hook_index(entity_type.type_def_idx, kind) {
+        let value = Value::Entity(entity);
+        push_hook_frame(ctx.task, entity_type.module_idx, hook, module, value);
+    }
+}
 
 // ── Entity Instructions ────────────────────────────────────────
 
@@ -16,7 +163,7 @@ pub(super) fn exec_spawn_entity(
     field_count: u16,
     r_base: u16,
 ) -> ExecutionResult {
-    let (type_identity, expected_field_count) = match resolve_entity_type(ctx, type_idx) {
+    let (entity_type, expected_field_count) = match resolve_entity_type(ctx, type_idx) {
         Ok(resolved) => resolved,
         Err(error) => return ExecutionResult::Crash(format!("SpawnEntity: {error}")),
     };
@@ -31,24 +178,8 @@ pub(super) fn exec_spawn_entity(
         Ok(validated) => validated,
         Err(error) => return ExecutionResult::Crash(error),
     };
-    let data_ref = ctx.heap.alloc_struct_initialized(u32::MAX, None, fields);
-    let entity_id = ctx
-        .entity_registry
-        .begin_spawn_resolved(type_idx, type_identity);
-    if let Err(error) = ctx.entity_registry.set_data_ref(entity_id, data_ref) {
-        return ExecutionResult::Crash(format!(
-            "SpawnEntity: failed to publish initialized field storage: {error}"
-        ));
-    }
-    ctx.task.call_stack.last_mut().unwrap().registers[r_dst] = Value::Entity(entity_id);
-    // Notify host
-    let req_id = RequestId(*ctx.next_request_id);
-    *ctx.next_request_id += 1;
-    let req = HostRequest::EntitySpawn {
-        task_id: ctx.task.id,
-        type_idx,
-    };
-    let _ = ctx.host.on_request(req_id, &req);
+    let entity = or_end!(spawn(ctx, entity_type, fields));
+    ctx.task.call_stack.last_mut().unwrap().registers[r_dst] = Value::Entity(entity);
     ExecutionResult::Continue
 }
 
@@ -113,109 +244,46 @@ pub(super) fn exec_init_entity(ctx: &mut ExecContext<'_>, r_entity: u16) -> Exec
     };
     let entity_id = helpers::extract_entity(entity_value);
 
-    // The field state was installed atomically by SPAWN_ENTITY. INIT_ENTITY only
-    // transitions lifecycle state and dispatches the creation hook.
-    match ctx.entity_registry.commit_init(entity_id) {
-        Ok(()) => {}
-        Err(e) => return ExecutionResult::Crash(format!("InitEntity: {}", e)),
-    }
-
-    // Notify host
-    let req_id = RequestId(*ctx.next_request_id);
-    *ctx.next_request_id += 1;
-    let req = HostRequest::InitEntity {
-        task_id: ctx.task.id,
-        entity: entity_id,
-    };
-    let response = ctx.host.on_request(req_id, &req);
-    if let HostResponse::Error(e) = response {
-        return ExecutionResult::Crash(format!("InitEntity failed: {:?}", e));
-    }
-
-    // Dispatch on_create lifecycle hook if the entity type defines one.
-    if let Ok(Some(type_identity)) = ctx.entity_registry.get_type_identity(entity_id) {
-        let module = &ctx.modules[type_identity.module_idx];
-        let hook = module
-            .module
-            .type_hook_index(type_identity.type_def_idx, HookKind::Create);
-        if let Some(hook_idx) = hook {
-            push_hook_frame(
-                ctx.task,
-                type_identity.module_idx,
-                hook_idx,
-                &module.module,
-                Value::Entity(entity_id),
-            );
-        }
-    }
-
+    // SPAWN_ENTITY installed the script fields. Only the life of the entity begins here.
+    or_end!(init(ctx, entity_id));
     ExecutionResult::Continue
 }
 
 pub(super) fn exec_destroy_entity(ctx: &mut ExecContext<'_>, r_entity: u16) -> ExecutionResult {
-    let entity_id =
+    let entity =
         helpers::extract_entity(&ctx.task.call_stack.last().unwrap().registers[r_entity as usize]);
 
-    // Check if we're in the second phase (on_destroy hook has already run)
-    if ctx.entity_registry.get_state(entity_id) == Some(EntityState::Destroying) {
-        if let Err(e) = ctx.entity_registry.complete_destroy(entity_id) {
-            return ExecutionResult::Crash(format!("DestroyEntity complete: {}", e));
+    // The second time, `on destroy` is done.
+    let state = ctx.entity_registry.state(entity);
+    if state == Some(EntityState::Destroying) {
+        let task_id = ctx.task.id;
+        let answer = or_end!(ask(ctx, HostRequest::DestroyEntity { task_id, entity }));
+        ctx.entity_registry.end(entity);
+        if let HostResponse::Error(error) = answer {
+            let message = format!("the host cannot destroy the entity: {error:?}");
+            return ExecutionResult::Crash(message);
         }
-        let req_id = RequestId(*ctx.next_request_id);
-        *ctx.next_request_id += 1;
-        let req = HostRequest::DestroyEntity {
-            task_id: ctx.task.id,
-            entity: entity_id,
-        };
-        let _ = ctx.host.on_request(req_id, &req);
         return ExecutionResult::Continue;
     }
-
-    // Validate entity is alive
-    if !ctx.entity_registry.is_alive(entity_id) {
-        return ExecutionResult::Crash(format!(
-            "DestroyEntity: entity (idx={}, gen={}) is not alive (stale or already destroyed)",
-            entity_id.index, entity_id.generation
-        ));
+    if state == Some(EntityState::Pending) {
+        return ExecutionResult::Crash("DestroyEntity: the entity is not alive yet".into());
     }
 
-    let type_identity = ctx
-        .entity_registry
-        .get_type_identity(entity_id)
-        .ok()
-        .flatten();
-
-    if let Err(e) = ctx.entity_registry.begin_destroy(entity_id) {
-        return ExecutionResult::Crash(format!("DestroyEntity: {}", e));
-    }
-
-    // Decrement PC so DESTROY_ENTITY re-executes after the hook frame returns.
+    let entity_type = or_end!(entity_type(ctx, entity));
+    // DESTROY_ENTITY runs again after the hook.
     ctx.task.call_stack.last_mut().unwrap().pc -= 1;
-
-    // Dispatch on_destroy lifecycle hook if the entity type defines one.
-    if let Some(type_identity) = type_identity {
-        let module = &ctx.modules[type_identity.module_idx];
-        let hook = module
-            .module
-            .type_hook_index(type_identity.type_def_idx, HookKind::Destroy);
-        if let Some(hook_idx) = hook {
-            push_hook_frame(
-                ctx.task,
-                type_identity.module_idx,
-                hook_idx,
-                &module.module,
-                Value::Entity(entity_id),
-            );
-        }
+    ctx.entity_registry
+        .begin_destroy(entity, entity_type.clone());
+    if let Some(entity_type) = entity_type {
+        run_hook(ctx, &entity_type, HookKind::Destroy, entity);
     }
-
     ExecutionResult::Continue
 }
 
 fn resolve_entity_type(
     ctx: &ExecContext<'_>,
     type_idx: u32,
-) -> Result<(EntityTypeIdentity, usize), String> {
+) -> Result<(EntityType, usize), String> {
     let (module_idx, type_def_idx) = crate::type_specs::resolve_type_location(
         ctx.current_module_idx,
         writ_module::MetadataToken(type_idx),
@@ -234,10 +302,7 @@ fn resolve_entity_type(
         ));
     }
     Ok((
-        EntityTypeIdentity {
-            module_idx,
-            type_def_idx,
-        },
+        EntityType::new(module_idx, type_def_idx),
         helpers::get_type_field_count(module, type_def_idx)?,
     ))
 }
@@ -267,6 +332,9 @@ pub(super) fn exec_get_component(
         HostResponse::Error(e) => {
             return ExecutionResult::Crash(format!("host request failed: {:?}", e));
         }
+        other @ (HostResponse::Entities(_) | HostResponse::EntityType(_)) => {
+            return ExecutionResult::Crash(format!("the host answers for a component: {other:?}"));
+        }
         HostResponse::Suspend => {
             ctx.task.pending_request = Some((req_id, req));
             ctx.task.pending_r_dst = r_dst;
@@ -292,7 +360,7 @@ pub(super) fn exec_get_or_create(
     r_dst: u16,
     type_idx: u32,
 ) -> ExecutionResult {
-    let (type_identity, field_count) = match resolve_entity_type(ctx, type_idx) {
+    let (entity_type, field_count) = match resolve_entity_type(ctx, type_idx) {
         Ok(resolved) => resolved,
         Err(error) => return ExecutionResult::Crash(format!("GetOrCreate: {error}")),
     };
@@ -301,48 +369,53 @@ pub(super) fn exec_get_or_create(
             "GetOrCreate: entity TypeDef has {field_count} script field(s); singleton construction requires explicit field initialization"
         ));
     }
-    // Check singleton map first
-    if let Some(existing) = ctx.entity_registry.get_resolved_singleton(type_identity)
-        && ctx.entity_registry.is_alive(existing)
-    {
-        let frame = ctx.task.call_stack.last_mut().unwrap();
-        frame.registers[r_dst as usize] = Value::Entity(existing);
-        return ExecutionResult::Continue;
-    }
-    // Create new entity and register as singleton
-    let entity_id = ctx
-        .entity_registry
-        .allocate_resolved(type_idx, type_identity);
-    let data_ref = ctx
-        .heap
-        .alloc_struct_initialized(u32::MAX, None, Vec::new());
-    let _ = ctx.entity_registry.set_data_ref(entity_id, data_ref);
-    ctx.entity_registry
-        .register_resolved_singleton(type_identity, entity_id);
-    let frame = ctx.task.call_stack.last_mut().unwrap();
-    frame.registers[r_dst as usize] = Value::Entity(entity_id);
-    // Notify host
-    let req_id = RequestId(*ctx.next_request_id);
-    *ctx.next_request_id += 1;
-    let req = HostRequest::GetOrCreate {
-        task_id: ctx.task.id,
-        type_idx,
+    let found = or_end!(find(ctx, Some(entity_type.clone())));
+    let entity = match found.first() {
+        Some(entity) => *entity,
+        None => or_end!(spawn(ctx, entity_type, vec![])),
     };
-    let _ = ctx.host.on_request(req_id, &req);
+    let frame = ctx.task.call_stack.last_mut().unwrap();
+    frame.registers[r_dst as usize] = Value::Entity(entity);
+    if found.is_empty() {
+        or_end!(init(ctx, entity));
+    }
     ExecutionResult::Continue
+}
+
+/// Ask the host for the live entities of a type, or for all.
+fn find(
+    ctx: &mut ExecContext<'_>,
+    entity_type: Option<EntityType>,
+) -> Result<Vec<EntityId>, ExecutionResult> {
+    let request = HostRequest::FindEntities {
+        task_id: ctx.task.id,
+        entity_type,
+    };
+    match ask(ctx, request)? {
+        HostResponse::Entities(found) => Ok(found),
+        other => Err(ExecutionResult::Crash(format!(
+            "the host has to answer with the entities of a type, not {other:?}"
+        ))),
+    }
 }
 
 pub(super) fn exec_find_all(
     ctx: &mut ExecContext<'_>,
     r_dst: u16,
-    _type_idx: u32,
+    type_idx: u32,
 ) -> ExecutionResult {
-    // FindAll returns an array of entities — stub with empty array
-    let href = ctx
-        .heap
-        .alloc_array(ArrayDefaultKind::NullReference.operand());
-    let frame = ctx.task.call_stack.last_mut().unwrap();
-    frame.registers[r_dst as usize] = Value::Ref(href);
+    let entity_type = match resolve_entity_type(ctx, type_idx) {
+        Ok((entity_type, _)) => entity_type,
+        Err(error) => return ExecutionResult::Crash(format!("FindAll: {error}")),
+    };
+    let entity_type = (!is_any_entity(&entity_type, ctx.modules)).then_some(entity_type);
+    let found = or_end!(find(ctx, entity_type));
+    let default_kind = ArrayDefaultKind::NullReference.operand();
+    let array = ctx.heap.alloc_array(default_kind);
+    if let Ok(HeapObject::Array { elements, .. }) = ctx.heap.get_object_mut(array) {
+        elements.extend(found.into_iter().map(Value::Entity));
+    }
+    ctx.task.call_stack.last_mut().unwrap().registers[r_dst as usize] = Value::Ref(array);
     ExecutionResult::Continue
 }
 
@@ -351,11 +424,22 @@ pub(super) fn exec_entity_is_alive(
     r_dst: u16,
     r_entity: u16,
 ) -> ExecutionResult {
-    let entity_id =
-        helpers::extract_entity(&ctx.task.call_stack.last().unwrap().registers[r_entity as usize]);
-    let is_alive = ctx.entity_registry.is_alive(entity_id);
-    let frame = ctx.task.call_stack.last_mut().unwrap();
-    frame.registers[r_dst as usize] = Value::Bool(is_alive);
+    let value = ctx.task.call_stack.last().unwrap().registers[r_entity as usize];
+    let alive = match value {
+        Value::Entity(entity) => {
+            let task_id = ctx.task.id;
+            match or_end!(ask(ctx, HostRequest::EntityAlive { task_id, entity })) {
+                HostResponse::Value(Value::Bool(alive)) => alive,
+                other => {
+                    return ExecutionResult::Crash(format!(
+                        "the host has to answer whether the entity exists, not {other:?}"
+                    ));
+                }
+            }
+        }
+        _ => false,
+    };
+    ctx.task.call_stack.last_mut().unwrap().registers[r_dst as usize] = Value::Bool(alive);
     ExecutionResult::Continue
 }
 
@@ -388,10 +472,4 @@ pub(super) fn push_hook_frame(
     );
     frame.registers[0] = entity_handle;
     task.call_stack.push(frame);
-}
-
-/// Log a secondary crash during destroy (used by exec_destroy_entity internally).
-#[allow(dead_code)]
-fn log_secondary_crash(host: &mut dyn crate::host::RuntimeHost, msg: &str) {
-    host.on_log(LogLevel::Error, msg);
 }
