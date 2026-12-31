@@ -4,7 +4,7 @@
 //! No `Option<Ty>` fields exist in this IR.
 
 use chumsky::span::SimpleSpan;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ast::expr::{BinaryOp, PrefixOp};
 use crate::resolve::def_map::{DefId, DefMap};
@@ -22,6 +22,8 @@ pub struct TypedAst {
     pub struct_field_types: FxHashMap<DefId, Vec<(String, Ty)>>,
     /// What `==` does with the values of a type.
     pub equality: FxHashMap<DefId, Equality>,
+    /// The structs that have a `mut` field, so that a copy differs from the original.
+    pub changeable_structs: FxHashSet<DefId>,
     /// The impls that have their methods in another order than the contract: the place
     /// in the impl of each method of the contract.
     pub method_order: FxHashMap<DefId, Vec<usize>>,
@@ -179,6 +181,12 @@ pub enum TypedExpr {
         owner: DefId,
         field: String,
     },
+    /// A copy of a struct. Values of other types stay as they are.
+    Copy {
+        ty: Ty,
+        span: SimpleSpan,
+        expr: Box<TypedExpr>,
+    },
     /// A value of an enum: the variant with this tag, and its data.
     NewEnum {
         ty: Ty,
@@ -266,6 +274,7 @@ impl TypedExpr {
             | TypedExpr::ArrayLit { ty, .. }
             | TypedExpr::NewEnum { ty, .. }
             | TypedExpr::FieldDefault { ty, .. }
+            | TypedExpr::Copy { ty, .. }
             | TypedExpr::Range { ty, .. }
             | TypedExpr::Spawn { ty, .. }
             | TypedExpr::Join { ty, .. }
@@ -301,6 +310,7 @@ impl TypedExpr {
             | TypedExpr::ArrayLit { ty, .. }
             | TypedExpr::NewEnum { ty, .. }
             | TypedExpr::FieldDefault { ty, .. }
+            | TypedExpr::Copy { ty, .. }
             | TypedExpr::Range { ty, .. }
             | TypedExpr::Spawn { ty, .. }
             | TypedExpr::Join { ty, .. }
@@ -335,6 +345,7 @@ impl TypedExpr {
             | TypedExpr::ArrayLit { span, .. }
             | TypedExpr::NewEnum { span, .. }
             | TypedExpr::FieldDefault { span, .. }
+            | TypedExpr::Copy { span, .. }
             | TypedExpr::Range { span, .. }
             | TypedExpr::Spawn { span, .. }
             | TypedExpr::Join { span, .. }

@@ -22,6 +22,7 @@ use writ_diagnostics::FileId;
 
 use writ_module::instruction::Instruction;
 
+use crate::check::copies;
 use crate::check::ir::{Equality, TypedAst, TypedDecl, TypedExpr, TypedLiteral, TypedStmt};
 use crate::check::ty::{Ty, TyInterner, TyKind};
 use crate::emit::collect::ReflectableInfo;
@@ -138,6 +139,45 @@ impl<'a> BodyEmitter<'a> {
     /// Allocate a new register with the given type.
     pub fn alloc_reg(&mut self, ty: Ty) -> u16 {
         self.regs.alloc(ty)
+    }
+
+    /// Whether a value of this type can be a struct that has a field to change.
+    pub fn may_change(&self, ty: Ty) -> bool {
+        copies::may_change(self.interner, &self.builder.changeable_structs, ty)
+    }
+
+    /// Copy a value into a register of its own.
+    pub fn copy(&mut self, ty: Ty, r_src: u16) -> u16 {
+        let r_dst = self.alloc_reg(ty);
+        self.emit(Instruction::Mov { r_dst, r_src });
+        r_dst
+    }
+
+    /// Put a value into a register that others read, too. A struct that the last
+    /// instruction made goes there at once, which saves a copy.
+    pub fn move_into(&mut self, r_dst: u16, r_src: u16) {
+        let here = self.instructions.len();
+        let made = match self.instructions.last_mut() {
+            Some(
+                Instruction::New { r_dst, .. }
+                | Instruction::Call { r_dst, .. }
+                | Instruction::CallVirt { r_dst, .. }
+                | Instruction::CallIndirect { r_dst, .. },
+            ) if *r_dst == r_src => Some(r_dst),
+            _ => None,
+        };
+        if let Some(made) = made
+            && copies::may_change(
+                self.interner,
+                &self.builder.changeable_structs,
+                self.regs.type_of(r_src),
+            )
+            && !self.labels.is_marked(here)
+        {
+            *made = r_dst;
+        } else {
+            self.emit(Instruction::Mov { r_dst, r_src });
+        }
     }
 
     /// Allocate a "void" register (uses Void type).
@@ -283,7 +323,7 @@ fn expr_has_error(expr: &TypedExpr) -> bool {
                 return true;
             }
         }
-        TypedExpr::UnaryPrefix { expr: inner, .. } => {
+        TypedExpr::UnaryPrefix { expr: inner, .. } | TypedExpr::Copy { expr: inner, .. } => {
             if expr_has_error(inner) {
                 return true;
             }
@@ -970,7 +1010,7 @@ fn collect_lambda_exprs_from_expr<'a>(expr: &'a TypedExpr, out: &mut Vec<&'a Typ
             collect_lambda_exprs_from_expr(left, out);
             collect_lambda_exprs_from_expr(right, out);
         }
-        TypedExpr::UnaryPrefix { expr: inner, .. } => {
+        TypedExpr::UnaryPrefix { expr: inner, .. } | TypedExpr::Copy { expr: inner, .. } => {
             collect_lambda_exprs_from_expr(inner, out);
         }
         TypedExpr::Call { callee, args, .. } => {

@@ -517,7 +517,7 @@ pub(super) fn execute_intrinsic(
             match ctx.heap.get_object(arr_ref) {
                 Ok(HeapObject::Array { elements, .. }) => {
                     if idx < elements.len() {
-                        let val = elements[idx];
+                        let val = helpers::copy_value(elements[idx], ctx.heap, ctx.modules);
                         let frame = ctx.task.call_stack.last_mut().unwrap();
                         frame.registers[r_dst as usize] = val;
                         ExecutionResult::Continue
@@ -575,7 +575,8 @@ pub(super) fn execute_intrinsic(
                 }) => {
                     let default_kind = *default_kind;
                     if start <= end && end <= elements.len() {
-                        let slice = elements[start..end].to_vec();
+                        let mut slice = elements[start..end].to_vec();
+                        helpers::copy_values(&mut slice, ctx.heap, ctx.modules);
                         let new_href = ctx.heap.alloc_array(default_kind);
                         if let Ok(HeapObject::Array {
                             elements: elems, ..

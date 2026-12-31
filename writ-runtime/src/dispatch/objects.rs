@@ -625,7 +625,12 @@ pub(super) fn exec_array_copy(
     let src_idx = helpers::extract_int(&frame.registers[r_src_idx as usize]) as usize;
     let len = helpers::extract_int(&frame.registers[r_len as usize]) as usize;
 
-    if dst_ref == src_ref {
+    let holds_structs = matches!(
+        ctx.heap.get_object(src_ref),
+        Ok(HeapObject::Array { elements, .. })
+            if matches!(elements.get(src_idx), Some(Value::Struct { .. }))
+    );
+    if dst_ref == src_ref && !holds_structs {
         // Same array — use copy_within for memmove semantics (per D-09)
         match ctx.heap.get_object_mut(dst_ref) {
             Ok(HeapObject::Array { elements, .. }) => {
@@ -640,7 +645,7 @@ pub(super) fn exec_array_copy(
     } else {
         // Different arrays — clone elements from src, write to dst
         // Read source elements first (immutable borrow)
-        let src_elems = match ctx.heap.get_object(src_ref) {
+        let mut src_elems = match ctx.heap.get_object(src_ref) {
             Ok(HeapObject::Array { elements, .. }) => {
                 if src_idx + len > elements.len() {
                     return ExecutionResult::Crash("ArrayCopy: source out of bounds".into());
@@ -649,6 +654,7 @@ pub(super) fn exec_array_copy(
             }
             _ => return ExecutionResult::Crash("ArrayCopy: source not an array".into()),
         };
+        helpers::copy_values(&mut src_elems, ctx.heap, ctx.modules);
         // Write to destination (mutable borrow)
         match ctx.heap.get_object_mut(dst_ref) {
             Ok(HeapObject::Array { elements, .. }) => {
@@ -719,7 +725,8 @@ pub(super) fn exec_new_array_filled(
         Ok(kind) => kind.operand(),
         Err(message) => return ExecutionResult::Crash(format!("NewArrayFilled: {message}")),
     };
-    let elements = vec![fill_val; len];
+    let mut elements = vec![fill_val; len];
+    helpers::copy_values(&mut elements, ctx.heap, ctx.modules);
     let href = ctx.heap.alloc_array(default_kind);
     if let Ok(HeapObject::Array {
         elements: elems, ..
@@ -750,7 +757,8 @@ pub(super) fn exec_array_slice(
         }) => {
             let default_kind = *default_kind;
             if start <= end && end <= elements.len() {
-                let slice = elements[start..end].to_vec();
+                let mut slice = elements[start..end].to_vec();
+                helpers::copy_values(&mut slice, ctx.heap, ctx.modules);
                 let new_href = ctx.heap.alloc_array(default_kind);
                 if let Ok(HeapObject::Array {
                     elements: elems, ..

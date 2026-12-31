@@ -66,6 +66,7 @@ pub fn collect_defs(
 ) -> (Vec<ReflectableInfo>, HashSet<DefId>) {
     let def_map = &typed_ast.def_map;
     builder.equality = typed_ast.equality.clone();
+    builder.changeable_structs = typed_ast.changeable_structs.clone();
     builder.method_order = typed_ast.method_order.clone();
 
     // 1. ModuleDef: always exactly 1 row.

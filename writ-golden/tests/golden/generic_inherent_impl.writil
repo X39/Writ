@@ -14,21 +14,25 @@
     .impl Box : ? {
         .method "get" () -> T0 pub {
             .locals {
-                r0: Box<T0> "self" [0, 14)
+                r0: Box<T0> "self" [0, 20)
             }
             .reg r0 Box<T0>
             .reg r1 T0
+            .reg r2 T0
             GET_FIELD r1, r0, token(83886081)  ; line:7 col:9
-            RET r1
+            MOV r2, r1
+            RET r2
         }
         .method "set" (v: T0) -> void pub mut_self {
             .locals {
-                r0: Box<T0> "self" [0, 12)
-                r1: T0 "v" [0, 12)
+                r0: Box<T0> "self" [0, 18)
+                r1: T0 "v" [0, 18)
             }
             .reg r0 Box<T0>
             .reg r1 T0
-            SET_FIELD r0, token(83886081), r1  ; line:11 col:9
+            .reg r2 T0
+            MOV r2, r1  ; line:11 col:9
+            SET_FIELD r0, token(83886081), r2
             RET_VOID
         }
     }

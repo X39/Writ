@@ -1,4 +1,5 @@
 use crate::value::Value;
+use writ_module::heap::read_blob;
 use writ_module::instruction::ArrayDefaultKind;
 
 use super::{ExecContext, ExecutionResult, helpers};
@@ -23,7 +24,18 @@ pub(super) fn exec_crash(ctx: &mut ExecContext<'_>, r_msg: u16) -> ExecutionResu
 #[inline]
 pub(super) fn exec_mov(ctx: &mut ExecContext<'_>, r_dst: u16, r_src: u16) -> ExecutionResult {
     let frame = ctx.task.call_stack.last_mut().unwrap();
-    frame.registers[r_dst as usize] = frame.registers[r_src as usize];
+    let mut value = frame.registers[r_src as usize];
+    if matches!(value, Value::Struct { .. }) {
+        let module = &ctx.modules[ctx.current_module_idx].module;
+        let types = &module.method_bodies[frame.method_idx].register_types;
+        let ty = types.get(r_dst as usize);
+        let ty = ty.and_then(|ty| read_blob(&module.blob_heap, *ty).ok());
+        // A `void` register only lends the struct on, for the arguments of a call.
+        if ty.is_some_and(|ty| ty.first().is_some_and(|tag| *tag != 0)) {
+            value = helpers::copy_value(value, ctx.heap, ctx.modules);
+        }
+    }
+    frame.registers[r_dst as usize] = value;
     ExecutionResult::Continue
 }
 

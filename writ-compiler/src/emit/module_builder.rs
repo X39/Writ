@@ -14,7 +14,7 @@
 //! reducing complexity — callers still use `builder.add_typedef(...)`,
 //! `builder.finalize()`, etc. regardless of file layout.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use writ_module::tables::ComponentInit;
 
@@ -217,6 +217,8 @@ pub struct ModuleBuilder {
     pub field_defaults: FxHashMap<(DefId, String), MetadataToken>,
     /// What `==` does with the values of a type.
     pub equality: FxHashMap<DefId, crate::check::ir::Equality>,
+    /// The structs that have a `mut` field.
+    pub changeable_structs: FxHashSet<DefId>,
     /// The impls that have their methods in another order than the contract.
     pub method_order: FxHashMap<DefId, Vec<usize>>,
 
@@ -293,6 +295,7 @@ impl ModuleBuilder {
             library_create_hooks: FxHashMap::default(),
             field_defaults: FxHashMap::default(),
             equality: FxHashMap::default(),
+            changeable_structs: FxHashSet::default(),
             method_order: FxHashMap::default(),
             fn_param_map: FxHashMap::default(),
             impl_method_param_map: FxHashMap::default(),

@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 use std::io::Cursor;
 
+use writ_module::tables::FIELD_FLAG_READONLY;
 use writ_module::{FORMAT_VERSION, HookKind, Instruction, Module};
 
 use crate::domain::ResolvedRefs;
@@ -27,6 +28,8 @@ pub struct LoadedModule {
     pub field_def_locations: Vec<FieldDefLocation>,
     /// The `on finalize` hook of every TypeDef that has one, as a MethodDef index.
     pub finalize_hooks: Vec<Option<usize>>,
+    /// The places of the `mut` fields of every TypeDef.
+    pub mutable_fields: Vec<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,9 +60,16 @@ impl LoadedModule {
         let finalize_hooks = types
             .map(|type_idx| module.type_hook_index(type_idx, HookKind::Finalize))
             .collect();
+        let mut mutable_fields = vec![Vec::new(); module.type_defs.len()];
+        for (field, location) in module.field_defs.iter().zip(&field_def_locations) {
+            if field.flags & FIELD_FLAG_READONLY == 0 {
+                mutable_fields[location.owner_type_idx].push(location.field_offset);
+            }
+        }
         Ok(Self {
             module,
             finalize_hooks,
+            mutable_fields,
             decoded_bodies,
             byte_offsets: byte_offsets_all,
             resolved_refs: ResolvedRefs::new(),

@@ -24,9 +24,9 @@
     .impl List : ? {
         .method "add" (item: T0) -> void pub mut_self {
             .locals {
-                r0: List<T0> "self" [0, 72)
-                r1: T0 "item" [0, 72)
-                r3: int "old_len" [16, 72)
+                r0: List<T0> "self" [0, 78)
+                r1: T0 "item" [0, 78)
+                r3: int "old_len" [16, 78)
             }
             .reg r0 List<T0>
             .reg r1 T0
@@ -36,29 +36,33 @@
             .reg r5 int
             .reg r6 int
             .reg r7 void
-            .reg r8 array<T0>
+            .reg r8 T0
+            .reg r9 array<T0>
             GET_FIELD r2, r0, token(83886081)  ; line:7 col:9
             ARRAY_LEN r3, r2
             GET_FIELD r4, r0, token(83886081)  ; line:8 col:9
             LOAD_INT r5, 1
             ADD_I r6, r3, r5
             ARRAY_RESIZE r4, r6
-            GET_FIELD r8, r0, token(83886081)  ; line:9 col:9
-            ARRAY_STORE r8, r3, r1
+            MOV r8, r1  ; line:9 col:9
+            GET_FIELD r9, r0, token(83886081)
+            ARRAY_STORE r9, r3, r8
             RET_VOID
         }
         .method "get" (index: int) -> T0 pub {
             .locals {
-                r0: List<T0> "self" [0, 22)
-                r1: int "index" [0, 22)
+                r0: List<T0> "self" [0, 28)
+                r1: int "index" [0, 28)
             }
             .reg r0 List<T0>
             .reg r1 int
             .reg r2 array<T0>
             .reg r3 T0
+            .reg r4 T0
             GET_FIELD r2, r0, token(83886081)  ; line:13 col:9
             ARRAY_LOAD r3, r2, r1
-            RET r3
+            MOV r4, r3
+            RET r4
         }
         .method "len" () -> int pub {
             .locals {
@@ -73,10 +77,10 @@
         }
         .method "map" (f: fn(T0) -> T0) -> List<T0> pub {
             .locals {
-                r0: List<T0> "self" [0, 154)
-                r1: fn(T0) -> T0 "f" [0, 154)
-                r3: List<T0> "result" [20, 154)
-                r4: int "i" [32, 154)
+                r0: List<T0> "self" [0, 160)
+                r1: fn(T0) -> T0 "f" [0, 160)
+                r3: List<T0> "result" [20, 160)
+                r4: int "i" [32, 160)
             }
             .reg r0 List<T0>
             .reg r1 fn(T0) -> T0
@@ -90,27 +94,29 @@
             .reg r9 T0
             .reg r10 array<T0>
             .reg r11 T0
-            .reg r12 List<T0>
-            .reg r13 T0
-            .reg r14 int
+            .reg r12 T0
+            .reg r13 List<T0>
+            .reg r14 void
             .reg r15 int
+            .reg r16 int
             NEW_ARRAY r2, 4294967295  ; line:21 col:9
             NEW r3, 67108865, 1, r2
             LOAD_INT r4, 0  ; line:22 col:9
             GET_FIELD r5, r0, token(83886081)  ; line:23 col:9
             ARRAY_LEN r6, r5
             CMP_LT_I r7, r4, r6
-            BR_FALSE r7, 94
+            BR_FALSE r7, 100
             GET_FIELD r10, r0, token(83886081)  ; line:24 col:13
             ARRAY_LOAD r11, r10, r4
-            CALL_INDIRECT r9, r1, r11, 1
-            MOV r12, r3
-            MOV r13, r9
-            CALL r8, 117440514, r12, 2
-            LOAD_INT r14, 1  ; line:25 col:13
-            ADD_I r15, r4, r14
-            MOV r4, r15
-            BR -110
+            MOV r12, r11
+            CALL_INDIRECT r9, r1, r12, 1
+            MOV r13, r3
+            MOV r14, r9
+            CALL r8, 117440514, r13, 2
+            LOAD_INT r15, 1  ; line:25 col:13
+            ADD_I r16, r4, r15
+            MOV r4, r16
+            BR -116
             RET r3  ; line:27 col:9
         }
     }

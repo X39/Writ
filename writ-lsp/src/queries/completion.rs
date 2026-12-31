@@ -910,7 +910,9 @@ fn find_call_in_expr(expr: &TypedExpr, offset: usize) -> Option<&TypedExpr> {
         TypedExpr::Binary { left, right, .. } => {
             find_call_in_expr(left, offset).or_else(|| find_call_in_expr(right, offset))
         }
-        TypedExpr::UnaryPrefix { expr: inner, .. } => find_call_in_expr(inner, offset),
+        TypedExpr::UnaryPrefix { expr: inner, .. } | TypedExpr::Copy { expr: inner, .. } => {
+            find_call_in_expr(inner, offset)
+        }
         TypedExpr::Match {
             scrutinee, arms, ..
         } => find_call_in_expr(scrutinee, offset).or_else(|| {

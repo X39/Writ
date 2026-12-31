@@ -14,9 +14,9 @@
     .impl List : ? {
         .method "add" (item: T0) -> void pub mut_self {
             .locals {
-                r0: List<T0> "self" [0, 72)
-                r1: T0 "item" [0, 72)
-                r3: int "old_len" [16, 72)
+                r0: List<T0> "self" [0, 78)
+                r1: T0 "item" [0, 78)
+                r3: int "old_len" [16, 78)
             }
             .reg r0 List<T0>
             .reg r1 T0
@@ -26,42 +26,48 @@
             .reg r5 int
             .reg r6 int
             .reg r7 void
-            .reg r8 array<T0>
+            .reg r8 T0
+            .reg r9 array<T0>
             GET_FIELD r2, r0, token(83886081)  ; line:7 col:9
             ARRAY_LEN r3, r2
             GET_FIELD r4, r0, token(83886081)  ; line:8 col:9
             LOAD_INT r5, 1
             ADD_I r6, r3, r5
             ARRAY_RESIZE r4, r6
-            GET_FIELD r8, r0, token(83886081)  ; line:9 col:9
-            ARRAY_STORE r8, r3, r1
+            MOV r8, r1  ; line:9 col:9
+            GET_FIELD r9, r0, token(83886081)
+            ARRAY_STORE r9, r3, r8
             RET_VOID
         }
         .method "get" (index: int) -> T0 pub {
             .locals {
-                r0: List<T0> "self" [0, 22)
-                r1: int "index" [0, 22)
+                r0: List<T0> "self" [0, 28)
+                r1: int "index" [0, 28)
             }
             .reg r0 List<T0>
             .reg r1 int
             .reg r2 array<T0>
             .reg r3 T0
+            .reg r4 T0
             GET_FIELD r2, r0, token(83886081)  ; line:13 col:9
             ARRAY_LOAD r3, r2, r1
-            RET r3
+            MOV r4, r3
+            RET r4
         }
         .method "set" (index: int, item: T0) -> void pub mut_self {
             .locals {
-                r0: List<T0> "self" [0, 20)
-                r1: int "index" [0, 20)
-                r2: T0 "item" [0, 20)
+                r0: List<T0> "self" [0, 26)
+                r1: int "index" [0, 26)
+                r2: T0 "item" [0, 26)
             }
             .reg r0 List<T0>
             .reg r1 int
             .reg r2 T0
-            .reg r3 array<T0>
-            GET_FIELD r3, r0, token(83886081)  ; line:17 col:9
-            ARRAY_STORE r3, r1, r2
+            .reg r3 T0
+            .reg r4 array<T0>
+            MOV r3, r2  ; line:17 col:9
+            GET_FIELD r4, r0, token(83886081)
+            ARRAY_STORE r4, r1, r3
             RET_VOID
         }
         .method "len" () -> int pub {
@@ -77,10 +83,10 @@
         }
         .method "remove_at" (index: int) -> void pub mut_self {
             .locals {
-                r0: List<T0> "self" [0, 186)
-                r1: int "index" [0, 186)
-                r3: int "old_len" [16, 186)
-                r4: int "j" [22, 186)
+                r0: List<T0> "self" [0, 192)
+                r1: int "index" [0, 192)
+                r3: int "old_len" [16, 192)
+                r4: int "j" [22, 192)
             }
             .reg r0 List<T0>
             .reg r1 int
@@ -94,34 +100,36 @@
             .reg r9 int
             .reg r10 int
             .reg r11 T0
-            .reg r12 array<T0>
-            .reg r13 int
+            .reg r12 T0
+            .reg r13 array<T0>
             .reg r14 int
-            .reg r15 array<T0>
-            .reg r16 int
+            .reg r15 int
+            .reg r16 array<T0>
             .reg r17 int
-            .reg r18 void
+            .reg r18 int
+            .reg r19 void
             GET_FIELD r2, r0, token(83886081)  ; line:25 col:9
             ARRAY_LEN r3, r2
             MOV r4, r1  ; line:26 col:9
             LOAD_INT r5, 1  ; line:27 col:9
             SUB_I r6, r3, r5
             CMP_LT_I r7, r4, r6
-            BR_FALSE r7, 98
+            BR_FALSE r7, 104
             GET_FIELD r8, r0, token(83886081)  ; line:28 col:13
             LOAD_INT r9, 1
             ADD_I r10, r4, r9
             ARRAY_LOAD r11, r8, r10
-            GET_FIELD r12, r0, token(83886081)
-            ARRAY_STORE r12, r4, r11
-            LOAD_INT r13, 1  ; line:29 col:13
-            ADD_I r14, r4, r13
-            MOV r4, r14
-            BR -118
-            GET_FIELD r15, r0, token(83886081)  ; line:31 col:9
-            LOAD_INT r16, 1
-            SUB_I r17, r3, r16
-            ARRAY_RESIZE r15, r17
+            MOV r12, r11
+            GET_FIELD r13, r0, token(83886081)
+            ARRAY_STORE r13, r4, r12
+            LOAD_INT r14, 1  ; line:29 col:13
+            ADD_I r15, r4, r14
+            MOV r4, r15
+            BR -124
+            GET_FIELD r16, r0, token(83886081)  ; line:31 col:9
+            LOAD_INT r17, 1
+            SUB_I r18, r3, r17
+            ARRAY_RESIZE r16, r18
             RET_VOID
         }
         .method "has" (item: T0) -> bool pub {
@@ -139,8 +147,8 @@
             .reg r6 array<T0>
             .reg r7 T0
             .reg r8 bool
-            .reg r9 T0
-            .reg r10 T0
+            .reg r9 void
+            .reg r10 void
             .reg r11 void
             .reg r12 bool
             .reg r13 int

@@ -120,7 +120,7 @@ fn collect_refs_in_expr(
             collect_refs_in_expr(left, target_def_id, def_map, refs);
             collect_refs_in_expr(right, target_def_id, def_map, refs);
         }
-        TypedExpr::UnaryPrefix { expr: inner, .. } => {
+        TypedExpr::UnaryPrefix { expr: inner, .. } | TypedExpr::Copy { expr: inner, .. } => {
             collect_refs_in_expr(inner, target_def_id, def_map, refs);
         }
         TypedExpr::Match {

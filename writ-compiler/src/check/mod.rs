@@ -6,6 +6,7 @@
 pub(crate) mod check_decl;
 pub(crate) mod check_expr;
 pub(crate) mod check_stmt;
+pub(crate) mod copies;
 pub(crate) mod desugar;
 pub mod env;
 pub(crate) mod env_build;
@@ -142,6 +143,14 @@ pub fn typecheck(
     ctx.unify.record_resolutions(&mut ctx.interner);
     all_diags.append(&mut ctx.diags);
     let interner = std::mem::take(&mut ctx.interner);
+    let changeable_structs = copies::changeable_structs(&resolved.def_map, &type_env);
+    copies::add_copies(
+        &mut typed_decls,
+        &changeable_structs,
+        &resolved.def_map,
+        &type_env,
+        &interner,
+    );
 
     // 7. Build TypedAst with def_map moved from resolved
     let typed_ast = TypedAst {
@@ -149,6 +158,7 @@ pub fn typecheck(
         def_map: resolved.def_map,
         struct_field_types,
         equality,
+        changeable_structs,
         method_order: type_env.method_order(),
         conditional_fns: type_env.conditional_fns.clone(),
         fallback_for_conditional: type_env.fallback_for_conditional.clone(),

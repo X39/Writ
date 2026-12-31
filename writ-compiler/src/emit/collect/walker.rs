@@ -73,6 +73,7 @@ fn walk_expr(expr: &TypedExpr, ids: &mut FxHashSet<DefId>) {
             walk_expr(right, ids);
         }
         TypedExpr::UnaryPrefix { expr, .. }
+        | TypedExpr::Copy { expr, .. }
         | TypedExpr::Spawn { expr, .. }
         | TypedExpr::Join { expr, .. }
         | TypedExpr::Cancel { expr, .. }
@@ -289,6 +290,7 @@ fn walk_expr_types(
             walk_expr_types(index, interner, seen, types);
         }
         TypedExpr::UnaryPrefix { expr, .. }
+        | TypedExpr::Copy { expr, .. }
         | TypedExpr::Spawn { expr, .. }
         | TypedExpr::Join { expr, .. }
         | TypedExpr::Cancel { expr, .. }

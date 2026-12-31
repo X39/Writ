@@ -258,19 +258,13 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             match target.as_ref() {
                 TypedExpr::Var { name, .. } => {
                     if let Some(&r_dst) = emitter.locals.get(name) {
-                        emitter.emit(Instruction::Mov {
-                            r_dst,
-                            r_src: r_val,
-                        });
+                        emitter.move_into(r_dst, r_val);
                         r_dst
                     } else {
                         // New assignment target not in locals — treat as alloc
                         let r_dst = emitter.alloc_reg(*ty);
                         emitter.locals.insert(name.clone(), r_dst);
-                        emitter.emit(Instruction::Mov {
-                            r_dst,
-                            r_src: r_val,
-                        });
+                        emitter.move_into(r_dst, r_val);
                         r_dst
                     }
                 }
@@ -714,6 +708,12 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
         TypedExpr::FieldDefault {
             ty, owner, field, ..
         } => construction::emit_field_default(emitter, *ty, *owner, field),
+        TypedExpr::Copy {
+            ty, expr: inner, ..
+        } => {
+            let r_src = emit_expr(emitter, inner);
+            emitter.copy(*ty, r_src)
+        }
         TypedExpr::ArrayLit { ty, elements, .. } => emit_array_lit(emitter, *ty, elements),
         TypedExpr::NewEnum {
             ty, tag, elements, ..

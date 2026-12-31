@@ -5,6 +5,7 @@
 
 use writ_module::instruction::Instruction;
 
+use crate::check::copies::is_force_unwrap;
 use crate::check::ir::{TypedArm, TypedExpr, TypedLiteral, TypedPattern};
 use crate::check::ty::{Ty, TyKind};
 
@@ -162,7 +163,7 @@ fn emit_one_by_one(emitter: &mut BodyEmitter<'_>, ty: Ty, r_value: u16, arms: &[
 
 fn emit_arm(emitter: &mut BodyEmitter<'_>, arm: &TypedArm, r_dst: u16) {
     let r_src = emit_expr(emitter, &arm.body);
-    emitter.emit(Instruction::Mov { r_dst, r_src });
+    emitter.move_into(r_dst, r_src);
 }
 
 fn emit_jump(emitter: &mut BodyEmitter<'_>, to: Label) {
@@ -434,6 +435,15 @@ fn emit_force_unwrap(
 
     // Some branch: UNWRAP and bind the variable
     emitter.mark_label_here(some_label);
+    if emitter.may_change(result_ty) && is_force_unwrap(arms) {
+        // Nobody can change the value inside an option, so it needs no copy here.
+        emitter.emit(Instruction::Unwrap {
+            r_dst: r_result,
+            r_opt: r_scrutinee,
+        });
+        emitter.mark_label_here(end_label);
+        return r_result;
+    }
     let r_unwrapped = emitter.alloc_reg(result_ty);
     emitter.emit(Instruction::Unwrap {
         r_dst: r_unwrapped,

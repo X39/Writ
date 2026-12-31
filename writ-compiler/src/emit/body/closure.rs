@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 
-use crate::check::ir::{Capture, TypedAst, TypedDecl, TypedExpr};
+use crate::check::ir::{Capture, CaptureMode, TypedAst, TypedDecl, TypedExpr};
 use crate::check::ty::{Ty, TyInterner};
 use crate::emit::metadata::{HookKind, MetadataToken, TypeDefKind, field_flags, method_flags};
 use crate::emit::module_builder::ModuleBuilder;
@@ -203,7 +203,7 @@ fn scan_expr_for_lambdas(
             scan_expr_for_lambdas(left, interner, builder, counter, infos);
             scan_expr_for_lambdas(right, interner, builder, counter, infos);
         }
-        TypedExpr::UnaryPrefix { expr: inner, .. } => {
+        TypedExpr::UnaryPrefix { expr: inner, .. } | TypedExpr::Copy { expr: inner, .. } => {
             scan_expr_for_lambdas(inner, interner, builder, counter, infos);
         }
         TypedExpr::Call { callee, args, .. } => {
@@ -364,7 +364,14 @@ pub fn emit_lambda(
         let r_dst = emitter.alloc_reg(ty);
         let capture_regs: Vec<u16> = captures
             .iter()
-            .map(|cap| emitter.locals.get(&cap.name).copied().unwrap_or(0))
+            .map(|cap| {
+                let r_src = emitter.locals.get(&cap.name).copied().unwrap_or(0);
+                if cap.mode == CaptureMode::ByValue && emitter.may_change(cap.ty) {
+                    emitter.copy(cap.ty, r_src)
+                } else {
+                    r_src
+                }
+            })
             .collect();
         let capture_count = u16::try_from(capture_regs.len())
             .expect("closure environment has more than u16::MAX captures");

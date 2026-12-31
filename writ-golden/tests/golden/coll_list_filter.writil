@@ -24,9 +24,9 @@
     .impl List : ? {
         .method "add" (item: T0) -> void pub mut_self {
             .locals {
-                r0: List<T0> "self" [0, 72)
-                r1: T0 "item" [0, 72)
-                r3: int "old_len" [16, 72)
+                r0: List<T0> "self" [0, 78)
+                r1: T0 "item" [0, 78)
+                r3: int "old_len" [16, 78)
             }
             .reg r0 List<T0>
             .reg r1 T0
@@ -36,29 +36,33 @@
             .reg r5 int
             .reg r6 int
             .reg r7 void
-            .reg r8 array<T0>
+            .reg r8 T0
+            .reg r9 array<T0>
             GET_FIELD r2, r0, token(83886081)  ; line:7 col:9
             ARRAY_LEN r3, r2
             GET_FIELD r4, r0, token(83886081)  ; line:8 col:9
             LOAD_INT r5, 1
             ADD_I r6, r3, r5
             ARRAY_RESIZE r4, r6
-            GET_FIELD r8, r0, token(83886081)  ; line:9 col:9
-            ARRAY_STORE r8, r3, r1
+            MOV r8, r1  ; line:9 col:9
+            GET_FIELD r9, r0, token(83886081)
+            ARRAY_STORE r9, r3, r8
             RET_VOID
         }
         .method "get" (index: int) -> T0 pub {
             .locals {
-                r0: List<T0> "self" [0, 22)
-                r1: int "index" [0, 22)
+                r0: List<T0> "self" [0, 28)
+                r1: int "index" [0, 28)
             }
             .reg r0 List<T0>
             .reg r1 int
             .reg r2 array<T0>
             .reg r3 T0
+            .reg r4 T0
             GET_FIELD r2, r0, token(83886081)  ; line:13 col:9
             ARRAY_LOAD r3, r2, r1
-            RET r3
+            MOV r4, r3
+            RET r4
         }
         .method "len" () -> int pub {
             .locals {
@@ -73,10 +77,10 @@
         }
         .method "filter" (f: fn(T0) -> bool) -> List<T0> pub {
             .locals {
-                r0: List<T0> "self" [0, 196)
-                r1: fn(T0) -> bool "f" [0, 196)
-                r3: List<T0> "result" [20, 196)
-                r4: int "i" [32, 196)
+                r0: List<T0> "self" [0, 208)
+                r1: fn(T0) -> bool "f" [0, 208)
+                r3: List<T0> "result" [20, 208)
+                r4: int "i" [32, 208)
             }
             .reg r0 List<T0>
             .reg r1 fn(T0) -> bool
@@ -89,37 +93,41 @@
             .reg r8 bool
             .reg r9 array<T0>
             .reg r10 T0
-            .reg r11 void
+            .reg r11 T0
             .reg r12 void
-            .reg r13 array<T0>
-            .reg r14 T0
-            .reg r15 List<T0>
+            .reg r13 void
+            .reg r14 array<T0>
+            .reg r15 T0
             .reg r16 T0
-            .reg r17 int
-            .reg r18 int
+            .reg r17 List<T0>
+            .reg r18 void
+            .reg r19 int
+            .reg r20 int
             NEW_ARRAY r2, 4294967295  ; line:21 col:9
             NEW r3, 67108865, 1, r2
             LOAD_INT r4, 0  ; line:22 col:9
             GET_FIELD r5, r0, token(83886081)  ; line:23 col:9
             ARRAY_LEN r6, r5
             CMP_LT_I r7, r4, r6
-            BR_FALSE r7, 136
+            BR_FALSE r7, 148
             GET_FIELD r9, r0, token(83886081)  ; line:24 col:13
             ARRAY_LOAD r10, r9, r4
-            CALL_INDIRECT r8, r1, r10, 1
-            BR_FALSE r8, 64
-            GET_FIELD r13, r0, token(83886081)  ; line:25 col:17
-            ARRAY_LOAD r14, r13, r4
-            MOV r15, r3
-            MOV r16, r14
-            CALL r12, 117440514, r15, 2
-            MOV r11, r12
+            MOV r11, r10
+            CALL_INDIRECT r8, r1, r11, 1
+            BR_FALSE r8, 70
+            GET_FIELD r14, r0, token(83886081)  ; line:25 col:17
+            ARRAY_LOAD r15, r14, r4
+            MOV r16, r15
+            MOV r17, r3
+            MOV r18, r16
+            CALL r13, 117440514, r17, 2
+            MOV r12, r13
             BR 10
             NOP
-            LOAD_INT r17, 1  ; line:27 col:13
-            ADD_I r18, r4, r17
-            MOV r4, r18
-            BR -152
+            LOAD_INT r19, 1  ; line:27 col:13
+            ADD_I r20, r4, r19
+            MOV r4, r20
+            BR -164
             RET r3  ; line:29 col:9
         }
     }

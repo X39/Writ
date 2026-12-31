@@ -39,10 +39,7 @@ pub(super) fn emit_if(
 
     // Emit then-branch; MOV result into shared register
     let r_then = emit_expr(emitter, then_branch);
-    emitter.emit(Instruction::Mov {
-        r_dst: r_result,
-        r_src: r_then,
-    });
+    emitter.move_into(r_result, r_then);
 
     // Br to end_label — record fixup
     let br_idx = emitter.instructions.len();
@@ -55,10 +52,7 @@ pub(super) fn emit_if(
     // Emit else-branch (or Nop if None); MOV result into shared register
     if let Some(e) = else_branch {
         let r_else = emit_expr(emitter, e);
-        emitter.emit(Instruction::Mov {
-            r_dst: r_result,
-            r_src: r_else,
-        });
+        emitter.move_into(r_result, r_else);
     } else {
         emitter.emit(Instruction::Nop);
     }

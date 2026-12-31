@@ -192,7 +192,7 @@ fn collect_tokens_in_expr(
             collect_tokens_in_expr(left, interner, source, tokens);
             collect_tokens_in_expr(right, interner, source, tokens);
         }
-        TypedExpr::UnaryPrefix { expr: inner, .. } => {
+        TypedExpr::UnaryPrefix { expr: inner, .. } | TypedExpr::Copy { expr: inner, .. } => {
             collect_tokens_in_expr(inner, interner, source, tokens);
         }
         TypedExpr::Match {

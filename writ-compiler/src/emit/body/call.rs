@@ -310,6 +310,9 @@ pub fn analyze_callee(
 /// Otherwise, allocates a new consecutive block and emits MOV instructions to
 /// pack each argument into its slot.
 ///
+/// A struct is lent, not copied: its slot is a `void` register, for which `MOV` copies
+/// nothing. An argument that needs a copy has one already.
+///
 /// This is the canonical argument packing implementation used by all call sites
 /// (emit_call, emit_call_indirect, inline Call arm, emit_tail_call, emit_spawn,
 /// emit_array_lit, emit_str_build).
@@ -331,7 +334,10 @@ pub fn pack_args_consecutive(emitter: &mut BodyEmitter<'_>, arg_regs: &[u16]) ->
     for i in 0..argc {
         let slot_reg = r_block_start + i;
         let arg_reg = arg_regs[i as usize];
-        let arg_ty = emitter.regs.type_of(arg_reg);
+        let mut arg_ty = emitter.regs.type_of(arg_reg);
+        if emitter.may_change(arg_ty) {
+            arg_ty = Ty(4);
+        }
         let allocated = emitter.regs.alloc(arg_ty);
         debug_assert_eq!(
             allocated, slot_reg,

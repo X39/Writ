@@ -5,6 +5,7 @@
 
 use writ_module::instruction::Instruction;
 
+use crate::check::copies::loop_only_reads;
 use crate::check::ir::{TypedExpr, TypedStmt};
 use crate::check::ty::TyKind;
 
@@ -130,11 +131,12 @@ pub fn emit_stmt(emitter: &mut BodyEmitter<'_>, stmt: &TypedStmt) {
         TypedStmt::For {
             binding,
             binding_ty,
+            mutable,
             iterable,
             body,
             ..
         } => {
-            emit_for_loop(emitter, binding, *binding_ty, iterable, body);
+            emit_for_loop(emitter, binding, *binding_ty, *mutable, iterable, body);
         }
 
         // ── Return ────────────────────────────────────────────────────────────
@@ -246,6 +248,7 @@ fn emit_for_loop(
     emitter: &mut super::BodyEmitter<'_>,
     binding: &str,
     binding_ty: crate::check::ty::Ty,
+    mutable: bool,
     iterable: &crate::check::ir::TypedExpr,
     body: &[crate::check::ir::TypedStmt],
 ) {
@@ -318,12 +321,17 @@ fn emit_for_loop(
             emitter.add_fixup(brf_idx, loop_end);
 
             // Load element: ARRAY_LOAD r_elem, r_arr, r_iter
-            let r_elem = emitter.alloc_reg(binding_ty);
+            let mut r_elem = emitter.alloc_reg(binding_ty);
             emitter.emit(Instruction::ArrayLoad {
                 r_dst: r_elem,
                 r_arr,
                 r_idx: r_iter,
             });
+            if emitter.may_change(binding_ty)
+                && (mutable || !loop_only_reads(emitter.interner, body))
+            {
+                r_elem = emitter.copy(binding_ty, r_elem);
+            }
 
             // Bind element to loop variable
             let names = emitter.locals.clone();
@@ -443,11 +451,14 @@ fn emit_for_loop(
             emitter.add_fixup(brt_idx, loop_end);
 
             // 7. UNWRAP: r_elem = unwrap r_next
-            let r_elem = emitter.alloc_reg(binding_ty);
+            let mut r_elem = emitter.alloc_reg(binding_ty);
             emitter.emit(Instruction::Unwrap {
                 r_dst: r_elem,
                 r_opt: r_next,
             });
+            if mutable && emitter.may_change(binding_ty) {
+                r_elem = emitter.copy(binding_ty, r_elem);
+            }
 
             // 8. Bind element to loop variable.
             let names = emitter.locals.clone();

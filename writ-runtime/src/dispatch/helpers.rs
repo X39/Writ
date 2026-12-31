@@ -1,3 +1,6 @@
+use crate::gc::GcHeap;
+use crate::heap::HeapObject;
+use crate::loader::LoadedModule;
 use crate::value::{EntityId, HeapRef, Value};
 
 #[inline(always)]
@@ -80,4 +83,38 @@ pub(super) fn get_type_field_count(
         ));
     }
     Ok(field_end - field_start)
+}
+
+/// Copy a struct, with the structs in its `mut` fields. Other values are shared, as is a
+/// struct that cannot change.
+pub(super) fn copy_value(value: Value, heap: &mut dyn GcHeap, modules: &[LoadedModule]) -> Value {
+    let Value::Struct { type_idx, href } = value else {
+        return value;
+    };
+    let Ok(HeapObject::Struct {
+        type_key,
+        type_spec,
+        fields,
+    }) = heap.get_object(href)
+    else {
+        return value;
+    };
+    let module = modules.get((*type_key >> 16) as usize);
+    let mutable = module.and_then(|module| module.mutable_fields.get(*type_key as usize & 0xffff));
+    let Some(mutable) = mutable.filter(|mutable| !mutable.is_empty()) else {
+        return value;
+    };
+    let (type_key, type_spec, mut fields) = (*type_key, *type_spec, fields.clone());
+    for &at in mutable {
+        fields[at] = copy_value(fields[at], heap, modules);
+    }
+    let href = heap.alloc_struct_initialized(type_key, type_spec, fields);
+    Value::Struct { type_idx, href }
+}
+
+/// Copy the structs among the elements of an array.
+pub(super) fn copy_values(values: &mut [Value], heap: &mut dyn GcHeap, modules: &[LoadedModule]) {
+    for value in values {
+        *value = copy_value(*value, heap, modules);
+    }
 }

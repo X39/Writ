@@ -117,12 +117,15 @@ fn collect_var_refs(
                 return;
             }
             // If the name is found in the (now param-free) local_env, it's a capture
-            if local_env.lookup(name).is_some() {
+            if let Some((_, mutability, _)) = local_env.lookup(name) {
                 seen.insert(name.clone());
                 captures.push(Capture {
                     name: name.clone(),
                     ty: *ty,
-                    mode: CaptureMode::ByValue,
+                    mode: match mutability {
+                        Mutability::Mutable => CaptureMode::ByRef,
+                        Mutability::Immutable => CaptureMode::ByValue,
+                    },
                     binding_span: *span,
                 });
             }
@@ -152,7 +155,7 @@ fn collect_var_refs(
             collect_var_refs(left, seen, captures, param_set, local_env);
             collect_var_refs(right, seen, captures, param_set, local_env);
         }
-        TypedExpr::UnaryPrefix { expr: inner, .. } => {
+        TypedExpr::UnaryPrefix { expr: inner, .. } | TypedExpr::Copy { expr: inner, .. } => {
             collect_var_refs(inner, seen, captures, param_set, local_env);
         }
         TypedExpr::Call { callee, args, .. } => {

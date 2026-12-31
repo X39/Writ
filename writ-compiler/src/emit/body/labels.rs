@@ -47,6 +47,11 @@ impl LabelAllocator {
         self.resolved.insert(label.0, byte_pos);
     }
 
+    /// Whether a branch can come to this position.
+    pub fn is_marked(&self, position: usize) -> bool {
+        self.resolved.values().any(|&marked| marked == position)
+    }
+
     /// Record that the branch instruction starting at `instr_byte_pos` needs
     /// its offset field patched to point to `label`.
     pub fn add_fixup(&mut self, instr_byte_pos: usize, label: Label) {
