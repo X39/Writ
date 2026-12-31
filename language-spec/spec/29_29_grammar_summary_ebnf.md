@@ -102,7 +102,7 @@ dlg_escape     = '$' ( dlg_choice | dlg_if | dlg_match
 dlg_choice     = 'choice' '{' { STRING [ '#' IDENT ] dlg_block } '}' ;
 dlg_if         = 'if' expr dlg_block [ 'else' ( dlg_if | dlg_block ) ] ;
 dlg_match      = 'match' expr '{' { pattern '=>' dlg_block } '}' ;
-transition     = '->' IDENT ;
+transition     = '->' IDENT [ '(' [ args ] ')' ] ;
 
 /* Patterns (used in match arms and if-let) */
 pattern        = literal_pat | wildcard_pat | enum_pat | or_pat

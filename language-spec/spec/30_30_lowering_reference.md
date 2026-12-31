@@ -49,11 +49,11 @@ fn greetPlayer(name: string) {
     say(_narrator, "Hey, " + name.into<string>() + ".");
     say(_narrator, "How are you?");
     choice([
-        ChoiceOption("Good!", fn() {
+        ChoiceOption("Good!", "69244753", fn() {
             reputation += 1;
             say(_narrator, "Glad to hear it.");
         }),
-        ChoiceOption("Not great", fn() {
+        ChoiceOption("Not great", "b3b792b7", fn() {
             say(_player, "Things are rough.");
             say(_narrator, "Sorry to hear that.");
         }),
