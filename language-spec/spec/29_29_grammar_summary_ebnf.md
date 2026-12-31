@@ -33,8 +33,9 @@ class_decl     = 'class' IDENT [ generic_params ] '{'
                  { class_member } '}' ;
 class_member   = [ visibility ] property | on_decl ;
 enum_decl      = 'enum' IDENT [ generic_params ] '{'
-                 { variant ',' } '}' ;
-variant        = IDENT [ '(' { IDENT ':' type ',' } ')' ] ;
+                 { variant sep } '}' ;
+variant        = IDENT [ '(' { IDENT ':' type sep } ')' ] ;
+sep            = ',' ;            /* may be left out before a closing '}' or ')' */
 
 contract_decl  = 'contract' IDENT [ generic_params ] '{'
                  { fn_sig | op_sig } '}' ;
@@ -44,8 +45,8 @@ impl_decl      = 'impl' [ contract 'for' ] type '{'
 entity_decl    = 'entity' IDENT '{' { entity_member } '}' ;
 entity_member  = [ visibility ] property | use_decl
                | [ visibility ] fn_decl | on_decl ;
-property       = [ 'mut' ] IDENT ':' type [ '=' expr ] ',' ;
-use_decl       = 'use' IDENT [ '{' { IDENT ':' expr ',' } '}' ] ',' ;
+property       = [ 'mut' ] IDENT ':' type [ '=' expr ] sep ;
+use_decl       = 'use' IDENT [ '{' { IDENT ':' expr sep } '}' ] sep ;
 on_decl        = 'on' IDENT [ '(' params ')' ] block ;
 
 /* Components are always extern — see extern_decl */
@@ -58,7 +59,7 @@ global_decl    = 'global' 'mut' IDENT ':' type '=' expr ';' ;
 
 /* Construction expression — works for both structs (inline, no heap) and classes (GC heap) */
 new_expr       = 'new' rooted_name [ '<' type { ',' type } '>' ]
-                 '{' { IDENT ':' expr ',' } '}' ;
+                 '{' { IDENT ':' expr sep } '}' ;
 
 /* Lambdas (anonymous functions) */
 lambda         = 'fn' '(' [ lambda_params ] ')' [ '->' type ] block ;
