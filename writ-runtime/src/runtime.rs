@@ -3,12 +3,13 @@ use crate::domain::Domain;
 use crate::entity::EntityRegistry;
 use crate::error::{CrashInfo, RuntimeError};
 use crate::gc::{GcHeap, GcStats, MarkSweepHeap};
-use crate::heap::BumpHeap;
+use crate::heap::{BumpHeap, HeapObject};
 use crate::host::{HostRequest, HostResponse, NullHost, RequestId, RuntimeHost};
 use crate::reflection::ReflectionIndex;
 use crate::scheduler::Scheduler;
 use crate::task::{SuspendReason, TaskState};
-use crate::value::{HeapRef, TaskId, Value};
+use crate::value::{EntityId, HeapRef, TaskId, Value};
+use writ_module::HookKind;
 
 /// Execution budget for a tick.
 #[derive(Debug, Clone, Copy)]
@@ -355,6 +356,13 @@ impl<H: RuntimeHost> Runtime<H> {
         // instead of resuming normal execution.
         if let Some(SuspendReason::CrashPending { message }) = task.suspend_reason.take() {
             // Perform the full crash unwind (defers, cancellation, CrashInfo).
+            crate::dispatch::log_hook_crash(
+                task,
+                &message,
+                &self.domain.modules,
+                self.user_module_idx,
+                &mut self.host,
+            );
             crate::dispatch::execute_crash(
                 task,
                 message,
@@ -433,6 +441,77 @@ impl<H: RuntimeHost> Runtime<H> {
             .scheduler
             .create_task(method_idx, args, None, user_module);
         Ok(task_id)
+    }
+
+    /// Fire a lifecycle event of an entity for the host: `interact`, `create` or `destroy`.
+    ///
+    /// The hook of the entity's type runs in a new task from the next tick on. Without
+    /// such a hook there is no task. After `destroy` the entity is gone: at once if it has
+    /// no hook, otherwise when the task ends, however it ends. The host is not asked to
+    /// destroy it, since it says so itself.
+    pub fn fire_event(
+        &mut self,
+        entity: EntityId,
+        event: HookKind,
+        args: Vec<Value>,
+    ) -> Result<Option<TaskId>, RuntimeError> {
+        if !matches!(
+            event,
+            HookKind::Interact | HookKind::Create | HookKind::Destroy
+        ) {
+            let event = event.event_name();
+            let message = format!("the host cannot fire the event `{event}` of an entity");
+            return Err(RuntimeError::ExecutionError(message));
+        }
+        if !self.scheduler.entity_registry.is_alive(entity) {
+            let message = format!("entity {} is not alive", entity.index);
+            return Err(RuntimeError::ExecutionError(message));
+        }
+        let identity = self.scheduler.entity_registry.get_type_identity(entity)?;
+        let hook = identity.and_then(|identity| {
+            let module = &self.domain.modules[identity.module_idx].module;
+            let method_idx = module.type_hook_index(identity.type_def_idx, event)?;
+            Some((identity.module_idx, method_idx))
+        });
+        if let Some((module_idx, method_idx)) = hook {
+            let method = &self.domain.modules[module_idx].module.method_defs[method_idx];
+            let expected = (method.param_count as usize).saturating_sub(1);
+            if args.len() != expected {
+                return Err(RuntimeError::ExecutionError(format!(
+                    "`on {}` takes {expected} values, but got {}",
+                    event.event_name(),
+                    args.len()
+                )));
+            }
+        }
+
+        if event == HookKind::Destroy {
+            self.scheduler.entity_registry.begin_destroy(entity)?;
+        }
+        let Some((module_idx, method_idx)) = hook else {
+            if event == HookKind::Destroy {
+                self.scheduler.entity_registry.complete_destroy(entity)?;
+            }
+            return Ok(None);
+        };
+        let mut values = vec![Value::Entity(entity)];
+        values.extend(args);
+        let module = &self.domain.modules[module_idx];
+        let task_id = self.scheduler.create_task(method_idx, values, None, module);
+        self.set_module(task_id, module_idx);
+        if event == HookKind::Destroy
+            && let Some(task) = self.scheduler.tasks.get_mut(&task_id)
+        {
+            task.destroys = Some(entity);
+        }
+        Ok(Some(task_id))
+    }
+
+    /// A new task runs a method of this module, not of the one of the user.
+    fn set_module(&mut self, task_id: TaskId, module_idx: usize) {
+        if let Some(task) = self.scheduler.tasks.get_mut(&task_id) {
+            task.call_stack[0].module_idx = Some(module_idx);
+        }
     }
 
     /// Get the current state of a task.
@@ -613,7 +692,8 @@ impl<H: RuntimeHost> Runtime<H> {
     ///
     /// Collects roots from all task registers, globals, and entity data_refs.
     /// Calls `heap.collect(roots)`, reports stats via `host.on_gc_complete()`,
-    /// and drains the finalization queue.
+    /// and starts a task for every object with an `on finalize` hook that nothing reaches
+    /// any more. The hooks run in the next ticks.
     pub fn collect_garbage(&mut self) -> GcStats {
         let roots = self.collect_roots();
         let stats = self.heap.collect(&roots);
@@ -621,12 +701,22 @@ impl<H: RuntimeHost> Runtime<H> {
         // Report to host
         self.host.on_gc_complete(&stats);
 
-        // Drain the finalization queue
-        let _finalization_queue = self.heap.drain_finalization_queue();
-
-        // TODO: For each HeapRef in finalization_queue, look up
-        // the on_finalize hook method for the object's type and schedule
-        // a finalizer task via scheduler.schedule_finalizer().
+        // The registers of the tasks keep the objects until their hooks are done.
+        for object in self.heap.drain_finalization_queue() {
+            let Ok(HeapObject::Struct { type_key, .. }) = self.heap.get_object(object) else {
+                continue;
+            };
+            let (module_idx, type_idx) = ((type_key >> 16) as usize, (type_key & 0xFFFF) as usize);
+            let module = self.domain.modules.get(module_idx);
+            let Some(module) = module else { continue };
+            if let Some(Some(method_idx)) = module.finalize_hooks.get(type_idx) {
+                let value = Value::Ref(object);
+                let task = self
+                    .scheduler
+                    .schedule_finalizer(*method_idx, value, module);
+                self.set_module(task, module_idx);
+            }
+        }
 
         stats
     }

@@ -1,7 +1,9 @@
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 
-use crate::dispatch::{DispatchTable, ExecutionResult, execute_batch, execute_crash};
+use crate::dispatch::{
+    DispatchTable, ExecutionResult, execute_batch, execute_crash, log_hook_crash,
+};
 use crate::entity::EntityRegistry;
 use crate::frame::{CallFrame, RegisterPool};
 use crate::gc::GcHeap;
@@ -118,6 +120,9 @@ impl Scheduler {
                     let task = self.tasks.get_mut(&task_id).unwrap();
                     task.state = TaskState::Completed;
                     task.return_value = Some(val.clone());
+                    if let Some(entity) = task.destroys.take() {
+                        let _ = self.entity_registry.complete_destroy(entity);
+                    }
                     // Wake any tasks waiting to JOIN this one
                     self.wake_joiners(task_id, Some(val.clone()));
                     return Some((task_id, ExecutionResult::Completed(val)));
@@ -149,6 +154,7 @@ impl Scheduler {
                     // Use the full crash unwinding engine with defer execution
                     {
                         let task = self.tasks.get_mut(&task_id).unwrap();
+                        log_hook_crash(task, &msg, modules, current_module_idx, host);
                         execute_crash(
                             task,
                             msg.clone(),

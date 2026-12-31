@@ -103,6 +103,9 @@ pub(super) fn exec_new(
             // kind=4 (class): heap allocation.
             // Encode the type_key as (target_module_idx << 16) | target_typedef_idx so that
             // CALL_VIRT can resolve the dispatch table entry from the runtime object type.
+            if target_module.finalize_hooks[target_typedef_idx].is_some() {
+                ctx.heap.mark_finalizable(href);
+            }
             Value::Ref(href)
         }
         _ => unreachable!("NEW kind was validated before allocation"),

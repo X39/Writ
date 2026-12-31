@@ -2,14 +2,14 @@ use rustc_hash::FxHashMap;
 use writ_module::Instruction;
 use writ_module::signature::TypeSignature;
 
-use crate::entity::EntityRegistry;
-use crate::frame::RegisterPool;
+use crate::entity::{EntityRegistry, EntityState};
+use crate::frame::{CallFrame, RegisterPool};
 use crate::gc::GcHeap;
-use crate::host::{DebugAction, LogLevel, RuntimeHost};
+use crate::host::{DebugAction, HostRequest, LogLevel, RequestId, RuntimeHost};
 use crate::loader::LoadedModule;
 use crate::reflection::ReflectionIndex;
 use crate::task::{SuspendReason, Task, TaskState};
-use crate::value::{TaskId, Value};
+use crate::value::{EntityId, TaskId, Value};
 
 mod arith;
 mod calls;
@@ -1096,6 +1096,7 @@ pub(crate) fn instruction_of_frame(
 ) -> usize {
     let frame = &task.call_stack[index];
     let is_innermost = index + 1 == task.call_stack.len();
+    // DESTROY_ENTITY runs a second time once the hook of the entity is done.
     let runs_next = if is_innermost {
         task.state == TaskState::Suspended
             && matches!(
@@ -1103,25 +1104,60 @@ pub(crate) fn instruction_of_frame(
                 Some(SuspendReason::Breakpoint { .. } | SuspendReason::DebugStep { .. })
             )
     } else {
-        // DESTROY_ENTITY runs a second time once the hook of the entity is done.
-        let module = &modules[frame.module_idx.unwrap_or(root_module_idx)];
-        let body = module.decoded_bodies.get(frame.method_idx);
-        match body.and_then(|body| body.get(frame.pc)) {
-            Some(Instruction::DestroyEntity { r_entity }) => {
-                match frame.registers.get(*r_entity as usize) {
-                    Some(Value::Entity(entity)) => {
-                        entities.get_state(*entity) == Some(crate::entity::EntityState::Destroying)
-                    }
-                    _ => false,
-                }
-            }
-            _ => false,
-        }
+        entity_in_destruction(frame, modules, root_module_idx, entities).is_some()
     };
     if runs_next {
         frame.pc
     } else {
         frame.pc.saturating_sub(1)
+    }
+}
+
+/// The entity whose destruction a frame goes on with: its hook ran or still runs.
+fn entity_in_destruction(
+    frame: &CallFrame,
+    modules: &[LoadedModule],
+    root_module_idx: usize,
+    entities: &EntityRegistry,
+) -> Option<EntityId> {
+    let module = &modules[frame.module_idx.unwrap_or(root_module_idx)];
+    let body = module.decoded_bodies.get(frame.method_idx)?;
+    let Instruction::DestroyEntity { r_entity } = body.get(frame.pc)? else {
+        return None;
+    };
+    let Value::Entity(entity) = frame.registers.get(*r_entity as usize)? else {
+        return None;
+    };
+    (entities.get_state(*entity) == Some(EntityState::Destroying)).then_some(*entity)
+}
+
+/// Tell the host about a crash inside a lifecycle hook.
+pub(crate) fn log_hook_crash(
+    task: &Task,
+    msg: &str,
+    modules: &[LoadedModule],
+    root_module_idx: usize,
+    host: &mut dyn RuntimeHost,
+) {
+    for frame in task.call_stack.iter().rev() {
+        let module = &modules[frame.module_idx.unwrap_or(root_module_idx)].module;
+        let Some(method) = module.method_defs.get(frame.method_idx) else {
+            continue;
+        };
+        let kind = writ_module::HookKind::from_flags(method.flags);
+        if kind == writ_module::HookKind::None {
+            continue;
+        }
+        let row = method.owner.row_index().unwrap_or(0) as usize;
+        let owner = row.checked_sub(1).and_then(|row| module.type_defs.get(row));
+        let name = owner
+            .and_then(|owner| writ_module::heap::read_string(&module.string_heap, owner.name).ok());
+        let (name, event) = (name.unwrap_or("?"), kind.event_name());
+        host.on_log(
+            LogLevel::Error,
+            &format!("lifecycle hook `on {event}` of `{name}` crashed: {msg}"),
+        );
+        return;
     }
 }
 
@@ -1205,6 +1241,14 @@ pub(crate) fn execute_crash(
             .collect(),
     };
 
+    // An entity does not survive a crash of its `on destroy`.
+    let frames = task.call_stack.iter();
+    let dying: Vec<EntityId> = frames
+        .filter_map(|frame| {
+            entity_in_destruction(frame, modules, current_module_idx, entity_registry)
+        })
+        .collect();
+
     // Unwind all frames, executing defers at each level
     while !task.call_stack.is_empty() {
         while let Some(handler_pc) = task.call_stack.last_mut().unwrap().defer_stack.pop() {
@@ -1233,6 +1277,18 @@ pub(crate) fn execute_crash(
         }
         let frame = task.call_stack.pop().unwrap();
         pool.release(frame.registers);
+    }
+
+    for entity in dying {
+        if entity_registry.complete_destroy(entity).is_ok() {
+            let req_id = RequestId(*next_request_id);
+            *next_request_id += 1;
+            let task_id = task.id;
+            let _ = host.on_request(req_id, &HostRequest::DestroyEntity { task_id, entity });
+        }
+    }
+    if let Some(entity) = task.destroys.take() {
+        let _ = entity_registry.complete_destroy(entity);
     }
 
     task.state = TaskState::Cancelled;

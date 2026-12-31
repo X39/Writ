@@ -1,7 +1,7 @@
 use crate::error::CrashInfo;
 use crate::frame::CallFrame;
 use crate::host::{HostRequest, RequestId};
-use crate::value::{TaskId, Value};
+use crate::value::{EntityId, TaskId, Value};
 
 /// Task execution states per spec section 2.17.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +66,9 @@ pub struct Task {
     pub instructions_executed: u64,
     pub suspend_count: u32,
     pub atomic_locks: Vec<u32>,
+    /// The entity that is gone once this task ends, because the task runs its
+    /// `on destroy` for the host.
+    pub destroys: Option<EntityId>,
 }
 
 impl Task {
@@ -85,6 +88,7 @@ impl Task {
             instructions_executed: 0,
             suspend_count: 0,
             atomic_locks: Vec::new(),
+            destroys: None,
             suspend_reason: None,
         }
     }

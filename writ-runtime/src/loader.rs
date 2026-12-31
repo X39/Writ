@@ -1,7 +1,7 @@
 use rustc_hash::FxHashMap;
 use std::io::Cursor;
 
-use writ_module::{FORMAT_VERSION, Instruction, Module};
+use writ_module::{FORMAT_VERSION, HookKind, Instruction, Module};
 
 use crate::domain::ResolvedRefs;
 use crate::error::RuntimeError;
@@ -25,6 +25,8 @@ pub struct LoadedModule {
     /// Built and validated once at load time so field instructions never infer
     /// ownership from an unchecked ordinal while executing.
     pub field_def_locations: Vec<FieldDefLocation>,
+    /// The `on finalize` hook of every TypeDef that has one, as a MethodDef index.
+    pub finalize_hooks: Vec<Option<usize>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,8 +53,13 @@ impl LoadedModule {
             decoded_bodies.push(instructions);
             byte_offsets_all.push(byte_offsets);
         }
+        let types = 0..module.type_defs.len();
+        let finalize_hooks = types
+            .map(|type_idx| module.type_hook_index(type_idx, HookKind::Finalize))
+            .collect();
         Ok(Self {
             module,
+            finalize_hooks,
             decoded_bodies,
             byte_offsets: byte_offsets_all,
             resolved_refs: ResolvedRefs::new(),

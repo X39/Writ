@@ -55,3 +55,4 @@ pub use reflection::ReflectionIndex;
 pub use runtime::{ExecutionLimit, PendingRequest, Runtime, RuntimeBuilder, TickResult};
 pub use task::{SuspendReason, Task, TaskState};
 pub use value::{EntityId, GenHandle, HeapRef, TaskId, Value};
+pub use writ_module::HookKind;
