@@ -122,6 +122,12 @@ fn bounds_give_operators_to_a_type_parameter() {
     let source =
         "fn larger<T: Ord<T>>(a: T, b: T) -> T { a } pub fn main() { larger(true, false); }";
     assert!(refused(source).contains("Ord"));
+    // It makes no difference who names the type.
+    let larger = "fn larger<T: Ord<T>>(a: T, b: T) -> T { if a < b { b } else { a } }";
+    let source = format!("{larger} pub fn main() -> int {{ larger<int>(3, 4) }}");
+    assert_eq!(run(&[&source], "main"), Value::Int(4));
+    let source = format!("{larger} pub fn main() {{ larger<bool>(true, false); }}");
+    assert!(refused(&source).contains("Ord"));
 }
 
 #[test]

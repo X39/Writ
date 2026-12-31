@@ -960,6 +960,14 @@ pub(super) fn check_generic_call(
             .map(|ta| ctx.resolve_ast_type(ta))
             .collect();
 
+        // The types have to fit the bounds, as those that the compiler finds itself.
+        let (_, _, infer_vars) = instantiate_generic_fn(&sig, &mut ctx.interner, &mut ctx.unify);
+        let types = types_of(ctx, &infer_vars);
+        for ((_, var), ty) in types.iter().zip(&explicit_tys) {
+            let _ = ctx.unify.unify(*var, *ty, &mut ctx.interner);
+        }
+        check_contract_bounds(ctx, &sig, &infer_vars, &types, span);
+
         // Build substitution from explicit type args
         let subst = explicit_tys;
 
