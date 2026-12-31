@@ -73,13 +73,14 @@ owns all native state.
     they name the same entity.
   - A handle can still be asked about after its entity is gone.
   - The type of an entity does not change while it lives.
+  - It keeps the full entity type, also in its saves. Wherever this interface says "entity type", it means the entity
+    type with all its type arguments, such as `Spawner<Wolf>`. "Find entities" for `Spawner<Wolf>` does not give a
+    `Spawner<Deer>`.
   - A handle in a save names the same entity after the save is loaded.
 - **Script fields** (fields declared in `entity { ... }`): Owned by the runtime. Accessed via `GET_FIELD` / `SET_FIELD`
   directly. If the host made the entity, its script fields start with their defaults (§2.16.5). An entity type that has a
-  script field without a default, or type parameters, can only be made by `new`; a host that answers with such a type
-  for another entity crashes the calling task.
-- **Type arguments** of an entity (`new Chest<Potion> {}`): Kept by the runtime with the script fields. The host is not
-  told them; for it, every `Chest<...>` has the entity type `Chest`.
+  script field without a default can only be made by `new`; a host that answers with such a type for another entity
+  crashes the calling task.
 - **Components** (always extern, e.g., `extern component Sprite { ... }`): Data-only schemas. Storage and implementation
   are host-provided. `GET_FIELD` / `SET_FIELD` on component fields are proxied through the host API. Components have no
   script-defined methods.

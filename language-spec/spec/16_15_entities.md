@@ -68,30 +68,50 @@ Components are always extern and data-only. See [Components](components.md) for 
 An entity may have type parameters, as a class may (see Section 1.12). Its properties, methods, and hooks can use them.
 
 ```writ
-entity Chest<T> {
-    mut content: List<T> = List::new(),
+entity Spawner<T> {
+    mut most: int = 3,
+    mut made: List<T> = List::new(),
 
     use Sprite {
-        texture: "res://sprites/chest.png",
+        texture: "res://sprites/burrow.png",
     },
 
-    fn put(mut self, thing: T) {
-        self.content.add(thing);
+    fn has_room(self) -> bool {
+        self.made.len() < self.most
+    }
+
+    fn add(mut self, one: T) {
+        self.made.add(one);
     }
 }
 
-let chest = new Chest<Potion> {};
+let burrow = new Spawner<Wolf> { most: 5 };
+let all = Entity.findAll<Spawner<Wolf>>(); // Spawner<Wolf>[], without those for other animals
 ```
 
-- **`new`** gives the type arguments. It is the only way to make such an entity.
-- **Handles** keep them: `Chest<Potion>` and `Chest<Key>` are different types. Both are assignable to `Entity`.
+- **The type arguments belong to the type of the entity.** `Spawner<Wolf>` and `Spawner<Deer>` are different types.
+  Both are assignable to `Entity`.
+- **The host knows the full type**, `Spawner<Wolf>`. It can make such an entity itself, and it answers with the full type
+  when it is asked for one (IL spec §2.14.4).
+- **`Entity.findAll<T>()` and `Entity.getOrCreate<T>()`** take a full type, too, and find only entities of exactly this
+  type.
+- **`[Singleton]`** allows one entity for each full type: one `Spawner<Wolf>` and one `Spawner<Deer>`. An `@speaker` in a
+  dialogue cannot name such a singleton, because it has no place for type arguments.
 - **Components** have no type parameters, and what follows `use` is always the name of a component, never a type
   parameter. The initial value of a component field may use the type parameters if it fits the type of the field.
-- **The host** knows one entity type, `Chest`. It is not told the type arguments (IL spec §2.14.4).
-- **`Entity.findAll<T>()` and `Entity.getOrCreate<T>()`** do not accept an entity type with type parameters. The host
-  answers for `Chest` and cannot tell which of them are a `Chest<Potion>`.
-- **`[Singleton]`** on an entity with type parameters is a compile error, because `getOrCreate` is the way to reach a
-  singleton.
+
+The full type must be known where the code is compiled. Generic code cannot use its own type parameters in the entity
+type that it gives to `new`, `findAll`, or `getOrCreate`:
+
+```writ
+fn all<T>() -> T[] {
+    Entity.findAll<T>() // COMPILE ERROR: T is a type parameter
+}
+
+fn burrow_for<T>() -> Spawner<T> {
+    new Spawner<T> {} // COMPILE ERROR: the host could not be told what T is
+}
+```
 
 ## 1.15.2 Creating Entities
 

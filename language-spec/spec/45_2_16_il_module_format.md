@@ -82,10 +82,11 @@ unqualified integer as a field ordinal and no fallback to field zero. Since this
 with older binaries, version 10 readers reject all older module versions instead of attempting to reinterpret them.
 
 Entity allocation resolves its module-relative type operand before creating the instance. The resolved
-`(module, TypeDef)` identity is the type of the entity for its complete lifetime. FieldRef owner checks and
-lifecycle-hook dispatch use it, also for entities that the host made (§2.14.2, "type of entity"). The operand for an
-entity type with type parameters is a TypeSpec token. Its type arguments are not part of this identity; the runtime
-keeps them with the script fields.
+`(module, TypeDef)` identity, together with the type arguments if the TypeDef has type parameters, is the type of the
+entity for its complete lifetime. FieldRef owner checks and lifecycle-hook dispatch use it, also for entities that the
+host made (§2.14.2, "type of entity"). For an entity type with type parameters, the operand of `SPAWN_ENTITY`,
+`GET_OR_CREATE`, and `FIND_ALL` is a TypeSpec token without open type parameters (`0x12`, §2.15.3). Two such types are
+equal if their `(module, TypeDef)` and all their type arguments are equal, whichever module names them.
 
 `NEW` and `SPAWN_ENTITY` encode `r_dst:u16, type_token:u32, field_count:u16, r_base:u16` (12 bytes including the
 opcode). The initializer block contains one value per resolved TypeDef field in declaration/layout order. Before any

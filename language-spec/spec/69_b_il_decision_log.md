@@ -57,7 +57,7 @@
 | LOAD_CONST instruction       | **Folded into LOAD_GLOBAL**                        | GlobalDef covers both; runtime optimizes constant reads via mutability flag                                       |
 | Opcode numbering             | **High byte = category, low byte = instruction**   | 16 categories × 256 slots; sub-ranges within 0x0A for Option/Result/Enum                                          |
 | Entity handles               | **Opaque handles of the host**                     | The host owns the entities; not direct GC pointers; dead handles crash on access                                  |
-| Type parameters of entities  | **As for classes; the host is not told**           | One TypeDef and one entity type for the host; the runtime keeps the type arguments with the script fields           |
+| Type parameters of entities  | **The type arguments are part of the entity type** | The host knows `Spawner<Wolf>`, so it can make, find, and save such entities; one TypeDef for all of them           |
 | Entity destroy/isAlive       | **Static methods in Entity namespace**             | `Entity.destroy(e)` / `Entity.isAlive(e)` — not instance methods; lower to DESTROY_ENTITY / ENTITY_IS_ALIVE       |
 | Tick execution               | **Run-to-suspension, cooperative**                 | Tasks run until suspend/complete/crash; execution limits recommended, not mandated                                |
 | Task states                  | **Ready/Running/Suspended/Completed/Cancelled**    | Minimum viable set; runtimes may extend (e.g., Draining for atomics)                                              |

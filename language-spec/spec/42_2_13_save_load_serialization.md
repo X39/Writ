@@ -14,12 +14,13 @@ save:
 - All task call stacks (frames: method_id, pc, register values)
 - All global variable values
 - The full heap (all live GC objects: structs, arrays, strings, closures, delegates)
-- The script fields of all live entities, with the handles of the entities and their type arguments
+- The script fields of all live entities, with the handles of the entities
 - The task tree (parent-child relationships and root tasks)
 
 The following is explicitly **excluded** from the script save:
 
 - Native/host state (sprites, physics bodies, audio) — the host is responsible for its own save/load
+- The entities themselves and their types, including type arguments — host-owned (see §2.14.4)
 - Extern component field values — these are host-owned (see §2.14)
 
 The runtime must not attempt to serialize while any extern call is in-flight. The suspend-and-confirm model (§2.14.2)
