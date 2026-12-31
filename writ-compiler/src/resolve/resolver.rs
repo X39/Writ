@@ -349,6 +349,16 @@ fn resolve_decl_list(
             AstDecl::Entity(e) => {
                 let fqn = full_name(&scope.current_ns, &e.name);
                 if let Some(def_id) = scope.def_map.declared(&fqn, scope.current_file) {
+                    let generic_names: Vec<(String, SimpleSpan)> = e
+                        .generics
+                        .iter()
+                        .map(|g| (g.name.clone(), g.name_span))
+                        .collect();
+                    if !generic_names.is_empty() {
+                        check_generic_shadows(&generic_names, scope, diags);
+                        scope.push_generics(generic_names);
+                    }
+
                     // Resolve property types
                     for prop in &e.properties {
                         resolve_ast_type(&prop.ty, scope, diags);
@@ -406,6 +416,9 @@ fn resolve_decl_list(
                         decls.push(ResolvedDecl::Impl { def_id: impl_id });
                     }
                     scope.self_type = None;
+                    if !e.generics.is_empty() {
+                        scope.pop_layer();
+                    }
                 }
             }
 

@@ -66,6 +66,15 @@ impl HostEntities {
         self.entities.is_empty()
     }
 
+    /// The type of an entity, if it is there and has one.
+    pub fn entity_type(&self, entity: EntityId) -> Option<&EntityType> {
+        let found = self.entities.get(&entity.index)?;
+        found
+            .entity_type
+            .as_ref()
+            .filter(|_| entity.generation == 0)
+    }
+
     fn entity(&mut self, entity: EntityId) -> Result<&mut HostEntity, HostError> {
         let found = self.entities.get_mut(&entity.index);
         found

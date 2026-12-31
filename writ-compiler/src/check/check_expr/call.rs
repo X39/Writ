@@ -931,6 +931,11 @@ pub(super) fn check_generic_call(
                     file: ctx.current_file,
                 });
             }
+            if let TyKind::Entity(def_id) = *ctx.interner.kind(entity_type)
+                && !super::construction::is_full_entity_type(ctx, entity_type, def_id, span)
+            {
+                entity_type = ctx.interner.error();
+            }
             if !finds
                 && let TyKind::Entity(def_id) = ctx.interner.kind(entity_type).clone()
                 && let Some(fields) = ctx.type_env.entity_fields.get(&def_id)

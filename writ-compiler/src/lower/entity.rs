@@ -1,4 +1,4 @@
-use super::{lower_attrs, lower_fn, lower_param, lower_vis};
+use super::{lower_attrs, lower_fn, lower_generic_param, lower_param, lower_vis};
 use crate::ast::AstDecl;
 use crate::ast::decl::{
     AstComponentSlot, AstEntityDecl, AstEntityHook, AstFnDecl, AstFnParam, AstImplDecl,
@@ -211,6 +211,10 @@ pub(crate) fn lower_entity(
     // Step 1: Lower attrs and vis
     let attrs = lower_attrs(entity.attrs, ctx);
     let vis = lower_vis(entity.vis);
+    let generics = entity.generics.unwrap_or_default().into_iter();
+    let generics: Vec<_> = generics
+        .map(|(param, span)| lower_generic_param(param, span))
+        .collect();
 
     // Step 2: Partition members with validation
     let partitioned = partition_entity_members(entity.members, &entity_name, ctx);
@@ -338,12 +342,9 @@ pub(crate) fn lower_entity(
             .collect();
 
         Some(AstImplDecl {
-            generics: vec![],
+            generics: generics.clone(),
             contract: None,
-            target: AstType::Named {
-                name: entity_name.clone(),
-                span: entity_name_span,
-            },
+            target: AstType::with_parameters(&entity_name, entity_name_span, &generics),
             members,
             span: entity_span,
         })
@@ -359,6 +360,7 @@ pub(crate) fn lower_entity(
         vis,
         name: entity_name,
         name_span: entity_name_span,
+        generics,
         properties,
         component_slots,
         hooks,

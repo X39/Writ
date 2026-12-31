@@ -2419,19 +2419,21 @@ where
             let entity_member = choice((entity_use, entity_on, entity_fn, entity_property));
 
             // --- entity_decl parser ---
-            // [vis] entity Name { members }
+            // [vis] entity Name [<generics>] { members }
             let entity_decl = just(Token::KwEntity)
                 .ignore_then(select! { Token::Ident(name) => name }.map_with(|n, e| (n, e.span())))
+                .then(generic_params().or_not())
                 .then(
                     entity_member
                         .repeated()
                         .collect::<Vec<_>>()
                         .delimited_by(just(Token::LBrace), just(Token::RBrace)),
                 )
-                .map(|(name, members)| cst::EntityDecl {
+                .map(|((name, generics), members)| cst::EntityDecl {
                     attrs: Vec::new(),
                     vis: None,
                     name,
+                    generics,
                     members,
                 });
 

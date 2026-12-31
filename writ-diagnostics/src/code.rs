@@ -50,6 +50,7 @@ pub const E0131: &str = "E0131"; // findAll or getOrCreate without an entity typ
 pub const E0132: &str = "E0132"; // a jump out of the block of a defer
 pub const E0133: &str = "E0133"; // a variable of the loop around a defer
 pub const E0134: &str = "E0134"; // something else than a component type in `entity[...]`
+pub const E0135: &str = "E0135"; // an entity made or found without its full type
 
 // Warning codes
 pub const W0001: &str = "W0001"; // unused import

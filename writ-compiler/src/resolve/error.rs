@@ -201,7 +201,7 @@ impl From<ResolutionError> for Diagnostic {
 
             ResolutionError::InvalidSpeaker { name, file, span } => {
                 Diagnostic::error(code::E0007, format!("invalid speaker `{name}`"))
-                    .with_primary(file, span, "entity is not [Singleton]")
+                    .with_primary(file, span, "this is no [Singleton] entity without type parameters")
                     .with_help("add [Singleton] attribute to the entity declaration, or use a parameter-based speaker")
                     .build()
             }

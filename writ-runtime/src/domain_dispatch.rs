@@ -7,8 +7,9 @@
 //! These functions are split from domain.rs because dispatch table construction
 //! is a distinct concern from cross-module reference resolution.
 
+use crate::full_type::FullType;
+use crate::type_specs::NominalSpace;
 use writ_module::heap::read_string;
-use writ_module::signature::TypeSignature;
 use writ_module::token::MetadataToken;
 
 use crate::dispatch::{DispatchKey, DispatchTable, DispatchTarget, IntrinsicId};
@@ -43,29 +44,16 @@ impl Domain {
                     continue;
                 }
 
-                let target_pattern = if impl_def.type_token.table_id() == 4 {
-                    let Some(signature) = crate::type_specs::type_spec_signature(
-                        mod_idx,
-                        impl_def.type_token,
-                        &self.modules,
-                    ) else {
-                        continue;
-                    };
-                    Some((mod_idx, signature))
-                } else {
-                    None
+                // Only a type with type arguments has more to compare than its key.
+                let pattern = |token: MetadataToken, space| match token.table_id() {
+                    4 => FullType::of_token(token, mod_idx, space, &self.modules).map(Some),
+                    _ => Some(None),
                 };
-                let contract_pattern = if impl_def.contract.table_id() == 4 {
-                    let Some(signature) = crate::type_specs::type_spec_signature(
-                        mod_idx,
-                        impl_def.contract,
-                        &self.modules,
-                    ) else {
-                        continue;
-                    };
-                    Some((mod_idx, signature))
-                } else {
-                    None
+                let (Some(target_pattern), Some(contract_pattern)) = (
+                    pattern(impl_def.type_token, NominalSpace::Type),
+                    pattern(impl_def.contract, NominalSpace::Contract),
+                ) else {
+                    continue;
                 };
 
                 // Find the methods explicitly owned by this ImplDef. Ownership is
@@ -128,7 +116,7 @@ impl Domain {
                         target_pattern.clone(),
                         contract_pattern.clone(),
                         table.equality == Some(contract_key)
-                            && self.is_equality_of(mod_idx, type_key, contract_pattern.as_ref()),
+                            && self.is_equality_of(type_key, contract_pattern.as_ref()),
                         target,
                     );
                 }
@@ -152,13 +140,8 @@ impl Domain {
     }
 
     /// Whether `Eq<X>` is implemented for the type X itself.
-    fn is_equality_of(
-        &self,
-        mod_idx: usize,
-        type_key: u32,
-        contract: Option<&(usize, TypeSignature)>,
-    ) -> bool {
-        let Some((_, TypeSignature::Generic { args, .. })) = contract else {
+    fn is_equality_of(&self, type_key: u32, contract: Option<&FullType>) -> bool {
+        let Some(FullType::Contract { args, .. }) = contract else {
             return false;
         };
         let runtime_type = |name: &str| {
@@ -167,16 +150,17 @@ impl Domain {
             types.position(|row| read_string(&module.string_heap, row.name).unwrap_or("") == name)
         };
         let key = match &args[..] {
-            [TypeSignature::Named(token)] => Some(self.resolve_type_key(mod_idx, *token)),
             [
-                TypeSignature::Generic {
-                    namespace, name, ..
+                FullType::Named {
+                    module_idx,
+                    type_def_idx,
+                    ..
                 },
-            ] => crate::type_specs::type_key_of(mod_idx, namespace, name, &self.modules),
-            [TypeSignature::Int] => runtime_type("Int").map(|row| row as u32),
-            [TypeSignature::Float] => runtime_type("Float").map(|row| row as u32),
-            [TypeSignature::Bool] => runtime_type("Bool").map(|row| row as u32),
-            [TypeSignature::String] => runtime_type("String").map(|row| row as u32),
+            ] => Some(((*module_idx as u32) << 16) | *type_def_idx as u32),
+            [FullType::Int] => runtime_type("Int").map(|row| row as u32),
+            [FullType::Float] => runtime_type("Float").map(|row| row as u32),
+            [FullType::Bool] => runtime_type("Bool").map(|row| row as u32),
+            [FullType::String] => runtime_type("String").map(|row| row as u32),
             _ => None,
         };
         key == Some(type_key)

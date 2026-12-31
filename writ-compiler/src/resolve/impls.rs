@@ -71,12 +71,9 @@ pub fn hooks_of_entity(entity: &AstEntityDecl) -> Option<AstImplDecl> {
     });
     let members: Vec<_> = hooks.map(AstImplMember::Fn).collect();
     (!members.is_empty()).then(|| AstImplDecl {
-        generics: vec![],
+        generics: entity.generics.clone(),
         contract: None,
-        target: AstType::Named {
-            name: entity.name.clone(),
-            span: entity.name_span,
-        },
+        target: AstType::with_parameters(&entity.name, entity.name_span, &entity.generics),
         members,
         span: entity.name_span,
     })
@@ -109,20 +106,7 @@ pub fn hooks_of_class(class: &AstClassDecl) -> Option<AstImplDecl> {
     });
     let members: Vec<_> = hooks.map(AstImplMember::Fn).collect();
     let span = class.name_span;
-    let name = class.name.clone();
-    let target = if class.generics.is_empty() {
-        AstType::Named { name, span }
-    } else {
-        let args = class.generics.iter().map(|generic| AstType::Named {
-            name: generic.name.clone(),
-            span: generic.name_span,
-        });
-        AstType::Generic {
-            name,
-            args: args.collect(),
-            span,
-        }
-    };
+    let target = AstType::with_parameters(&class.name, span, &class.generics);
     (!members.is_empty()).then(|| AstImplDecl {
         generics: class.generics.clone(),
         contract: None,

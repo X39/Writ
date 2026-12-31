@@ -299,6 +299,7 @@ pub struct AstEntityDecl {
     pub vis: Option<AstVisibility>,
     pub name: String,
     pub name_span: SimpleSpan,
+    pub generics: Vec<AstGenericParam>,
     /// Entity properties (regular typed fields).
     pub properties: Vec<AstStructField>,
     /// Component slot descriptors (host-managed).

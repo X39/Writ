@@ -187,6 +187,16 @@ fn array_default_kind(emitter: &BodyEmitter<'_>, array_ty: Ty) -> ArrayDefaultKi
     }
 }
 
+/// The token of a type with its type arguments.
+pub(super) fn full_type_token(emitter: &BodyEmitter<'_>, ty: Ty, def_id: DefId) -> u32 {
+    let builder = &emitter.builder;
+    builder
+        .type_spec_token_for_encoded_ty(ty, emitter.interner)
+        .or_else(|| builder.token_for_def(def_id))
+        .map(|token| token.0)
+        .unwrap_or(0)
+}
+
 /// Emit a struct or entity construction sequence.
 ///
 /// The type checker normalizes `fields` to exactly one value per declared field
@@ -217,14 +227,7 @@ pub(super) fn emit_new(
 
     match emitter.interner.kind(resolved_ty) {
         TyKind::Entity(_) => {
-            // EntityRegistry and lifecycle hooks store current-module TypeDef
-            // rows. Keep SPAWN_ENTITY nominal until those paths carry an
-            // explicit specialization descriptor of their own.
-            let type_idx = emitter
-                .builder
-                .token_for_def(target_def_id)
-                .map(|token| token.0)
-                .unwrap_or(0);
+            let type_idx = full_type_token(emitter, resolved_ty, target_def_id);
             // EMIT-11: Entity construction sequence per spec §2.16.7
             let r_entity = emitter.alloc_reg(ty);
             emitter.emit(Instruction::SpawnEntity {
@@ -237,12 +240,7 @@ pub(super) fn emit_new(
             r_entity
         }
         _ => {
-            let type_idx = emitter
-                .builder
-                .type_spec_token_for_encoded_ty(resolved_ty, emitter.interner)
-                .or_else(|| emitter.builder.token_for_def(target_def_id))
-                .map(|token| token.0)
-                .unwrap_or(0);
+            let type_idx = full_type_token(emitter, resolved_ty, target_def_id);
             // EMIT-10: Struct construction
             let r_obj = emitter.alloc_reg(ty);
             emitter.emit(Instruction::New {

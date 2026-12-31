@@ -175,13 +175,14 @@ fn collect_items(
 
             AstDecl::Entity(e) => {
                 let vis = ast_vis_to_def_vis(e.vis.as_ref());
+                let generics = e.generics.iter().map(|g| g.name.clone()).collect();
                 try_insert(
                     &e.name,
                     e.name_span,
                     e.span,
                     DefKind::Entity,
                     vis,
-                    Vec::new(),
+                    generics,
                     ctx,
                     def_map,
                     diags,

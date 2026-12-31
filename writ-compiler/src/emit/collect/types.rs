@@ -98,6 +98,7 @@ pub(super) fn collect_entity(
                 encode_type_from_ast(&prop.ty, interner, &entry.generics, names, builder);
             builder.add_fielddef(handle, &prop.name, type_blob, flags);
         }
+        emit_generics_for_typedef(def_id, &entry.generics, handle, builder);
     }
 }
 

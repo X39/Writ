@@ -785,6 +785,23 @@ pub fn inject_library_sigs(
                 | TyKind::Enum(def_id) => *def_id,
                 _ => continue,
             };
+            // What an entity with type parameters declares itself is for all of them.
+            let entry = def_map.get_entry(type_def_id);
+            let own_generics = match matches!(interner.kind(target_ty), TyKind::Entity(_)) {
+                true if target.table_id() == 2 => entry.generics.len() as u32,
+                _ => 0,
+            };
+            let target_ty = match own_generics {
+                0 => target_ty,
+                count => {
+                    let (namespace, name) = (entry.namespace.clone(), entry.name.clone());
+                    let params = 0..count;
+                    let args = params
+                        .map(|at| interner.intern(TyKind::GenericParam(at)))
+                        .collect();
+                    interner.generic_instance(target_ty, namespace, name, args)
+                }
+            };
 
             let contract_ty = (!contract.is_null())
                 .then(|| {
@@ -806,7 +823,8 @@ pub fn inject_library_sigs(
                 continue;
             }
             let impl_generic_count =
-                impl_generic_param_count(module, [target, contract], &owned_methods);
+                impl_generic_param_count(module, [target, contract], &owned_methods)
+                    .max(own_generics);
 
             // Create a synthetic DefId for this impl block by allocating a DefEntry
             let impl_entry_def_id = {

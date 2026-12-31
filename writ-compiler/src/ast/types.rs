@@ -32,3 +32,23 @@ pub enum AstType {
     /// Void type
     Void { span: SimpleSpan },
 }
+
+impl AstType {
+    /// A declared type inside of its own declaration, such as `Spawner<T>`.
+    pub fn with_parameters(
+        name: &str,
+        span: SimpleSpan,
+        generics: &[super::decl::AstGenericParam],
+    ) -> Self {
+        let name = name.to_string();
+        if generics.is_empty() {
+            return Self::Named { name, span };
+        }
+        let args = generics.iter().map(|generic| Self::Named {
+            name: generic.name.clone(),
+            span: generic.name_span,
+        });
+        let args = args.collect();
+        Self::Generic { name, args, span }
+    }
+}

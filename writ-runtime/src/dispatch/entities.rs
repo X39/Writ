@@ -1,9 +1,12 @@
 use crate::entity::{ComponentType, ComponentValues, EntityState, EntityType};
 use crate::frame::CallFrame;
+use crate::full_type::FullType;
 use crate::heap::HeapObject;
 use crate::host::{HostRequest, HostResponse, RequestId};
 use crate::loader::LoadedModule;
-use crate::type_specs::{is_any_entity, is_entity_type, resolve_type_location};
+use crate::type_specs::{
+    NominalSpace, is_any_entity, is_entity_type, is_full, resolve_type_location,
+};
 use crate::value::{EntityId, HeapRef, Value};
 use writ_module::heap::{read_blob, read_string};
 use writ_module::instruction::ArrayDefaultKind;
@@ -88,6 +91,11 @@ pub(crate) fn type_of_answer(
         HostResponse::EntityType(None) => Ok(None),
         HostResponse::EntityType(Some(found)) if is_any_entity(&found, modules) => Ok(None),
         HostResponse::EntityType(Some(found)) if is_entity_type(&found, modules) => {
+            if !is_full(&found, modules) {
+                return Err(format!(
+                    "the host gives entity {index}:{generation} a type without the right type arguments: {found:?}"
+                ));
+            }
             // Asked only about an entity whose fields the runtime does not have.
             field_defaults(&found, modules)?;
             Ok(Some(found))
@@ -451,12 +459,19 @@ fn resolve_entity_type(
     ctx: &ExecContext<'_>,
     type_idx: u32,
 ) -> Result<(EntityType, usize), String> {
-    let (module_idx, type_def_idx) = crate::type_specs::resolve_type_location(
-        ctx.current_module_idx,
-        writ_module::MetadataToken(type_idx),
-        ctx.modules,
-    )
-    .ok_or_else(|| format!("type token 0x{type_idx:08x} did not resolve to a TypeDef"))?;
+    let token = MetadataToken(type_idx);
+    let of = ctx.current_module_idx;
+    let full = FullType::of_token(token, of, NominalSpace::Type, ctx.modules);
+    let Some(FullType::Named {
+        module_idx,
+        type_def_idx,
+        args,
+    }) = full
+    else {
+        return Err(format!(
+            "type token 0x{type_idx:08x} did not resolve to a TypeDef"
+        ));
+    };
     let module = &ctx.modules[module_idx].module;
     let type_def = module
         .type_defs
@@ -468,10 +483,14 @@ fn resolve_entity_type(
             type_def_idx + 1
         ));
     }
-    Ok((
-        EntityType::new(module_idx, type_def_idx),
-        helpers::get_type_field_count(module, type_def_idx)?,
-    ))
+    let entity_type = EntityType::new(module_idx, type_def_idx).with_args(args);
+    if !is_full(&entity_type, ctx.modules) {
+        return Err(format!(
+            "the entity type 0x{type_idx:08x} has not the right type arguments"
+        ));
+    }
+    let field_count = helpers::get_type_field_count(module, type_def_idx)?;
+    Ok((entity_type, field_count))
 }
 
 pub(super) fn exec_get_component(

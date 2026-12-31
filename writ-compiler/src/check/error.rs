@@ -145,6 +145,14 @@ pub enum TypeError {
         span: SimpleSpan,
         file: FileId,
     },
+    /// An entity can only be made or found by its full type.
+    EntityTypeNotFull {
+        found: String,
+        /// How many type arguments it needs and has, if that is the problem.
+        counts: Option<(usize, usize)>,
+        span: SimpleSpan,
+        file: FileId,
+    },
     /// An entity is indexed with something that is no component type.
     ComponentExpected {
         found: Option<String>,
@@ -529,6 +537,27 @@ impl From<TypeError> for Diagnostic {
             .with_primary(file, duplicate_span, "duplicate initializer")
             .with_secondary(file, first_span, "first initialized here")
             .build(),
+            TypeError::EntityTypeNotFull {
+                found,
+                counts,
+                span,
+                file,
+            } => {
+                let (message, help) = match counts {
+                    Some((needed, given)) => (
+                        format!("`{found}` has {given} type arguments, but needs {needed}"),
+                        "the type arguments belong to the type of the entity, as in `Spawner<Wolf>`",
+                    ),
+                    None => (
+                        format!("`{found}` contains a type parameter, so the host could not be told the type of the entity"),
+                        "make or find the entity where its full type is known, and give it to this code",
+                    ),
+                };
+                Diagnostic::error(code::E0135, message)
+                    .with_primary(file, span, "the full type is needed here")
+                    .with_help(help)
+                    .build()
+            }
             TypeError::ComponentExpected { found, span, file } => {
                 let message = match found {
                     Some(found) => format!("there is no component type `{found}`"),

@@ -1,10 +1,12 @@
+use crate::entity::EntityType;
 use crate::frame::Ending;
+use crate::full_type::FullType;
 use crate::heap::HeapObject;
 use crate::host::RequestId;
-use crate::type_specs::entity_type_key;
+use crate::type_specs::{NominalSpace, entity_type_key};
 use crate::value::Value;
 
-use super::entities::{entity_type, or_end};
+use super::entities::entity_type;
 use super::unwind::{self, Step, Surroundings};
 use super::{DispatchTarget, ExecContext, ExecutionResult, IntrinsicId, helpers, intrinsics};
 
@@ -108,71 +110,42 @@ pub(super) fn exec_call_virt(
 
     let contract_token = writ_module::MetadataToken(contract_idx);
     let contract_type = if contract_token.table_id() == 4 {
-        let Some(signature) = crate::type_specs::type_spec_signature(
-            ctx.current_module_idx,
-            contract_token,
-            ctx.modules,
-        ) else {
+        let of = ctx.current_module_idx;
+        let found = FullType::of_token(contract_token, of, NominalSpace::Contract, ctx.modules);
+        if found.is_none() {
             return ExecutionResult::Crash(format!(
                 "CALL_VIRT: malformed contract TypeSpec token 0x{contract_idx:08x}"
             ));
-        };
-        Some((ctx.current_module_idx, signature))
+        }
+        found
     } else {
         None
     };
 
     // `Eq` of a type that the code names has an implementation. Without a name, or where a
     // type parameter stands for the type, the value has to be asked.
-    let is_open = contract_type
-        .as_ref()
-        .is_none_or(|(_, contract)| crate::type_specs::has_type_parameter(contract));
+    let is_open = contract_type.as_ref().is_none_or(FullType::is_open);
     if argc == 2 && is_open && ctx.dispatch_table.equality == Some(contract_key) {
         return exec_equality(ctx, r_dst, r_base);
     }
 
     // Determine type_key from the object value's runtime type
-    let of_entity = match obj_val {
-        Value::Entity(entity) => {
-            let entity_type = or_end!(entity_type(ctx, entity));
-            entity_type.as_ref().map(entity_type_key)
-        }
-        _ => None,
+    let (type_key, target_type) = match runtime_type(ctx, obj_val) {
+        Ok(found) => found,
+        Err(end) => return end,
     };
-    let type_key =
-        of_entity.unwrap_or_else(|| resolve_runtime_type_key(obj_val, ctx.heap, ctx.modules));
     if type_key == u32::MAX {
         return ExecutionResult::Crash(
             "CALL_VIRT: receiver has no resolvable runtime type".to_string(),
         );
     }
 
-    let target_type = match resolve_runtime_type_spec(obj_val, ctx.heap) {
-        Some((module_idx, token)) => {
-            let Some(signature) =
-                crate::type_specs::type_spec_signature(module_idx, token, ctx.modules)
-            else {
-                return ExecutionResult::Crash(format!(
-                    "CALL_VIRT: malformed receiver TypeSpec token 0x{:08x}",
-                    token.0
-                ));
-            };
-            Some((module_idx, signature))
-        }
-        None => None,
-    };
-
     let resolved_target = match ctx.dispatch_table.resolve_pattern(
         type_key,
-        target_type
-            .as_ref()
-            .map(|(module_idx, signature)| (*module_idx, signature)),
+        target_type.as_ref(),
         contract_key,
-        contract_type
-            .as_ref()
-            .map(|(module_idx, signature)| (*module_idx, signature)),
+        contract_type.as_ref(),
         slot,
-        ctx.modules,
     ) {
         Ok(target) => target.copied(),
         Err(count) => {
@@ -188,6 +161,41 @@ pub(super) fn exec_call_virt(
         ));
     };
     call_target(ctx, target, r_dst, r_obj, r_base, argc)
+}
+
+/// The key of the type of a value, and the type itself if it has type arguments.
+fn runtime_type(
+    ctx: &mut ExecContext<'_>,
+    value: Value,
+) -> Result<(u32, Option<FullType>), ExecutionResult> {
+    if let Value::Entity(entity) = value
+        && let Some(found) = entity_type(ctx, entity)?
+    {
+        let key = entity_type_key(&found);
+        let EntityType {
+            module_idx,
+            type_def_idx,
+            args,
+        } = found;
+        let full = FullType::Named {
+            module_idx,
+            type_def_idx,
+            args,
+        };
+        let has_args = !matches!(&full, FullType::Named { args, .. } if args.is_empty());
+        return Ok((key, has_args.then_some(full)));
+    }
+    let key = resolve_runtime_type_key(value, ctx.heap, ctx.modules);
+    let Some((module_idx, token)) = resolve_runtime_type_spec(value, ctx.heap) else {
+        return Ok((key, None));
+    };
+    match FullType::of_token(token, module_idx, NominalSpace::Type, ctx.modules) {
+        Some(full) => Ok((key, Some(full))),
+        None => Err(ExecutionResult::Crash(format!(
+            "CALL_VIRT: malformed receiver TypeSpec token 0x{:08x}",
+            token.0
+        ))),
+    }
 }
 
 /// Call what an implementation provides. The receiver is the first argument.
@@ -266,32 +274,27 @@ fn exec_equality(ctx: &mut ExecContext<'_>, r_dst: u16, r_base: u16) -> Executio
         },
         value => value,
     });
-    let mut keys = [u32::MAX; 2];
-    for (key, value) in keys.iter_mut().zip(values) {
-        *key = match value {
+    let mut types = [(u32::MAX, None), (u32::MAX, None)];
+    for (found, value) in types.iter_mut().zip(values) {
+        *found = match (runtime_type(ctx, value), value) {
+            (Ok(found), _) => found,
             // One that is gone is still the same as itself.
-            Value::Entity(entity) => match entity_type(ctx, entity) {
-                Ok(found) => found.as_ref().map_or(u32::MAX, entity_type_key),
-                Err(ExecutionResult::Crash(_)) => u32::MAX,
-                Err(end) => return end,
-            },
-            value => resolve_runtime_type_key(value, ctx.heap, ctx.modules),
+            (Err(ExecutionResult::Crash(_)), Value::Entity(_)) => (u32::MAX, None),
+            (Err(end), _) => return end,
         };
     }
     let mut own = None;
-    if keys[0] == keys[1] && keys[0] != u32::MAX {
-        let spec = resolve_runtime_type_spec(values[0], ctx.heap);
-        let spec = spec.and_then(|(module_idx, token)| {
-            let signature = crate::type_specs::type_spec_signature(module_idx, token, ctx.modules);
-            Some((module_idx, signature?))
-        });
-        let spec = spec.as_ref().map(|(module_idx, spec)| (*module_idx, spec));
-        own = match ctx.dispatch_table.own_equality(keys[0], spec, ctx.modules) {
+    let [(key, full), (other_key, other_full)] = &types;
+    // `==` of `Crate<T>` is for two of the same type.
+    let is_same =
+        key == other_key && (full == other_full || !matches!(values[0], Value::Entity(_)));
+    if is_same && *key != u32::MAX {
+        own = match ctx.dispatch_table.own_equality(*key, full.as_ref()) {
             Ok(own) => own.copied(),
             Err(count) => {
                 return ExecutionResult::Crash(format!(
                     "CALL_VIRT: {count} implementations of == for type_key=0x{:08x}",
-                    keys[0]
+                    key
                 ));
             }
         };

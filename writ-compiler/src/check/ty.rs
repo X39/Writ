@@ -240,6 +240,22 @@ impl TyInterner {
             _ => None,
         }
     }
+    /// Whether a type parameter is anywhere in the type.
+    pub fn has_type_parameter(&self, ty: Ty) -> bool {
+        let has = |ty: &Ty| self.has_type_parameter(*ty);
+        match self.full_kind(ty) {
+            TyKind::GenericParam(_) => true,
+            TyKind::GenericInstance { args, .. } => args.iter().any(has),
+            TyKind::Array(inner)
+            | TyKind::Option(inner)
+            | TyKind::TaskHandle(inner)
+            | TyKind::ReflectionType(inner) => has(inner),
+            TyKind::Result(ok, err) => has(ok) || has(err),
+            TyKind::Func { params, ret } => params.iter().any(has) || has(ret),
+            _ => false,
+        }
+    }
+
     pub fn reflection_type(&mut self, inner: Ty) -> Ty {
         self.intern(TyKind::ReflectionType(inner))
     }

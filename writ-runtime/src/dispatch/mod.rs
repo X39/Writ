@@ -1,10 +1,10 @@
 pub(crate) use entities::type_of_answer;
 use rustc_hash::FxHashMap;
 use writ_module::Instruction;
-use writ_module::signature::TypeSignature;
 
 use crate::entity::{EntityRegistry, EntityState};
 use crate::frame::{CallFrame, RegisterPool};
+use crate::full_type::{FullType, matches_implementation};
 use crate::gc::GcHeap;
 use crate::host::{DebugAction, LogLevel, RuntimeHost};
 use crate::loader::LoadedModule;
@@ -160,8 +160,8 @@ struct DispatchPatternEntry {
     type_key: u32,
     contract_key: u32,
     slot: u16,
-    target_pattern: Option<(usize, TypeSignature)>,
-    contract_pattern: Option<(usize, TypeSignature)>,
+    target_pattern: Option<FullType>,
+    contract_pattern: Option<FullType>,
     /// Whether this is `==` between two values of the type.
     own_equality: bool,
     target: DispatchTarget,
@@ -188,8 +188,8 @@ impl DispatchTable {
         type_key: u32,
         contract_key: u32,
         slot: u16,
-        target_pattern: Option<(usize, TypeSignature)>,
-        contract_pattern: Option<(usize, TypeSignature)>,
+        target_pattern: Option<FullType>,
+        contract_pattern: Option<FullType>,
         own_equality: bool,
         target: DispatchTarget,
     ) {
@@ -239,28 +239,18 @@ impl DispatchTable {
     pub(crate) fn own_equality(
         &self,
         type_key: u32,
-        target_type: Option<(usize, &TypeSignature)>,
-        modules: &[LoadedModule],
+        target_type: Option<&FullType>,
     ) -> Result<Option<&DispatchTarget>, usize> {
-        let found: Vec<_> = self
-            .patterns
-            .iter()
-            .filter(|entry| entry.own_equality && entry.type_key == type_key)
-            .filter(|entry| {
-                // An enum does not carry the types it was made with.
-                let (Some((module, pattern)), Some(actual)) = (&entry.target_pattern, target_type)
-                else {
-                    return true;
-                };
-                crate::type_specs::matches_impl_specialization(
-                    Some((*module, pattern)),
-                    Some(actual),
-                    None,
-                    None,
-                    modules,
-                )
-            })
-            .collect();
+        let of_type = self.patterns.iter();
+        let of_type = of_type.filter(|entry| entry.own_equality && entry.type_key == type_key);
+        // An enum does not carry the types it was made with.
+        let fits = |entry: &&DispatchPatternEntry| match (&entry.target_pattern, target_type) {
+            (Some(pattern), Some(_)) => {
+                matches_implementation(Some(pattern), target_type, None, None)
+            }
+            _ => true,
+        };
+        let found: Vec<_> = of_type.filter(fits).collect();
         match found[..] {
             [] => Ok(None),
             [entry] => Ok(Some(&entry.target)),
@@ -271,11 +261,10 @@ impl DispatchTable {
     pub(crate) fn resolve_pattern(
         &self,
         type_key: u32,
-        target_type: Option<(usize, &TypeSignature)>,
+        target_type: Option<&FullType>,
         contract_key: u32,
-        contract_type: Option<(usize, &TypeSignature)>,
+        contract_type: Option<&FullType>,
         slot: u16,
-        modules: &[LoadedModule],
     ) -> Result<Option<&DispatchTarget>, usize> {
         if type_key == u32::MAX || contract_key == u32::MAX {
             return Ok(None);
@@ -284,18 +273,11 @@ impl DispatchTable {
             entry.type_key == type_key
                 && entry.contract_key == contract_key
                 && entry.slot == slot
-                && crate::type_specs::matches_impl_specialization(
-                    entry
-                        .target_pattern
-                        .as_ref()
-                        .map(|(module, signature)| (*module, signature)),
+                && matches_implementation(
+                    entry.target_pattern.as_ref(),
                     target_type,
-                    entry
-                        .contract_pattern
-                        .as_ref()
-                        .map(|(module, signature)| (*module, signature)),
+                    entry.contract_pattern.as_ref(),
                     contract_type,
-                    modules,
                 )
         });
         let Some(first) = matches.next() else {

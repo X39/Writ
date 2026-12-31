@@ -424,6 +424,8 @@ pub struct EntityDecl<'src> {
     pub vis: Option<Visibility>,
     /// Entity name.
     pub name: Spanned<&'src str>,
+    /// Optional generic parameters.
+    pub generics: Option<Vec<Spanned<GenericParam<'src>>>>,
     /// Entity members.
     pub members: Vec<Spanned<EntityMember<'src>>>,
 }

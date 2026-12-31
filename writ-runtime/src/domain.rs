@@ -14,7 +14,9 @@ use writ_module::token::MetadataToken;
 
 use crate::entity::{ComponentType, EntityType};
 use crate::error::RuntimeError;
+use crate::full_type::FullType;
 use crate::loader::LoadedModule;
+use crate::type_specs::NominalSpace;
 
 // ──── Resolution result types ─────────────────────────────────────────
 
@@ -224,29 +226,32 @@ impl Domain {
         Ok(())
     }
 
-    /// The entity type with this name, such as `npc::Guard`. A later module goes first, so
-    /// the one of the program before one of a library.
+    /// The entity type with this name, such as `npc::Guard` or `Spawner<npc::Wolf>`. A
+    /// later module goes first, so the one of the program before one of a library.
     pub fn find_entity_type(&self, name: &str) -> Option<EntityType> {
-        let modules = self.modules.iter().enumerate().rev();
-        for (module_idx, module) in modules {
-            for type_def_idx in 0..module.module.type_defs.len() {
-                let entity_type = EntityType::new(module_idx, type_def_idx);
-                if self.is_entity_type(&entity_type)
-                    && self.entity_type_name(&entity_type).as_deref() == Some(name)
-                {
-                    return Some(entity_type);
-                }
-            }
-        }
-        None
+        let FullType::Named {
+            module_idx,
+            type_def_idx,
+            args,
+        } = self.find_type(name)?
+        else {
+            return None;
+        };
+        let found = EntityType::new(module_idx, type_def_idx).with_args(args);
+        self.is_entity_type(&found).then_some(found)
     }
 
-    /// The name of an entity type with its namespace, such as `npc::Guard`.
+    /// The name of an entity type with its namespace and its type arguments, such as
+    /// `npc::Guard` or `Spawner<npc::Wolf>`.
     pub fn entity_type_name(&self, entity_type: &EntityType) -> Option<String> {
-        self.type_name_at(entity_type.module_idx, entity_type.type_def_idx)
+        self.type_name(&FullType::Named {
+            module_idx: entity_type.module_idx,
+            type_def_idx: entity_type.type_def_idx,
+            args: entity_type.args.clone(),
+        })
     }
 
-    fn type_name_at(&self, module_idx: usize, type_def_idx: usize) -> Option<String> {
+    pub(crate) fn type_name_at(&self, module_idx: usize, type_def_idx: usize) -> Option<String> {
         let module = &self.modules.get(module_idx)?.module;
         let type_def = module.type_defs.get(type_def_idx)?;
         let read = |offset| writ_module::heap::read_string(&module.string_heap, offset).ok();
@@ -453,14 +458,11 @@ impl Domain {
                         field_idx + 1
                     ))
                 })?;
-                if crate::type_specs::type_signatures_equal(
-                    &reference_signature,
-                    src_idx,
-                    &definition_signature,
-                    target_mod_idx,
-                    crate::type_specs::NominalSpace::Any,
-                    &self.modules,
-                ) {
+                let of = |signature: &TypeSignature, module| {
+                    FullType::of_signature(signature, module, NominalSpace::Any, &self.modules)
+                };
+                let reference = of(&reference_signature, src_idx);
+                if reference.is_some() && reference == of(&definition_signature, target_mod_idx) {
                     candidates.push((field_idx, field_offset));
                 }
             }
@@ -686,6 +688,42 @@ impl Domain {
                 base_module_idx,
                 base_type_idx,
             } => {
+                let of = |signature: &TypeSignature, module| {
+                    FullType::of_signature(signature, module, NominalSpace::Type, &self.modules)
+                };
+                let Some(actual) = of(signature, *source_module_idx) else {
+                    return Err(RuntimeError::ExecutionError(format!(
+                        "unresolved method reference: '{method_name}'"
+                    )));
+                };
+                // What the type declares itself is for all type arguments.
+                if let FullType::Named {
+                    module_idx,
+                    type_def_idx,
+                    args,
+                } = &actual
+                {
+                    let args = 0..args.len() as u16;
+                    let pattern = FullType::Named {
+                        module_idx: *module_idx,
+                        type_def_idx: *type_def_idx,
+                        args: args.map(FullType::Parameter).collect(),
+                    };
+                    let module = &self.modules[*base_module_idx].module;
+                    self.append_method_candidates(
+                        *base_module_idx,
+                        module.type_method_indices(*base_type_idx),
+                        true,
+                        0,
+                        Some(&pattern),
+                        Some(&actual),
+                        reference_module_idx,
+                        method_name,
+                        reference_signature,
+                        reference_has_receiver,
+                        &mut candidates,
+                    );
+                }
                 for (impl_module_idx, loaded) in self.modules.iter().enumerate() {
                     for (impl_idx, implementation) in loaded.module.impl_defs.iter().enumerate() {
                         if implementation.type_token.table_id() != 4
@@ -704,22 +742,16 @@ impl Domain {
                         ) else {
                             continue;
                         };
-                        if !crate::type_specs::matches_impl_specialization(
-                            Some((impl_module_idx, &target_signature)),
-                            Some((*source_module_idx, signature)),
-                            None,
-                            None,
-                            &self.modules,
-                        ) {
+                        let Some(pattern) = of(&target_signature, impl_module_idx) else {
                             continue;
-                        }
+                        };
                         self.append_method_candidates(
                             impl_module_idx,
                             loaded.module.impl_method_indices(impl_idx),
                             implementation.contract.is_null(),
                             type_signature_specificity(&target_signature),
-                            Some((impl_module_idx, &target_signature)),
-                            Some((*source_module_idx, signature)),
+                            Some(&pattern),
+                            Some(&actual),
                             reference_module_idx,
                             method_name,
                             reference_signature,
@@ -761,8 +793,8 @@ impl Domain {
         method_indices: Vec<usize>,
         inherent: bool,
         specificity: usize,
-        pattern_parent: Option<(usize, &TypeSignature)>,
-        actual_parent: Option<(usize, &TypeSignature)>,
+        pattern_parent: Option<&FullType>,
+        actual_parent: Option<&FullType>,
         reference_module_idx: usize,
         method_name: &str,
         reference_signature: &(Vec<TypeSignature>, TypeSignature),
@@ -800,8 +832,8 @@ impl Domain {
 
     fn method_signature_matches(
         &self,
-        pattern_parent: Option<(usize, &TypeSignature)>,
-        actual_parent: Option<(usize, &TypeSignature)>,
+        pattern_parent: Option<&FullType>,
+        actual_parent: Option<&FullType>,
         reference_module_idx: usize,
         reference: &(Vec<TypeSignature>, TypeSignature),
         definition_module_idx: usize,

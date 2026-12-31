@@ -10,6 +10,7 @@ use crate::check::ir::TypedExpr;
 use crate::check::ty::TyKind;
 
 use super::super::BodyEmitter;
+use super::construction::full_type_token;
 use super::{emit_expr, extract_type_def_id};
 
 /// Check if a Call expression is a built-in Option/Result/Array/constructor method.
@@ -286,8 +287,7 @@ pub(super) fn try_emit_builtin_method(
                             // Entity.getOrCreate<T>() → GET_OR_CREATE { r_dst, type_idx }
                             // The call's return type (ty) is the specific entity type.
                             let type_idx = extract_type_def_id(emitter, ty)
-                                .and_then(|def_id| emitter.builder.token_for_def(def_id))
-                                .map(|t| t.0)
+                                .map(|def_id| full_type_token(emitter, ty, def_id))
                                 .unwrap_or(0);
                             let r_dst = emitter.alloc_reg(ty);
                             emitter.emit(Instruction::GetOrCreate { r_dst, type_idx });
@@ -301,8 +301,7 @@ pub(super) fn try_emit_builtin_method(
                                 _ => ty,
                             };
                             let type_idx = extract_type_def_id(emitter, of)
-                                .and_then(|def_id| emitter.builder.token_for_def(def_id))
-                                .map(|t| t.0)
+                                .map(|def_id| full_type_token(emitter, of, def_id))
                                 .unwrap_or_else(|| {
                                     emitter.builder.type_ref_token_by_name("Entity")
                                 });

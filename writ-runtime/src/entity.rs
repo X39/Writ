@@ -7,6 +7,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::error::RuntimeError;
+use crate::full_type::FullType;
 use crate::value::{EntityId, HeapRef, Value};
 
 /// Where in its life an entity is that the runtime keeps something about.
@@ -23,12 +24,14 @@ pub enum EntityState {
 /// of this module it is.
 ///
 /// `Domain::entity_type_name` and `Domain::find_entity_type` translate it, since the
-/// numbers are only good for the program that is loaded now.
+/// numbers are only good for the program that is loaded now. The type arguments belong to
+/// the type: `Spawner<Wolf>` and `Spawner<Deer>` are different ones.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct EntityType {
     pub module_idx: usize,
     pub type_def_idx: usize,
+    pub args: Vec<FullType>,
 }
 
 impl EntityType {
@@ -36,7 +39,13 @@ impl EntityType {
         Self {
             module_idx,
             type_def_idx,
+            args: vec![],
         }
+    }
+
+    pub fn with_args(mut self, args: Vec<FullType>) -> Self {
+        self.args = args;
+        self
     }
 }
 

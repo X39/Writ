@@ -5,7 +5,7 @@ use chumsky::span::SimpleSpan;
 use super::super::env::{ComponentSig, FieldSig, LocalEnv};
 use super::super::error::TypeError;
 use super::super::ir::{TypedDecl, TypedExpr};
-use super::super::ty::TyKind;
+use super::super::ty::{Ty, TyKind};
 use super::CheckCtx;
 use super::check_expr;
 use crate::ast::expr::{AstExpr, AstNewField};
@@ -50,6 +50,12 @@ pub(super) fn check_new_construction(
             (did, fields)
         }
         TyKind::Entity(did) => {
+            if !is_full_entity_type(ctx, resolved_ty, did, span) {
+                return TypedExpr::Error {
+                    ty: ctx.interner.error(),
+                    span,
+                };
+            }
             let fields = ctx
                 .type_env
                 .entity_fields
@@ -196,6 +202,30 @@ pub(super) fn check_new_construction(
         target_def_id: def_id,
         fields: typed_fields,
     }
+}
+
+/// The host has to be told the type of an entity, so code cannot use its own type
+/// parameters in it.
+pub(super) fn is_full_entity_type(
+    ctx: &mut CheckCtx,
+    ty: Ty,
+    def_id: DefId,
+    span: SimpleSpan,
+) -> bool {
+    let args = ctx.interner.generic_args(ty).unwrap_or_default();
+    let given = args.len();
+    let is_open = args.iter().any(|&arg| ctx.interner.has_type_parameter(arg));
+    let needed = ctx.def_map.get_entry(def_id).generics.len();
+    if needed == given && !is_open {
+        return true;
+    }
+    ctx.emit_error(TypeError::EntityTypeNotFull {
+        found: ctx.display_ty(ty),
+        counts: (needed != given).then_some((needed, given)),
+        span,
+        file: ctx.current_file,
+    });
+    false
 }
 
 /// Check the defaults of all fields of a type.

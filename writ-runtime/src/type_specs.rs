@@ -5,9 +5,10 @@ use writ_module::MetadataToken;
 use writ_module::signature::TypeSignature;
 
 use crate::entity::EntityType;
+use crate::full_type::FullType;
 use crate::loader::LoadedModule;
 
-const MAX_RESOLUTION_DEPTH: usize = 64;
+pub(crate) const MAX_RESOLUTION_DEPTH: usize = 64;
 const INVALID_KEY: u32 = u32::MAX;
 /// Tagged domain-wide identity. TypeDef row 0 and ContractDef row 0 in the
 /// same module must remain distinct when comparing method signatures.
@@ -32,6 +33,15 @@ pub(crate) fn is_entity_type(entity_type: &EntityType, modules: &[LoadedModule])
 }
 
 /// Whether it is the type `Entity`, which every entity has.
+/// Whether the type has one type argument for each type parameter, and none is open.
+pub(crate) fn is_full(entity_type: &EntityType, modules: &[LoadedModule]) -> bool {
+    let module = &modules[entity_type.module_idx].module;
+    let owner = MetadataToken::new(2, (entity_type.type_def_idx + 1) as u32);
+    let params = module.generic_params.iter();
+    let needed = params.filter(|param| param.owner == owner).count();
+    entity_type.args.len() == needed && !entity_type.args.iter().any(FullType::is_open)
+}
+
 pub(crate) fn is_any_entity(entity_type: &EntityType, modules: &[LoadedModule]) -> bool {
     if entity_type.module_idx != 0 || !is_entity_type(entity_type, modules) {
         return false;
@@ -240,18 +250,7 @@ fn resolve_contract_location_inner(
     }
 }
 
-/// The key of a type with type parameters.
-pub(crate) fn type_key_of(
-    module_idx: usize,
-    namespace: &str,
-    name: &str,
-    modules: &[LoadedModule],
-) -> Option<u32> {
-    let (module, row) = find_type_location(module_idx, namespace, name, modules)?;
-    Some(((module as u32) << 16) | row as u32)
-}
-
-fn find_type_location(
+pub(crate) fn find_type_location(
     module_idx: usize,
     namespace: &str,
     name: &str,
@@ -277,7 +276,7 @@ fn find_type_location(
     None
 }
 
-fn find_contract_location(
+pub(crate) fn find_contract_location(
     module_idx: usize,
     namespace: &str,
     name: &str,
@@ -418,54 +417,12 @@ fn hash_nominal_key(hash: &mut u32, (kind, module_idx, row): NominalKey) {
     hash_bytes(hash, &(row as u64).to_le_bytes());
 }
 
-/// Match an ImplDef's target and contract TypeSpec patterns against the
-/// concrete receiver allocation and CALL_VIRT contract specialization.
-/// GenericParam bindings are shared across both descriptors.
-pub(crate) fn matches_impl_specialization(
-    pattern_target: Option<(usize, &TypeSignature)>,
-    actual_target: Option<(usize, &TypeSignature)>,
-    pattern_contract: Option<(usize, &TypeSignature)>,
-    actual_contract: Option<(usize, &TypeSignature)>,
-    modules: &[LoadedModule],
-) -> bool {
-    // Inside a generic function the arguments of the contract are not known.
-    let actual_contract = actual_contract.filter(|(_, contract)| !has_type_parameter(contract));
-    let mut bindings = FxHashMap::default();
-    optional_pattern_matches(
-        pattern_target,
-        actual_target,
-        NominalSpace::Type,
-        false,
-        modules,
-        &mut bindings,
-    ) && optional_pattern_matches(
-        pattern_contract,
-        actual_contract,
-        NominalSpace::Contract,
-        true,
-        modules,
-        &mut bindings,
-    )
-}
-
-pub(crate) fn has_type_parameter(signature: &TypeSignature) -> bool {
-    match signature {
-        TypeSignature::GenericParam(_) => true,
-        TypeSignature::Generic { args, .. } => args.iter().any(has_type_parameter),
-        TypeSignature::Array(element) => has_type_parameter(element),
-        TypeSignature::Function { params, ret } => {
-            params.iter().any(has_type_parameter) || has_type_parameter(ret)
-        }
-        _ => false,
-    }
-}
-
-/// Match a method definition against a MethodRef, carrying the impl target's
-/// generic bindings into the method signature comparison. Impl generics and
-/// method generics share one ordinal space in emitted method signatures.
+/// Whether a method is the one that a reference to it names. The parents are the types
+/// that have the method, if they have type arguments.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn matches_method_specialization(
-    pattern_parent: Option<(usize, &TypeSignature)>,
-    actual_parent: Option<(usize, &TypeSignature)>,
+    pattern_parent: Option<&FullType>,
+    actual_parent: Option<&FullType>,
     pattern_params: &[TypeSignature],
     pattern_ret: &TypeSignature,
     pattern_module: usize,
@@ -475,335 +432,24 @@ pub(crate) fn matches_method_specialization(
     modules: &[LoadedModule],
 ) -> bool {
     let mut bindings = FxHashMap::default();
-    optional_pattern_matches(
-        pattern_parent,
-        actual_parent,
-        NominalSpace::Type,
-        false,
-        modules,
-        &mut bindings,
-    ) && pattern_params.len() == actual_params.len()
+    let fits_parent = match (pattern_parent, actual_parent) {
+        (None, None) => true,
+        (Some(pattern), Some(actual)) => pattern.matches(actual, &mut bindings),
+        _ => false,
+    };
+    let of =
+        |signature, module| FullType::of_signature(signature, module, NominalSpace::Any, modules);
+    let mut fits = |pattern, actual| {
+        let types = of(pattern, pattern_module).zip(of(actual, actual_module));
+        types.is_some_and(|(pattern, actual)| pattern.matches(&actual, &mut bindings))
+    };
+    fits_parent
+        && pattern_params.len() == actual_params.len()
         && pattern_params
             .iter()
             .zip(actual_params)
-            .all(|(pattern, actual)| {
-                match_signature(
-                    pattern,
-                    pattern_module,
-                    actual,
-                    actual_module,
-                    NominalSpace::Any,
-                    modules,
-                    &mut bindings,
-                )
-            })
-        && match_signature(
-            pattern_ret,
-            pattern_module,
-            actual_ret,
-            actual_module,
-            NominalSpace::Any,
-            modules,
-            &mut bindings,
-        )
-}
-
-fn optional_pattern_matches(
-    pattern: Option<(usize, &TypeSignature)>,
-    actual: Option<(usize, &TypeSignature)>,
-    space: NominalSpace,
-    allow_erased_actual: bool,
-    modules: &[LoadedModule],
-    bindings: &mut FxHashMap<u16, (usize, TypeSignature)>,
-) -> bool {
-    match (pattern, actual) {
-        (None, None) => true,
-        (Some((pattern_module, pattern)), Some((actual_module, actual))) => match_signature(
-            pattern,
-            pattern_module,
-            actual,
-            actual_module,
-            space,
-            modules,
-            bindings,
-        ),
-        (Some((pattern_module, pattern)), None) if allow_erased_actual => {
-            signature_is_resolvable(pattern, pattern_module, space, modules)
-        }
-        _ => false,
-    }
-}
-
-fn signature_is_resolvable(
-    signature: &TypeSignature,
-    module_idx: usize,
-    space: NominalSpace,
-    modules: &[LoadedModule],
-) -> bool {
-    match signature {
-        TypeSignature::Void
-        | TypeSignature::Int
-        | TypeSignature::Float
-        | TypeSignature::Bool
-        | TypeSignature::String
-        | TypeSignature::Entity
-        | TypeSignature::GenericParam(_) => true,
-        TypeSignature::Named(token) => {
-            nominal_token_key(module_idx, *token, modules, space).is_some()
-        }
-        TypeSignature::Generic {
-            namespace,
-            name,
-            args,
-        } => {
-            constructor_key(module_idx, namespace, name, modules, space).is_some()
-                && args.iter().all(|argument| {
-                    signature_is_resolvable(argument, module_idx, NominalSpace::Any, modules)
-                })
-        }
-        TypeSignature::Array(element) => {
-            signature_is_resolvable(element, module_idx, NominalSpace::Any, modules)
-        }
-        TypeSignature::Function { params, ret } => {
-            params.iter().all(|parameter| {
-                signature_is_resolvable(parameter, module_idx, NominalSpace::Any, modules)
-            }) && signature_is_resolvable(ret, module_idx, NominalSpace::Any, modules)
-        }
-    }
-}
-
-fn match_signature(
-    pattern: &TypeSignature,
-    pattern_module: usize,
-    actual: &TypeSignature,
-    actual_module: usize,
-    space: NominalSpace,
-    modules: &[LoadedModule],
-    bindings: &mut FxHashMap<u16, (usize, TypeSignature)>,
-) -> bool {
-    if let TypeSignature::GenericParam(ordinal) = pattern {
-        return match bindings.get(ordinal) {
-            Some((bound_module, bound)) => signatures_equal(
-                bound,
-                *bound_module,
-                actual,
-                actual_module,
-                NominalSpace::Any,
-                modules,
-            ),
-            None => {
-                bindings.insert(*ordinal, (actual_module, actual.clone()));
-                true
-            }
-        };
-    }
-
-    match (pattern, actual) {
-        (TypeSignature::Void, TypeSignature::Void)
-        | (TypeSignature::Int, TypeSignature::Int)
-        | (TypeSignature::Float, TypeSignature::Float)
-        | (TypeSignature::Bool, TypeSignature::Bool)
-        | (TypeSignature::String, TypeSignature::String)
-        | (TypeSignature::Entity, TypeSignature::Entity) => true,
-        (TypeSignature::Named(left), TypeSignature::Named(right)) => {
-            nominal_token_key(pattern_module, *left, modules, space)
-                .zip(nominal_token_key(actual_module, *right, modules, space))
-                .is_some_and(|(left, right)| left == right)
-        }
-        (
-            TypeSignature::Generic {
-                namespace: left_namespace,
-                name: left_name,
-                args: left_args,
-            },
-            TypeSignature::Generic {
-                namespace: right_namespace,
-                name: right_name,
-                args: right_args,
-            },
-        ) => {
-            if !constructors_equal(
-                pattern_module,
-                left_namespace,
-                left_name,
-                actual_module,
-                right_namespace,
-                right_name,
-                modules,
-                space,
-            ) || left_args.len() != right_args.len()
-            {
-                return false;
-            }
-            left_args.iter().zip(right_args).all(|(left, right)| {
-                match_signature(
-                    left,
-                    pattern_module,
-                    right,
-                    actual_module,
-                    NominalSpace::Any,
-                    modules,
-                    bindings,
-                )
-            })
-        }
-        (TypeSignature::Array(left), TypeSignature::Array(right)) => match_signature(
-            left,
-            pattern_module,
-            right,
-            actual_module,
-            NominalSpace::Any,
-            modules,
-            bindings,
-        ),
-        (
-            TypeSignature::Function {
-                params: left_params,
-                ret: left_ret,
-            },
-            TypeSignature::Function {
-                params: right_params,
-                ret: right_ret,
-            },
-        ) => {
-            left_params.len() == right_params.len()
-                && left_params.iter().zip(right_params).all(|(left, right)| {
-                    match_signature(
-                        left,
-                        pattern_module,
-                        right,
-                        actual_module,
-                        NominalSpace::Any,
-                        modules,
-                        bindings,
-                    )
-                })
-                && match_signature(
-                    left_ret,
-                    pattern_module,
-                    right_ret,
-                    actual_module,
-                    NominalSpace::Any,
-                    modules,
-                    bindings,
-                )
-        }
-        _ => false,
-    }
-}
-
-fn signatures_equal(
-    left: &TypeSignature,
-    left_module: usize,
-    right: &TypeSignature,
-    right_module: usize,
-    space: NominalSpace,
-    modules: &[LoadedModule],
-) -> bool {
-    match (left, right) {
-        (TypeSignature::GenericParam(left), TypeSignature::GenericParam(right)) => {
-            // GenericParam identity is scoped to the descriptor that contains
-            // it. Imported descriptors may be copied into another module, so
-            // module identity is deliberately irrelevant here.
-            left == right
-        }
-        (TypeSignature::Void, TypeSignature::Void)
-        | (TypeSignature::Int, TypeSignature::Int)
-        | (TypeSignature::Float, TypeSignature::Float)
-        | (TypeSignature::Bool, TypeSignature::Bool)
-        | (TypeSignature::String, TypeSignature::String)
-        | (TypeSignature::Entity, TypeSignature::Entity) => true,
-        (TypeSignature::Named(left), TypeSignature::Named(right)) => {
-            nominal_token_key(left_module, *left, modules, space)
-                .zip(nominal_token_key(right_module, *right, modules, space))
-                .is_some_and(|(left, right)| left == right)
-        }
-        (
-            TypeSignature::Generic {
-                namespace: left_namespace,
-                name: left_name,
-                args: left_args,
-            },
-            TypeSignature::Generic {
-                namespace: right_namespace,
-                name: right_name,
-                args: right_args,
-            },
-        ) => {
-            constructors_equal(
-                left_module,
-                left_namespace,
-                left_name,
-                right_module,
-                right_namespace,
-                right_name,
-                modules,
-                space,
-            ) && left_args.len() == right_args.len()
-                && left_args.iter().zip(right_args).all(|(left, right)| {
-                    signatures_equal(
-                        left,
-                        left_module,
-                        right,
-                        right_module,
-                        NominalSpace::Any,
-                        modules,
-                    )
-                })
-        }
-        (TypeSignature::Array(left), TypeSignature::Array(right)) => signatures_equal(
-            left,
-            left_module,
-            right,
-            right_module,
-            NominalSpace::Any,
-            modules,
-        ),
-        (
-            TypeSignature::Function {
-                params: left_params,
-                ret: left_ret,
-            },
-            TypeSignature::Function {
-                params: right_params,
-                ret: right_ret,
-            },
-        ) => {
-            left_params.len() == right_params.len()
-                && left_params.iter().zip(right_params).all(|(left, right)| {
-                    signatures_equal(
-                        left,
-                        left_module,
-                        right,
-                        right_module,
-                        NominalSpace::Any,
-                        modules,
-                    )
-                })
-                && signatures_equal(
-                    left_ret,
-                    left_module,
-                    right_ret,
-                    right_module,
-                    NominalSpace::Any,
-                    modules,
-                )
-        }
-        _ => false,
-    }
-}
-
-/// Compare two decoded descriptors using canonical identities across modules.
-#[allow(dead_code)] // shared by direct-call specialization resolution
-pub(crate) fn type_signatures_equal(
-    left: &TypeSignature,
-    left_module: usize,
-    right: &TypeSignature,
-    right_module: usize,
-    space: NominalSpace,
-    modules: &[LoadedModule],
-) -> bool {
-    signatures_equal(left, left_module, right, right_module, space, modules)
+            .all(|(pattern, actual)| fits(pattern, actual))
+        && fits(pattern_ret, actual_ret)
 }
 
 fn nominal_token_key(
@@ -824,26 +470,6 @@ fn nominal_token_key(
                 resolve_contract_location(module_idx, token, modules)
                     .map(|(owner, row)| (1, owner, row))
             }),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn constructors_equal(
-    left_module: usize,
-    left_namespace: &str,
-    left_name: &str,
-    right_module: usize,
-    right_namespace: &str,
-    right_name: &str,
-    modules: &[LoadedModule],
-    space: NominalSpace,
-) -> bool {
-    match (
-        constructor_key(left_module, left_namespace, left_name, modules, space),
-        constructor_key(right_module, right_namespace, right_name, modules, space),
-    ) {
-        (Some(left), Some(right)) => left == right,
-        _ => false,
     }
 }
 
@@ -948,17 +574,5 @@ mod tests {
         hash_nominal_key(&mut next_module, (0, 1, 0));
 
         assert_ne!(high_row, next_module);
-    }
-
-    #[test]
-    fn copied_open_descriptors_are_alpha_equivalent_across_modules() {
-        assert!(type_signatures_equal(
-            &TypeSignature::GenericParam(3),
-            1,
-            &TypeSignature::GenericParam(3),
-            9,
-            NominalSpace::Type,
-            &[],
-        ));
     }
 }

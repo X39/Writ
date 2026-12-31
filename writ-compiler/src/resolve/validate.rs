@@ -145,7 +145,7 @@ fn collect_entities_in_items(
         match item {
             AstDecl::Entity(e) => {
                 all.insert(e.name.clone());
-                if has_singleton_attr(e) {
+                if can_speak(e) {
                     singletons.insert(e.name.clone());
                 }
             }
@@ -157,9 +157,10 @@ fn collect_entities_in_items(
     }
 }
 
-/// Returns `true` if the entity bears a `[Singleton]` attribute.
-fn has_singleton_attr(e: &AstEntityDecl) -> bool {
-    e.attrs.iter().any(|a| a.name == "Singleton")
+/// Whether `@Name` can stand for the entity: there is one, and only one of its type. A
+/// speaker has no place for type arguments.
+fn can_speak(e: &AstEntityDecl) -> bool {
+    e.generics.is_empty() && e.attrs.iter().any(|a| a.name == "Singleton")
 }
 
 /// Walk items in one file, delegating function body checks.

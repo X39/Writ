@@ -26,6 +26,7 @@ pub mod entity;
 pub mod error;
 pub mod extern_registry;
 pub mod frame;
+mod full_type;
 pub mod gc;
 pub mod heap;
 pub mod host;
@@ -35,6 +36,7 @@ pub mod reflection;
 pub mod runtime;
 pub mod scheduler;
 pub mod task;
+mod type_names;
 mod type_specs;
 pub mod value;
 pub mod virtual_module;
@@ -46,6 +48,7 @@ pub use entity::{ComponentType, ComponentValues, EntityRegistry, EntityState, En
 pub use error::{CrashInfo, HostError, RuntimeError, StackFrame};
 pub use extern_registry::{DeferredCall, ExternHandler, ExternHost, ExternRegistry};
 pub use frame::{CallFrame, FrameLocation, RegisterPool};
+pub use full_type::FullType;
 pub use gc::{GcHeap, GcMode, GcStats};
 pub use heap::BumpHeap;
 pub use host::{

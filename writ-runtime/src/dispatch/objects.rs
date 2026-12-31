@@ -398,12 +398,13 @@ fn resolve_field_target(
         .unwrap_or("<invalid field name>")
         .to_string();
 
-    let expected_identity = crate::entity::EntityType::new(target_module_idx, owner_type_idx);
-    if let Some(actual_identity) = entity_identity {
-        if *actual_identity != expected_identity {
+    if let Some(entity_type) = entity_identity {
+        // The type arguments do not matter for where a field is.
+        let owner = (entity_type.module_idx, entity_type.type_def_idx);
+        let expected = (target_module_idx, owner_type_idx);
+        if owner != expected {
             return Err(format!(
-                "field token owner mismatch: entity type {:?}, expected {:?}",
-                actual_identity, expected_identity
+                "field token owner mismatch: entity type {owner:?}, expected {expected:?}"
             ));
         }
         return Ok(ResolvedFieldTarget {

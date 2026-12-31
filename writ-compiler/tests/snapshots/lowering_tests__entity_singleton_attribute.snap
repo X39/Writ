@@ -17,6 +17,7 @@ Ast {
                 vis: None,
                 name: "Narrator",
                 name_span: 19..27,
+                generics: [],
                 properties: [
                     AstStructField {
                         vis: None,

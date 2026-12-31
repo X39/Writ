@@ -11,6 +11,7 @@ expression: "(ast, errors)"
                     vis: None,
                     name: "Guard",
                     name_span: 7..12,
+                    generics: [],
                     properties: [
                         AstStructField {
                             vis: None,
