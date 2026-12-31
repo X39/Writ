@@ -2048,6 +2048,11 @@ where
                     )
                 });
 
+            // Between members: a comma, which may be left out before the closing brace.
+            let sep = just(Token::Comma)
+                .ignored()
+                .or(just(Token::RBrace).rewind().ignored());
+
             // Struct lifecycle hook: on event { body }
             // Rejects `on create` and `on finalize` with a diagnostic (parse-and-report pattern).
             let struct_on_hook = just(Token::KwOn)
@@ -2099,11 +2104,13 @@ where
             let class_on_hook = just(Token::KwOn)
                 .ignore_then(select! { Token::Ident(name) => name }.map_with(|n, e| (n, e.span())))
                 .then(block.clone())
-                .map_with(|(event, body), e| (cst::ClassMember::OnHook { event, body }, e.span()));
+                .map_with(|(event, body), e| (cst::ClassMember::OnHook { event, body }, e.span()))
+                .then_ignore(just(Token::Comma).or_not());
 
             let class_field_member = struct_field
                 .clone()
-                .map(|(sf, span)| (cst::ClassMember::Field(sf), span));
+                .map(|(sf, span)| (cst::ClassMember::Field(sf), span))
+                .then_ignore(sep.clone());
 
             let class_member = choice((class_on_hook, class_field_member));
 
@@ -2112,9 +2119,7 @@ where
                 .then(generic_params().or_not())
                 .then(
                     class_member
-                        .clone()
-                        .separated_by(just(Token::Comma))
-                        .allow_trailing()
+                        .repeated()
                         .collect::<Vec<_>>()
                         .delimited_by(just(Token::LBrace), just(Token::RBrace)),
                 )
@@ -2332,7 +2337,7 @@ where
 
             // --- Entity member parsers ---
 
-            // use Component { field: expr, ... },
+            // use Component [{ field: expr, ... }],
             let use_field = select! { Token::Ident(name) => name }
                 .map_with(|n, e| (n, e.span()))
                 .then_ignore(just(Token::Colon))
@@ -2346,10 +2351,12 @@ where
                         .separated_by(just(Token::Comma))
                         .allow_trailing()
                         .collect::<Vec<_>>()
-                        .delimited_by(just(Token::LBrace), just(Token::RBrace)),
+                        .delimited_by(just(Token::LBrace), just(Token::RBrace))
+                        .or_not(),
                 )
-                .then_ignore(just(Token::Comma).or_not())
+                .then_ignore(sep.clone())
                 .map_with(|(component, fields), e| {
+                    let fields = fields.unwrap_or_default();
                     (cst::EntityMember::Use { component, fields }, e.span())
                 });
 
@@ -2389,7 +2396,7 @@ where
                 .then_ignore(just(Token::Colon))
                 .then(type_expr())
                 .then(just(Token::Eq).ignore_then(expr.clone()).or_not())
-                .then_ignore(just(Token::Comma).or_not())
+                .then_ignore(sep.clone())
                 .map_with(|((((vis, mut_token), name), ty), default), e| {
                     (
                         cst::EntityMember::Property {
@@ -2435,12 +2442,13 @@ where
                     });
 
             // [vis] name: type [= default], -- field
-            let component_field = struct_field
-                .clone()
-                .then_ignore(just(Token::Comma))
-                .map_with(|(sf, sf_span), e| {
-                    (cst::ComponentMember::Field((sf, sf_span)), e.span())
-                });
+            let component_field =
+                struct_field
+                    .clone()
+                    .then_ignore(sep)
+                    .map_with(|(sf, sf_span), e| {
+                        (cst::ComponentMember::Field((sf, sf_span)), e.span())
+                    });
 
             let component_member = choice((component_fn, component_field.clone()));
 

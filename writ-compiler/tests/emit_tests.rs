@@ -781,7 +781,7 @@ fn entity_hooks_emit_methoddefs() {
     let (builder, diags) = emit_src(
         r#"
         entity Item {
-            name: string = "default"
+            name: string = "default",
 
             on create {
                 let x: int = 1;
