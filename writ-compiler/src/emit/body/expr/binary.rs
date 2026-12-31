@@ -31,10 +31,52 @@ fn emit_generic_eq(emitter: &mut BodyEmitter<'_>, r_a: u16, r_b: u16) -> u16 {
     r_dst
 }
 
+/// Whether the operands of a comparison are floats. The result of a comparison is
+/// always a bool, so only the operands tell which instruction to use.
+fn compares_floats(emitter: &BodyEmitter<'_>, operand_ty: Ty) -> bool {
+    let operand_ty = emitter.interner.resolve_infer(operand_ty);
+    matches!(emitter.interner.kind(operand_ty), TyKind::Float)
+}
+
+/// Emit `a < b`.
+fn emit_less(emitter: &mut BodyEmitter<'_>, r_a: u16, r_b: u16, operand_ty: Ty) -> u16 {
+    let r_dst = emitter.alloc_reg(Ty(2));
+    if compares_floats(emitter, operand_ty) {
+        emitter.emit(Instruction::CmpLtF { r_dst, r_a, r_b });
+    } else {
+        emitter.emit(Instruction::CmpLtI { r_dst, r_a, r_b });
+    }
+    r_dst
+}
+
+/// Emit `a <= b`.
+fn emit_less_or_equal(emitter: &mut BodyEmitter<'_>, r_a: u16, r_b: u16, operand_ty: Ty) -> u16 {
+    if !compares_floats(emitter, operand_ty) {
+        // a <= b  ≡  !(b < a)
+        let r_src = emit_less(emitter, r_b, r_a, operand_ty);
+        let r_dst = emitter.alloc_reg(Ty(2));
+        emitter.emit(Instruction::Not { r_dst, r_src });
+        return r_dst;
+    }
+    // Every comparison with NaN is false, so !(b < a) would be wrong for floats:
+    // a <= b is a < b, or else a == b.
+    let r_dst = emit_less(emitter, r_a, r_b, operand_ty);
+    let done = emitter.new_label();
+    let branch = emitter.instructions.len();
+    emitter.emit(Instruction::BrTrue {
+        r_cond: r_dst,
+        offset: 0,
+    });
+    emitter.add_fixup(branch, done);
+    emitter.emit(Instruction::CmpEqF { r_dst, r_a, r_b });
+    emitter.mark_label_here(done);
+    r_dst
+}
+
 /// Emit code for a binary operation. Returns the destination register.
 ///
 /// `ty` is the result type; `operand_ty` is the type of the left/right operands
-/// (used for Eq/NotEq dispatch where ty is always Bool).
+/// (used by the comparisons, where ty is always Bool).
 pub(super) fn emit_binary(
     emitter: &mut BodyEmitter<'_>,
     ty: Ty,
@@ -243,79 +285,12 @@ pub(super) fn emit_binary(
                 }
             }
         }
-        BinaryOp::Lt => {
-            let bool_ty = Ty(2);
-            let r_dst = emitter.alloc_reg(bool_ty);
-            match ty_kind {
-                TyKind::Float => emitter.emit(Instruction::CmpLtF { r_dst, r_a, r_b }),
-                _ => emitter.emit(Instruction::CmpLtI { r_dst, r_a, r_b }),
-            }
-            r_dst
-        }
-        BinaryOp::Gt => {
-            // a > b  ≡  b < a
-            let bool_ty = Ty(2);
-            let r_dst = emitter.alloc_reg(bool_ty);
-            match ty_kind {
-                TyKind::Float => emitter.emit(Instruction::CmpLtF {
-                    r_dst,
-                    r_a: r_b,
-                    r_b: r_a,
-                }),
-                _ => emitter.emit(Instruction::CmpLtI {
-                    r_dst,
-                    r_a: r_b,
-                    r_b: r_a,
-                }),
-            }
-            r_dst
-        }
-        BinaryOp::LtEq => {
-            // a <= b  ≡  !(b < a)
-            let bool_ty = Ty(2);
-            let r_cmp = emitter.alloc_reg(bool_ty);
-            match ty_kind {
-                TyKind::Float => emitter.emit(Instruction::CmpLtF {
-                    r_dst: r_cmp,
-                    r_a: r_b,
-                    r_b: r_a,
-                }),
-                _ => emitter.emit(Instruction::CmpLtI {
-                    r_dst: r_cmp,
-                    r_a: r_b,
-                    r_b: r_a,
-                }),
-            }
-            let r_dst = emitter.alloc_reg(bool_ty);
-            emitter.emit(Instruction::Not {
-                r_dst,
-                r_src: r_cmp,
-            });
-            r_dst
-        }
-        BinaryOp::GtEq => {
-            // a >= b  ≡  !(a < b)
-            let bool_ty = Ty(2);
-            let r_cmp = emitter.alloc_reg(bool_ty);
-            match ty_kind {
-                TyKind::Float => emitter.emit(Instruction::CmpLtF {
-                    r_dst: r_cmp,
-                    r_a,
-                    r_b,
-                }),
-                _ => emitter.emit(Instruction::CmpLtI {
-                    r_dst: r_cmp,
-                    r_a,
-                    r_b,
-                }),
-            }
-            let r_dst = emitter.alloc_reg(bool_ty);
-            emitter.emit(Instruction::Not {
-                r_dst,
-                r_src: r_cmp,
-            });
-            r_dst
-        }
+        BinaryOp::Lt => emit_less(emitter, r_a, r_b, operand_ty),
+        // a > b  ≡  b < a
+        BinaryOp::Gt => emit_less(emitter, r_b, r_a, operand_ty),
+        BinaryOp::LtEq => emit_less_or_equal(emitter, r_a, r_b, operand_ty),
+        // a >= b  ≡  b <= a
+        BinaryOp::GtEq => emit_less_or_equal(emitter, r_b, r_a, operand_ty),
 
         // ── Logical ───────────────────────────────────────────────────────────
         BinaryOp::And | BinaryOp::Or => {
