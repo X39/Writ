@@ -6,6 +6,7 @@ use crate::ast::{
 };
 use crate::error::AssembleError;
 use crate::lexer::{Token, TokenKind};
+use writ_module::{MetadataToken, tables::ComponentInit};
 
 const FLAG_PUBLIC: u16 = 1 << 0;
 
@@ -406,10 +407,16 @@ impl<'a> Parser<'a> {
         let name = self.expect_string()?;
         let type_ref = self.parse_type_ref()?;
         let flags = self.parse_flags(FlagContext::FieldDef);
+        let init = if self.take_init() {
+            Some(self.expect_int()? as u32)
+        } else {
+            None
+        };
         Some(AsmField {
             name,
             type_ref,
             flags,
+            init,
         })
     }
 
@@ -1077,6 +1084,7 @@ impl<'a> Parser<'a> {
         loop {
             self.skip_newlines();
             match self.peek_kind() {
+                TokenKind::Ident(word) if word == "init" => break,
                 TokenKind::Ident(word) => {
                     let word = word.to_lowercase();
                     let parsed = match (context, word.as_str()) {
@@ -1239,10 +1247,25 @@ impl<'a> Parser<'a> {
         self.pos += 1; // consume .component_slot
         let owner_entity = self.expect_int()? as u32;
         let component_type = self.expect_int()? as u32;
+        let mut init = Vec::new();
+        while self.take_init() {
+            init.push(ComponentInit {
+                field: MetadataToken(self.expect_int()? as u32),
+                method: MetadataToken(self.expect_int()? as u32),
+            });
+        }
         Some(AsmComponentSlot {
             owner_entity,
             component_type,
+            init,
         })
+    }
+
+    /// Consume the word `init` if it is next.
+    fn take_init(&mut self) -> bool {
+        let next = matches!(self.peek_kind(), TokenKind::Ident(word) if word == "init");
+        self.pos += usize::from(next);
+        next
     }
 
     fn parse_locale(&mut self) -> Option<AsmLocaleDef> {

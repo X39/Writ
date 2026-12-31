@@ -49,6 +49,8 @@ pub struct AsmField {
     pub name: String,
     pub type_ref: AsmTypeRef,
     pub flags: u16,
+    /// The token of the method that returns the default: `init MethodTokenInt`.
+    pub init: Option<u32>,
 }
 
 /// Contract definition: `.contract "Name" { methods }`.
@@ -193,11 +195,13 @@ pub struct AsmExport {
     pub item_token: u32, // raw MetadataToken integer
 }
 
-/// Component slot: `.component_slot EntityTokenInt ComponentTokenInt`
+/// Component slot: `.component_slot EntityTokenInt ComponentTokenInt`, then for each
+/// initial value `init FieldTokenInt MethodTokenInt`
 #[derive(Debug, Clone)]
 pub struct AsmComponentSlot {
     pub owner_entity: u32,
     pub component_type: u32,
+    pub init: Vec<writ_module::tables::ComponentInit>,
 }
 
 /// Locale def: `.locale DlgMethodTokenInt "locale" LocMethodTokenInt`

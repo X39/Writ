@@ -1,3 +1,4 @@
+pub(crate) use entities::component_result;
 use rustc_hash::FxHashMap;
 use writ_module::Instruction;
 use writ_module::signature::TypeSignature;
@@ -539,6 +540,9 @@ pub(crate) fn execute_one(
         Instruction::CmpLtI { r_dst, r_a, r_b } => {
             arith::exec_cmp_lt_i(&mut ctx, *r_dst, *r_a, *r_b)
         }
+        Instruction::CmpEqR { r_dst, r_a, r_b } => {
+            arith::exec_cmp_eq_r(&mut ctx, *r_dst, *r_a, *r_b)
+        }
         Instruction::CmpLtF { r_dst, r_a, r_b } => {
             arith::exec_cmp_lt_f(&mut ctx, *r_dst, *r_a, *r_b)
         }
@@ -660,7 +664,12 @@ pub(crate) fn execute_one(
             r_dst,
             r_entity,
             comp_type_idx,
-        } => entities::exec_get_component(&mut ctx, *r_dst, *r_entity, *comp_type_idx),
+        } => entities::exec_get_component(&mut ctx, *r_dst, *r_entity, *comp_type_idx, false),
+        Instruction::GetComponentOpt {
+            r_dst,
+            r_entity,
+            comp_type_idx,
+        } => entities::exec_get_component(&mut ctx, *r_dst, *r_entity, *comp_type_idx, true),
         Instruction::GetOrCreate { r_dst, type_idx } => {
             entities::exec_get_or_create(&mut ctx, *r_dst, *type_idx)
         }

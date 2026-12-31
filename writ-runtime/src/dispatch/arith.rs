@@ -432,6 +432,19 @@ pub(super) fn exec_cmp_eq_s(
 }
 
 #[inline]
+pub(super) fn exec_cmp_eq_r(
+    ctx: &mut ExecContext<'_>,
+    r_dst: u16,
+    r_a: u16,
+    r_b: u16,
+) -> ExecutionResult {
+    let registers = &mut ctx.task.call_stack.last_mut().unwrap().registers;
+    let same = registers[r_a as usize] == registers[r_b as usize];
+    registers[r_dst as usize] = Value::Bool(same);
+    ExecutionResult::Continue
+}
+
+#[inline]
 pub(super) fn exec_cmp_lt_i(
     ctx: &mut ExecContext<'_>,
     r_dst: u16,

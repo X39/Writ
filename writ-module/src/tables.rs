@@ -229,6 +229,8 @@ pub struct FieldDefRow {
     pub name: u32,     // string heap offset
     pub type_sig: u32, // blob heap offset
     pub flags: u16,
+    /// The method that returns the default value. Null for a field without a default.
+    pub init: MetadataToken,
 }
 
 /// Table 6: Fields in other modules (resolved at load time).
@@ -335,6 +337,45 @@ pub struct ExternDefRow {
 pub struct ComponentSlotRow {
     pub owner_entity: MetadataToken,
     pub component_type: MetadataToken,
+    pub init: u32, // blob heap offset, see `ComponentInit`
+}
+
+/// The initial value of one field of a component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComponentInit {
+    /// FieldDef or FieldRef.
+    pub field: MetadataToken,
+    /// MethodDef or MethodRef, which returns the value.
+    pub method: MetadataToken,
+}
+
+impl ComponentInit {
+    pub fn encode(values: &[Self]) -> Vec<u8> {
+        let mut blob = (values.len() as u16).to_le_bytes().to_vec();
+        for value in values {
+            blob.extend(value.field.0.to_le_bytes());
+            blob.extend(value.method.0.to_le_bytes());
+        }
+        blob
+    }
+
+    /// None if the blob is damaged.
+    pub fn decode(blob: &[u8]) -> Option<Vec<Self>> {
+        let (count, values) = blob.split_first_chunk()?;
+        let (values, rest) = values.as_chunks::<8>();
+        let complete = rest.is_empty() && values.len() == usize::from(u16::from_le_bytes(*count));
+        let token = |bytes: &[u8]| {
+            let bytes = bytes.try_into().expect("a token has four bytes");
+            MetadataToken(u32::from_le_bytes(bytes))
+        };
+        complete.then(|| {
+            let values = values.iter().map(|value| Self {
+                field: token(&value[..4]),
+                method: token(&value[4..]),
+            });
+            values.collect()
+        })
+    }
 }
 
 /// Table 18: Dialogue locale dispatch.

@@ -81,6 +81,7 @@ pub enum WireOperation {
     GetComponent {
         entity: WireHandle,
         component_type_index: u32,
+        optional: bool,
     },
     InitEntity {
         entity: WireHandle,
@@ -220,11 +221,13 @@ pub fn request_to_wire<H: RuntimeHost>(
             task_id,
             entity,
             comp_type_idx,
+            optional,
         } => (
             *task_id,
             WireOperation::GetComponent {
                 entity: handle(*entity),
                 component_type_index: *comp_type_idx,
+                optional: *optional,
             },
         ),
         HostRequest::InitEntity { task_id, entity } => (

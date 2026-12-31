@@ -68,6 +68,9 @@ pub enum HostRequest {
         task_id: TaskId,
         entity: EntityId,
         comp_type_idx: u32,
+        /// Whether the script asks if there is such a component. Without one the host
+        /// answers with `Value::Void`.
+        optional: bool,
     },
     InitEntity {
         task_id: TaskId,
@@ -537,6 +540,7 @@ mod tests {
             task_id,
             entity,
             comp_type_idx: 0,
+            optional: false,
         };
         match host.on_request(RequestId(0), &req) {
             HostResponse::Value(Value::Void) => {}

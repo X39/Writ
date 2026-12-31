@@ -70,6 +70,9 @@ pub fn assemble_module(ast: AsmModule) -> Result<Module, Vec<AssembleError>> {
         for field in &ty.fields {
             let type_sig = encode_type_ref(&field.type_ref, &ctx);
             let field_tok = builder.add_field_def(&field.name, &type_sig, field.flags);
+            if let Some(init) = field.init {
+                builder.set_field_init(field_tok, MetadataToken(init));
+            }
             let key = format!("{}::{}", ty.name, field.name);
             ctx.field_map.insert(key, field_tok);
         }
@@ -190,6 +193,7 @@ pub fn assemble_module(ast: AsmModule) -> Result<Module, Vec<AssembleError>> {
         builder.add_component_slot(
             MetadataToken(cs.owner_entity),
             MetadataToken(cs.component_type),
+            cs.init.clone(),
         );
     }
 
@@ -908,6 +912,11 @@ fn map_instruction(
             r_a: reg(1)?,
             r_b: reg(2)?,
         }),
+        "CMP_EQ_R" => Ok(Instruction::CmpEqR {
+            r_dst: reg(0)?,
+            r_a: reg(1)?,
+            r_b: reg(2)?,
+        }),
         "CMP_LT_F" => Ok(Instruction::CmpLtF {
             r_dst: reg(0)?,
             r_a: reg(1)?,
@@ -1000,6 +1009,11 @@ fn map_instruction(
         }),
         "INIT_ENTITY" => Ok(Instruction::InitEntity { r_entity: reg(0)? }),
         "GET_COMPONENT" => Ok(Instruction::GetComponent {
+            r_dst: reg(0)?,
+            r_entity: reg(1)?,
+            comp_type_idx: token_val(2)?,
+        }),
+        "GET_COMPONENT_OPT" => Ok(Instruction::GetComponentOpt {
             r_dst: reg(0)?,
             r_entity: reg(1)?,
             comp_type_idx: token_val(2)?,

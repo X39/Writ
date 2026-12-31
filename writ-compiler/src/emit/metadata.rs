@@ -225,6 +225,7 @@ pub struct FieldDefRow {
     pub name: u32,     // string heap offset
     pub type_sig: u32, // blob heap offset
     pub flags: u16,
+    pub init: MetadataToken, // MethodDef token, null without a default
 }
 
 /// Table 6: FieldRef — Fields in other modules.
@@ -329,6 +330,7 @@ pub struct ExternDefRow {
 pub struct ComponentSlotRow {
     pub owner_entity: MetadataToken,   // TypeDef token
     pub component_type: MetadataToken, // TypeDef token
+    pub init: u32,                     // blob heap offset
 }
 
 /// Table 18: LocaleDef — Dialogue locale dispatch.

@@ -8,7 +8,7 @@ use std::fmt::Write;
 use std::io::Cursor;
 
 use writ_module::heap::{read_blob, read_string};
-use writ_module::tables::TypeDefKind;
+use writ_module::tables::{ComponentInit, TypeDefKind};
 use writ_module::{Instruction, Module};
 
 /// Disassemble a binary `Module` into clean `.writil` text.
@@ -119,7 +119,10 @@ fn disassemble_inner(module: &Module, verbose: bool) -> String {
             .unwrap_or(module.field_defs.len());
         for fd in &module.field_defs[field_start..field_end] {
             let type_text = decode_type_sig(&module.blob_heap, fd.type_sig, module);
-            let field_flags_str = field_flags_to_str(fd.flags);
+            let mut field_flags_str = field_flags_to_str(fd.flags);
+            if !fd.init.is_null() {
+                field_flags_str = format!("{field_flags_str} init {}", fd.init.0);
+            }
             if field_flags_str.is_empty() {
                 writeln!(out, "        .field {:?} {}", s(fd.name), type_text).unwrap();
             } else {
@@ -370,12 +373,17 @@ fn disassemble_inner(module: &Module, verbose: bool) -> String {
 
     // ── 9. Component slots ──
     for cs in &module.component_slots {
-        writeln!(
+        write!(
             out,
             "    .component_slot {} {}",
             cs.owner_entity.0, cs.component_type.0
         )
         .unwrap();
+        let blob = writ_module::heap::read_blob(&module.blob_heap, cs.init).unwrap_or_default();
+        for init in ComponentInit::decode(blob).unwrap_or_default() {
+            write!(out, " init {} {}", init.field.0, init.method.0).unwrap();
+        }
+        writeln!(out).unwrap();
     }
 
     // ── 10. Locale defs ──
@@ -815,6 +823,9 @@ fn instr_to_text(instr: &Instruction) -> (String, Vec<String>) {
         Instruction::CmpLtI { r_dst, r_a, r_b } => {
             ("CMP_LT_I".into(), vec![r(*r_dst), r(*r_a), r(*r_b)])
         }
+        Instruction::CmpEqR { r_dst, r_a, r_b } => {
+            ("CMP_EQ_R".into(), vec![r(*r_dst), r(*r_a), r(*r_b)])
+        }
         Instruction::CmpLtF { r_dst, r_a, r_b } => {
             ("CMP_LT_F".into(), vec![r(*r_dst), r(*r_a), r(*r_b)])
         }
@@ -952,6 +963,14 @@ fn instr_to_text(instr: &Instruction) -> (String, Vec<String>) {
             comp_type_idx,
         } => (
             "GET_COMPONENT".into(),
+            vec![r(*r_dst), r(*r_entity), tok(*comp_type_idx)],
+        ),
+        Instruction::GetComponentOpt {
+            r_dst,
+            r_entity,
+            comp_type_idx,
+        } => (
+            "GET_COMPONENT_OPT".into(),
             vec![r(*r_dst), r(*r_entity), tok(*comp_type_idx)],
         ),
         Instruction::GetOrCreate { r_dst, type_idx } => {

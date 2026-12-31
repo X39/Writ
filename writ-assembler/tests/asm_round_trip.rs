@@ -434,3 +434,34 @@ fn test_class_round_trip() {
         text
     );
 }
+
+#[test]
+fn everything_new_in_version_10_survives_a_listing() {
+    let src = r#"
+.module "game" "1.0.0" {
+    .type "Guard" entity {
+        .field "name" string pub init 117440513
+    }
+    .component_slot 33554433 33554433 init 83886081 117440513 init 83886081 117440514
+    .method "main" (Entity) -> void {
+        .reg r0 Entity
+        .reg r1 bool
+        CMP_EQ_R r1, r0, r0
+        GET_COMPONENT_OPT r1, r0, token(33554433)
+        RET_VOID
+    }
+}
+"#;
+    let module = writ_assembler::assemble(src).expect("should assemble");
+    let listing = writ_assembler::disassemble(&module);
+    for part in [
+        "init 117440513",
+        " init 83886081 117440513 init 83886081 117440514",
+        "CMP_EQ_R r1, r0, r0",
+        "GET_COMPONENT_OPT r1, r0, 33554433",
+    ] {
+        assert!(listing.contains(part), "{part} in {listing}");
+    }
+    let again = writ_assembler::assemble(&listing).expect("should assemble again");
+    assert_eq!(again.to_bytes().unwrap(), module.to_bytes().unwrap());
+}

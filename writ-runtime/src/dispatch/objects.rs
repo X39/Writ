@@ -1,5 +1,6 @@
+use crate::gc::GcHeap;
 use crate::heap::HeapObject;
-use crate::value::Value;
+use crate::value::{HeapRef, Value};
 use writ_module::instruction::ArrayDefaultKind;
 use writ_module::tables::FIELD_FLAG_READONLY;
 
@@ -777,9 +778,13 @@ pub(super) fn exec_array_slice(
 const OPTION: u32 = 0;
 const RESULT: u32 = 1;
 
+pub(super) fn alloc_some(heap: &mut dyn GcHeap, value: Value) -> HeapRef {
+    heap.alloc_enum(OPTION, 1, vec![value]) // tag 1 = Some
+}
+
 pub(super) fn exec_wrap_some(ctx: &mut ExecContext<'_>, r_dst: u16, r_val: u16) -> ExecutionResult {
     let val = ctx.task.call_stack.last().unwrap().registers[r_val as usize];
-    let href = ctx.heap.alloc_enum(OPTION, 1, vec![val]); // tag 1 = Some
+    let href = alloc_some(ctx.heap, val);
     let frame = ctx.task.call_stack.last_mut().unwrap();
     frame.registers[r_dst as usize] = Value::Ref(href);
     ExecutionResult::Continue

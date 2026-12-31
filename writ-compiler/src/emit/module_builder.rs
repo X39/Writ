@@ -16,6 +16,8 @@
 
 use rustc_hash::FxHashMap;
 
+use writ_module::tables::ComponentInit;
+
 use crate::resolve::def_map::DefId;
 
 use super::heaps::{BlobHeap, StringHeap};
@@ -473,6 +475,7 @@ impl ModuleBuilder {
                 name: name_offset,
                 type_sig,
                 flags,
+                init: MetadataToken::NULL,
             },
         });
         self.field_defs.len() - 1
@@ -747,9 +750,11 @@ impl ModuleBuilder {
         owner_entity: MetadataToken,
         component_type: MetadataToken,
     ) -> usize {
+        let init = self.blob_heap.intern(&ComponentInit::encode(&[]));
         self.component_slots.push(ComponentSlotRow {
             owner_entity,
             component_type,
+            init,
         });
         self.component_slots.len() - 1
     }

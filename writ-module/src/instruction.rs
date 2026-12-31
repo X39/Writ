@@ -119,6 +119,8 @@ pub enum Instruction {
     CmpLtI { r_dst: u16, r_a: u16, r_b: u16 },
     /// 0x0505 — Shape RRR (8B)
     CmpLtF { r_dst: u16, r_a: u16, r_b: u16 },
+    /// 0x0506 — Shape RRR (8B)
+    CmpEqR { r_dst: u16, r_a: u16, r_b: u16 },
 
     // ── 0x06 Control Flow ──────────────────────────────────────
     /// 0x0600 — Shape I32 (8B): u16(op) u16(pad=0) i32(offset)
@@ -221,6 +223,12 @@ pub enum Instruction {
     DestroyEntity { r_entity: u16 },
     /// 0x0809 — Shape RR (6B)
     EntityIsAlive { r_dst: u16, r_entity: u16 },
+    /// 0x080A — var (10B): u16(op) u16(r_dst) u16(r_entity) u32(comp_type_idx)
+    GetComponentOpt {
+        r_dst: u16,
+        r_entity: u16,
+        comp_type_idx: u32,
+    },
 
     // ── 0x09 Arrays ────────────────────────────────────────────
     /// 0x0900 — Shape RI32 (8B); `default_kind` is an [`ArrayDefaultKind`] operand.
@@ -458,6 +466,7 @@ impl Instruction {
             Instruction::CmpEqS { .. } => 0x0503,
             Instruction::CmpLtI { .. } => 0x0504,
             Instruction::CmpLtF { .. } => 0x0505,
+            Instruction::CmpEqR { .. } => 0x0506,
             // 0x06 Control Flow
             Instruction::Br { .. } => 0x0600,
             Instruction::BrTrue { .. } => 0x0601,
@@ -483,6 +492,7 @@ impl Instruction {
             Instruction::FindAll { .. } => 0x0807,
             Instruction::DestroyEntity { .. } => 0x0808,
             Instruction::EntityIsAlive { .. } => 0x0809,
+            Instruction::GetComponentOpt { .. } => 0x080A,
             // 0x09 Arrays
             Instruction::NewArray { .. } => 0x0900,
             Instruction::ArrayInit { .. } => 0x0901,
@@ -744,6 +754,7 @@ impl Instruction {
             | Instruction::CmpEqS { r_dst, r_a, r_b }
             | Instruction::CmpLtI { r_dst, r_a, r_b }
             | Instruction::CmpLtF { r_dst, r_a, r_b }
+            | Instruction::CmpEqR { r_dst, r_a, r_b }
             | Instruction::StrConcat { r_dst, r_a, r_b } => {
                 w.write_u16::<LittleEndian>(*r_dst)?;
                 w.write_u16::<LittleEndian>(*r_a)?;
@@ -948,6 +959,11 @@ impl Instruction {
                 w.write_u16::<LittleEndian>(*r_val)?;
             }
             Instruction::GetComponent {
+                r_dst,
+                r_entity,
+                comp_type_idx,
+            }
+            | Instruction::GetComponentOpt {
                 r_dst,
                 r_entity,
                 comp_type_idx,
@@ -1208,6 +1224,11 @@ impl Instruction {
                 r_a: a,
                 r_b: b,
             }),
+            0x0506 => read_rrr(r).map(|(d, a, b)| Instruction::CmpEqR {
+                r_dst: d,
+                r_a: a,
+                r_b: b,
+            }),
 
             // ── 0x06 Control Flow ──────────────────────────────
             0x0600 => {
@@ -1366,6 +1387,16 @@ impl Instruction {
                 let r_entity = r.read_u16::<LittleEndian>()?;
                 let comp_type_idx = r.read_u32::<LittleEndian>()?;
                 Ok(Instruction::GetComponent {
+                    r_dst,
+                    r_entity,
+                    comp_type_idx,
+                })
+            }
+            0x080A => {
+                let r_dst = r.read_u16::<LittleEndian>()?;
+                let r_entity = r.read_u16::<LittleEndian>()?;
+                let comp_type_idx = r.read_u32::<LittleEndian>()?;
+                Ok(Instruction::GetComponentOpt {
                     r_dst,
                     r_entity,
                     comp_type_idx,

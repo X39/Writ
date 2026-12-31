@@ -96,6 +96,7 @@ pub fn translate(
             name: fd.name,
             type_sig: fd.type_sig,
             flags: fd.flags,
+            init: WmToken(fd.init.0),
         });
     }
 
@@ -252,6 +253,7 @@ pub fn translate(
         module.component_slots.push(ComponentSlotRow {
             owner_entity: WmToken(cs.owner_entity.0),
             component_type: WmToken(cs.component_type.0),
+            init: cs.init,
         });
     }
 

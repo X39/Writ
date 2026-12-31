@@ -26,7 +26,7 @@ pub struct ModuleBuilder {
     global_defs: Vec<GlobalDefBuilder>,
     extern_defs: Vec<ExternDefBuilder>,
     module_refs: Vec<ModuleRefBuilder>,
-    component_slots: Vec<ComponentSlotRow>,
+    component_slots: Vec<ComponentSlotBuilder>,
     locale_defs: Vec<LocaleDefBuilder>,
     export_defs: Vec<ExportDefBuilder>,
     attribute_defs: Vec<AttributeDefBuilder>,
@@ -56,6 +56,13 @@ struct FieldDefBuilder {
     name: String,
     type_sig: Vec<u8>,
     flags: u16,
+    init: MetadataToken,
+}
+
+struct ComponentSlotBuilder {
+    owner: MetadataToken,
+    component_type: MetadataToken,
+    init: Vec<ComponentInit>,
 }
 
 struct MethodDefBuilder {
@@ -219,8 +226,17 @@ impl ModuleBuilder {
             name: name.to_string(),
             type_sig: type_sig.to_vec(),
             flags,
+            init: MetadataToken::NULL,
         });
         MetadataToken::new(TableId::FieldDef.as_u8(), idx)
+    }
+
+    /// Name the method that returns the default value of a field, and mark the field as
+    /// one with a default.
+    pub fn set_field_init(&mut self, field: MetadataToken, init: MetadataToken) {
+        let row = field.row_index().expect("a field of this module") as usize - 1;
+        self.field_defs[row].flags |= crate::tables::FIELD_FLAG_HAS_DEFAULT;
+        self.field_defs[row].init = init;
     }
 
     /// Add a top-level method/function with a body. Returns the method's token.
@@ -414,16 +430,18 @@ impl ModuleBuilder {
         MetadataToken::new(TableId::ModuleRef.as_u8(), idx)
     }
 
-    /// Add a component slot binding.
+    /// Add a component slot binding with the initial values of the component.
     pub fn add_component_slot(
         &mut self,
         owner: MetadataToken,
         component_type: MetadataToken,
+        init: Vec<ComponentInit>,
     ) -> MetadataToken {
         let idx = self.component_slots.len() as u32 + 1;
-        self.component_slots.push(ComponentSlotRow {
-            owner_entity: owner,
+        self.component_slots.push(ComponentSlotBuilder {
+            owner,
             component_type,
+            init,
         });
         MetadataToken::new(TableId::ComponentSlot.as_u8(), idx)
     }
@@ -647,6 +665,18 @@ impl ModuleBuilder {
                 name: intern_str(&b.name),
                 type_sig: intern_blob(&b.type_sig),
                 flags: b.flags,
+                init: b.init,
+            })
+            .collect();
+
+        // ComponentSlot
+        let component_slots: Vec<ComponentSlotRow> = self
+            .component_slots
+            .iter()
+            .map(|b| ComponentSlotRow {
+                owner_entity: b.owner,
+                component_type: b.component_type,
+                init: intern_blob(&ComponentInit::encode(&b.init)),
             })
             .collect();
 
@@ -837,7 +867,7 @@ impl ModuleBuilder {
             generic_constraints: self.generic_constraints,
             global_defs,
             extern_defs,
-            component_slots: self.component_slots,
+            component_slots,
             locale_defs,
             export_defs,
             attribute_defs,

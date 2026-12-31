@@ -18,7 +18,7 @@ const ROW_SIZES: [usize; 21] = [
     20, // 2  TypeDef: u32+u32+u8+u16+u32+u32 = 19 -> pad to 20
     12, // 3  TypeRef: u32+u32+u32 = 12
     4,  // 4  TypeSpec: u32 = 4
-    12, // 5  FieldDef: u32+u32+u16 = 10 -> pad to 12
+    16, // 5  FieldDef: u32+u32+u16+pad+u32 = 16
     12, // 6  FieldRef: u32+u32+u32 = 12
     28, // 7  MethodDef: v5 prefix (24 bytes) + owner token (u32) = 28
     16, // 8  MethodRef: u32+u32+u32+u16 = 14 -> pad to 16
@@ -30,7 +30,7 @@ const ROW_SIZES: [usize; 21] = [
     8,  // 14 GenericConstraint: u32+u32 = 8
     16, // 15 GlobalDef: u32+u32+u16+u32 = 14 -> pad to 16
     16, // 16 ExternDef: u32+u32+u32+u16 = 14 -> pad to 16
-    8,  // 17 ComponentSlot: u32+u32 = 8
+    12, // 17 ComponentSlot: u32+u32+u32 = 12
     12, // 18 LocaleDef: u32+u32+u32 = 12
     12, // 19 ExportDef: u32+u8+u32 = 9 -> pad to 12
     16, // 20 AttributeDef: u32+u8+u32+u32 = 13 -> pad to 16
@@ -306,12 +306,12 @@ fn read_field_def(c: &mut Cursor<&[u8]>) -> Result<FieldDefRow, DecodeError> {
     let name = c.read_u32::<LittleEndian>()?;
     let type_sig = c.read_u32::<LittleEndian>()?;
     let flags = c.read_u16::<LittleEndian>()?;
-    // 2 bytes padding to reach 12 bytes
-    let _ = c.read_u16::<LittleEndian>()?;
+    let _ = c.read_u16::<LittleEndian>()?; // padding
     Ok(FieldDefRow {
         name,
         type_sig,
         flags,
+        init: MetadataToken(c.read_u32::<LittleEndian>()?),
     })
 }
 
@@ -456,6 +456,7 @@ fn read_component_slot(c: &mut Cursor<&[u8]>) -> Result<ComponentSlotRow, Decode
     Ok(ComponentSlotRow {
         owner_entity: MetadataToken(c.read_u32::<LittleEndian>()?),
         component_type: MetadataToken(c.read_u32::<LittleEndian>()?),
+        init: c.read_u32::<LittleEndian>()?,
     })
 }
 

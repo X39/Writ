@@ -1,4 +1,4 @@
-use crate::dispatch::DispatchTable;
+use crate::dispatch::{DispatchTable, component_result};
 use crate::domain::Domain;
 use crate::entity::EntityRegistry;
 use crate::error::{CrashInfo, RuntimeError};
@@ -289,6 +289,13 @@ impl<H: RuntimeHost> Runtime<H> {
         })?;
 
         let task = self.scheduler.tasks.get_mut(&task_id).unwrap();
+
+        let mut response = response;
+        if let HostResponse::Value(found) = &mut response
+            && let Some((_, HostRequest::GetComponent { optional, .. })) = task.pending_request
+        {
+            *found = component_result(*found, optional, self.heap.as_mut());
+        }
 
         // Deliver the response value to the task's destination register
         let r_dst = task.pending_r_dst as usize;

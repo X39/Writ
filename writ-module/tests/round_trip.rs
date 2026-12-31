@@ -77,6 +77,7 @@ fn test_module_with_typedef_round_trip() {
         name: field_name,
         type_sig,
         flags: 0,
+        init: MetadataToken::NULL,
     });
 
     assert_round_trip(&module);
@@ -170,6 +171,7 @@ fn test_module_with_multiple_tables_round_trip() {
         name: field_name,
         type_sig: field_sig,
         flags: 0,
+        init: MetadataToken::NULL,
     });
 
     // MethodDef (no body)
@@ -288,6 +290,7 @@ fn test_class_typedef_round_trip() {
         name: field_name,
         type_sig,
         flags: 0,
+        init: MetadataToken::NULL,
     });
 
     assert_round_trip(&module);
@@ -304,20 +307,20 @@ fn test_class_typedef_round_trip() {
 
 #[test]
 fn test_format_version_rejection() {
-    // Build a valid v9 module, then patch the format_version bytes to stale v8.
-    // Version 8 permits raw field ordinals and has the removed SPAWN_DETACHED opcode.
+    // Build a module, then patch the format_version bytes to stale v9.
+    // Version 9 has no default values of fields and components.
     let module = Module::new();
     let mut bytes = module.to_bytes().expect("to_bytes should succeed");
 
     // format_version is at bytes 4-5 (little-endian u16)
-    bytes[4] = 0x08;
+    bytes[4] = 0x09;
     bytes[5] = 0x00;
 
     let result = Module::from_bytes(&bytes);
     assert!(result.is_err());
     match result.unwrap_err() {
         DecodeError::UnsupportedVersion(v) => {
-            assert_eq!(v, 8, "Expected UnsupportedVersion(8)");
+            assert_eq!(v, 9, "Expected UnsupportedVersion(9)");
         }
         other => panic!("Expected UnsupportedVersion, got {other:?}"),
     }
@@ -449,4 +452,28 @@ fn test_unsupported_version_3_rejected() {
         Err(DecodeError::UnsupportedVersion(3)) => {}
         other => panic!("expected UnsupportedVersion(3), got {:?}", other),
     }
+}
+
+#[test]
+fn defaults_and_component_values_survive() {
+    use writ_module::tables::ComponentInit;
+    let mut builder = writ_module::ModuleBuilder::new("test");
+    let guard = builder.add_type_def("Guard", "", writ_module::TypeDefKind::Entity, 0);
+    let field = builder.add_field_def("name", &[4], 0);
+    let method = MetadataToken::new(7, 1);
+    builder.set_field_init(field, method);
+    let init = vec![ComponentInit { field, method }; 2];
+    builder.add_component_slot(guard, guard, init.clone());
+    builder.add_component_slot(guard, guard, vec![]);
+    let bytes = builder.build().to_bytes().unwrap();
+    let module = Module::from_bytes(&bytes).unwrap();
+
+    let row = &module.field_defs[0];
+    assert_eq!((row.flags & 2, row.init), (2, method));
+    let values = [0, 1].map(|slot: usize| {
+        let init = module.component_slots[slot].init;
+        ComponentInit::decode(writ_module::heap::read_blob(&module.blob_heap, init).unwrap())
+    });
+    assert_eq!(values, [Some(init), Some(vec![])]);
+    assert_eq!(ComponentInit::decode(&[1, 0, 5]), None);
 }

@@ -1,4 +1,5 @@
 use crate::entity::{EntityState, EntityTypeIdentity};
+use crate::gc::GcHeap;
 use crate::host::{HostRequest, HostResponse, LogLevel, RequestId};
 use crate::value::Value;
 use writ_module::HookKind;
@@ -246,6 +247,7 @@ pub(super) fn exec_get_component(
     r_dst: u16,
     r_entity: u16,
     comp_type_idx: u32,
+    optional: bool,
 ) -> ExecutionResult {
     let entity =
         helpers::extract_entity(&ctx.task.call_stack.last().unwrap().registers[r_entity as usize]);
@@ -255,31 +257,34 @@ pub(super) fn exec_get_component(
         task_id: ctx.task.id,
         entity,
         comp_type_idx,
+        optional,
     };
     let response = ctx.host.on_request(req_id, &req);
-    match response {
-        HostResponse::Value(val) => {
-            let frame = ctx.task.call_stack.last_mut().unwrap();
-            frame.registers[r_dst as usize] = val;
-            ExecutionResult::Continue
+    let found = match response {
+        HostResponse::Value(val) => val,
+        HostResponse::EntityHandle(eid) => Value::Entity(eid),
+        HostResponse::Confirmed => Value::Void,
+        HostResponse::Error(e) => {
+            return ExecutionResult::Crash(format!("host request failed: {:?}", e));
         }
-        HostResponse::EntityHandle(eid) => {
-            let frame = ctx.task.call_stack.last_mut().unwrap();
-            frame.registers[r_dst as usize] = Value::Entity(eid);
-            ExecutionResult::Continue
-        }
-        HostResponse::Confirmed => {
-            let frame = ctx.task.call_stack.last_mut().unwrap();
-            frame.registers[r_dst as usize] = Value::Void;
-            ExecutionResult::Continue
-        }
-        HostResponse::Error(e) => ExecutionResult::Crash(format!("host request failed: {:?}", e)),
         HostResponse::Suspend => {
             ctx.task.pending_request = Some((req_id, req));
             ctx.task.pending_r_dst = r_dst;
-            ExecutionResult::Suspended(req_id)
+            return ExecutionResult::Suspended(req_id);
         }
+    };
+    let found = component_result(found, optional, ctx.heap);
+    ctx.task.call_stack.last_mut().unwrap().registers[r_dst as usize] = found;
+    ExecutionResult::Continue
+}
+
+/// What a request for a component gives the script. The host answers nothing for a
+/// component that the entity does not have.
+pub(crate) fn component_result(found: Value, optional: bool, heap: &mut dyn GcHeap) -> Value {
+    if !optional || found == Value::Void {
+        return found;
     }
+    Value::Ref(super::objects::alloc_some(heap, found))
 }
 
 pub(super) fn exec_get_or_create(

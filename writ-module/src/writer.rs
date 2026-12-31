@@ -293,7 +293,8 @@ fn write_field_def(out: &mut Vec<u8>, row: &FieldDefRow) -> Result<(), EncodeErr
     out.write_u32::<LittleEndian>(row.name)?;
     out.write_u32::<LittleEndian>(row.type_sig)?;
     out.write_u16::<LittleEndian>(row.flags)?;
-    out.write_u16::<LittleEndian>(0)?; // padding to 12 bytes
+    out.write_u16::<LittleEndian>(0)?; // padding
+    out.write_u32::<LittleEndian>(row.init.0)?;
     Ok(())
 }
 
@@ -401,6 +402,7 @@ fn write_extern_def(out: &mut Vec<u8>, row: &ExternDefRow) -> Result<(), EncodeE
 fn write_component_slot(out: &mut Vec<u8>, row: &ComponentSlotRow) -> Result<(), EncodeError> {
     out.write_u32::<LittleEndian>(row.owner_entity.0)?;
     out.write_u32::<LittleEndian>(row.component_type.0)?;
+    out.write_u32::<LittleEndian>(row.init)?;
     Ok(())
 }
 
