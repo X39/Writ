@@ -80,7 +80,7 @@ only produces ranges with `start_inclusive = true`, the struct supports all four
 library code and future language extensions.
 
 **Range iteration:** The runtime provides `Iterable<T>` implementations for `Range<int>` (step by 1) and
-`Range<float>` (step by 2.0). User types may provide their own `Iterable<T>` implementations for `Range<UserType>`
+`Range<float>` (step by 1.0). User types may provide their own `Iterable<T>` implementations for `Range<UserType>`
 to support custom range iteration.
 
 **Range indexing:** Arrays and strings use `Range<int>` for slice operations via `Index<Range<int>, T[]>` and
