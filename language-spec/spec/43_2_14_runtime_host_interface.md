@@ -110,6 +110,11 @@ The logging interface is the primary mechanism for the runtime to communicate er
 prescribe the format — the runtime may use callbacks, a message queue, or any other mechanism appropriate to the
 embedding environment.
 
+**Location of a crash:** If the module carries debug information (§2.16.6), a logged crash names a source location for
+every frame of the call stack, innermost first. For the frame that crashed, it is the location of the instruction that
+crashed. For every other frame, it is the location of the call that has not returned. It is never the location of the
+instruction that would have run next.
+
 ## 2.14.8 Implementation Guidance
 
 The following are **recommendations**, not requirements. Runtime implementors may deviate based on their host

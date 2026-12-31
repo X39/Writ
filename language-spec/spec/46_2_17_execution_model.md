@@ -170,7 +170,8 @@ access, division by zero, etc.), the runtime unwinds the **entire task call stac
 3. Repeat for the next frame down the stack, executing its defer handlers.
 4. Continue until all frames are unwound.
 5. The task enters the Cancelled state.
-6. Log the crash to the host via the runtime logging interface (§2.14.7).
+6. Log the crash to the host via the runtime logging interface (§2.14.7), with the locations at which the
+   frames were when the task crashed.
 
 Defer handlers that themselves crash do not halt the unwinding process. The runtime logs the secondary crash and
 continues unwinding the remaining defers and frames.
