@@ -21,5 +21,5 @@
 | Conversion         | 6      | I2F, F2I, I2S, F2S, B2S, CONVERT                                                                                              |
 | Strings            | 3      | STR_CONCAT, STR_BUILD, STR_LEN                                                                                                |
 | Boxing             | 2      | BOX, UNBOX                                                                                                                    |
-| **Total**          | **94** |                                                                                                                               |
+| **Total**          | **101** |                                                                                                                              |
 
