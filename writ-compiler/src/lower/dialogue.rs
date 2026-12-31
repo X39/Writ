@@ -24,7 +24,7 @@ use chumsky::span::SimpleSpan;
 use std::collections::HashMap;
 use writ_parser::cst::{
     DlgChoice, DlgDecl, DlgElse, DlgEscape, DlgIf, DlgLine, DlgMatch, DlgTextSegment,
-    DlgTransition, Spanned, StringSegment,
+    DlgTransition, Pattern, Spanned, Stmt, StringSegment,
 };
 
 // =========================================================
@@ -34,7 +34,10 @@ use writ_parser::cst::{
 struct DlgLowerState {
     dlg_name: String,
     namespace: String,
-    param_names: Vec<String>,
+    /// The parameters and local variables that can speak here, the newest last.
+    locals: Vec<String>,
+    /// The singletons that speak anywhere, with the first place of each.
+    singletons: Vec<(String, SimpleSpan)>,
     /// Maps (namespace, method, speaker, content) → occurrence count
     occurrence_tracker: HashMap<(String, String, String, String), u32>,
     /// Maps manual #key string → span of first occurrence
@@ -52,7 +55,7 @@ struct DlgLowerState {
 ///   → fn name(params) { hoisted_entity_lets + lowered_body }
 ///
 /// Speaker resolution uses three tiers:
-/// 1. Params: passed directly as identifiers
+/// 1. Params and local variables in scope: passed directly as identifiers
 /// 2. Singletons: hoisted as `let _name = Entity.getOrCreate<Name>()` at function top
 /// 3. TextLine with no active speaker: emits `UnknownSpeaker` error
 ///
@@ -101,7 +104,7 @@ pub(crate) fn lower_dialogue(
         .collect::<Vec<_>>();
 
     // Collect param names for Tier 1 speaker lookup
-    let param_names: Vec<String> = params
+    let locals: Vec<String> = params
         .iter()
         .filter_map(|p| match p {
             AstFnParam::Regular(param) => Some(param.name.clone()),
@@ -109,11 +112,31 @@ pub(crate) fn lower_dialogue(
         })
         .collect();
 
-    // Pre-scan for singleton speakers (Tier 2 hoisting)
-    let singleton_speakers = collect_singleton_speakers(&dlg.body, &param_names);
+    // Initialize lowering state
+    let mut state = DlgLowerState {
+        dlg_name: dlg_name.clone(),
+        namespace: ctx.current_namespace(),
+        locals,
+        singletons: Vec::new(),
+        occurrence_tracker: HashMap::new(),
+        manual_keys: HashMap::new(),
+    };
+
+    // Save speaker stack depth before lowering body
+    let speaker_depth = ctx.speaker_stack_depth();
+
+    // Lower the dialogue body
+    let body_stmts = lower_dlg_lines(&dlg.body, &mut state, ctx);
+
+    // Drain any speaker scopes pushed during body lowering —
+    // prevents SpeakerTag leaks across sequential dlg items in the same lower() call
+    while ctx.speaker_stack_depth() > speaker_depth {
+        ctx.pop_speaker();
+    }
 
     // Generate hoisted let-bindings for singleton entities
-    let mut hoisted_stmts: Vec<AstStmt> = singleton_speakers
+    let mut hoisted_stmts: Vec<AstStmt> = state
+        .singletons
         .iter()
         .map(|(speaker_name, speaker_span)| {
             let span = *speaker_span;
@@ -144,27 +167,6 @@ pub(crate) fn lower_dialogue(
         })
         .collect();
 
-    // Initialize lowering state
-    let mut state = DlgLowerState {
-        dlg_name: dlg_name.clone(),
-        namespace: ctx.current_namespace(),
-        param_names,
-        occurrence_tracker: HashMap::new(),
-        manual_keys: HashMap::new(),
-    };
-
-    // Save speaker stack depth before lowering body
-    let speaker_depth = ctx.speaker_stack_depth();
-
-    // Lower the dialogue body
-    let body_stmts = lower_dlg_lines(&dlg.body, &mut state, ctx);
-
-    // Drain any speaker scopes pushed during body lowering —
-    // prevents SpeakerTag leaks across sequential dlg items in the same lower() call
-    while ctx.speaker_stack_depth() > speaker_depth {
-        ctx.pop_speaker();
-    }
-
     // Combine hoisted + body
     hoisted_stmts.extend(body_stmts);
 
@@ -183,88 +185,6 @@ pub(crate) fn lower_dialogue(
 }
 
 // =========================================================
-// Private: collect_singleton_speakers
-// =========================================================
-
-/// Recursively scans a dialogue body for speaker names that are NOT in `param_names`.
-/// Returns a deduplicated list in discovery order (first occurrence's span wins).
-fn collect_singleton_speakers(
-    lines: &[Spanned<DlgLine<'_>>],
-    param_names: &[String],
-) -> Vec<(String, SimpleSpan)> {
-    let mut seen: Vec<String> = Vec::new();
-    let mut result: Vec<(String, SimpleSpan)> = Vec::new();
-    collect_singleton_speakers_inner(lines, param_names, &mut seen, &mut result);
-    result
-}
-
-fn collect_singleton_speakers_inner(
-    lines: &[Spanned<DlgLine<'_>>],
-    param_names: &[String],
-    seen: &mut Vec<String>,
-    result: &mut Vec<(String, SimpleSpan)>,
-) {
-    for (line, _line_span) in lines {
-        match line {
-            DlgLine::SpeakerLine {
-                speaker: (name, span),
-                ..
-            } => {
-                let name_str = name.to_string();
-                if !param_names.contains(&name_str) && !seen.contains(&name_str) {
-                    seen.push(name_str.clone());
-                    result.push((name_str, *span));
-                }
-            }
-            DlgLine::SpeakerTag((name, span)) => {
-                let name_str = name.to_string();
-                if !param_names.contains(&name_str) && !seen.contains(&name_str) {
-                    seen.push(name_str.clone());
-                    result.push((name_str, *span));
-                }
-            }
-            DlgLine::TextLine { .. } => {}
-            DlgLine::CodeEscape(_) => {}
-            DlgLine::Choice((choice, _choice_span)) => {
-                for (arm, _arm_span) in &choice.arms {
-                    collect_singleton_speakers_inner(&arm.body, param_names, seen, result);
-                }
-            }
-            DlgLine::If((dlg_if, _if_span)) => {
-                collect_singleton_speakers_inner(&dlg_if.then_block, param_names, seen, result);
-                collect_dlg_if_else(&dlg_if.else_block, param_names, seen, result);
-            }
-            DlgLine::Match((dlg_match, _match_span)) => {
-                for (arm, _arm_span) in &dlg_match.arms {
-                    collect_singleton_speakers_inner(&arm.body, param_names, seen, result);
-                }
-            }
-            DlgLine::Transition(_) => {}
-        }
-    }
-}
-
-fn collect_dlg_if_else<'src>(
-    else_block: &Option<Box<Spanned<DlgElse<'src>>>>,
-    param_names: &[String],
-    seen: &mut Vec<String>,
-    result: &mut Vec<(String, SimpleSpan)>,
-) {
-    if let Some(boxed) = else_block {
-        let (dlg_else, _else_span) = boxed.as_ref();
-        match dlg_else {
-            DlgElse::ElseIf(elif) => {
-                collect_singleton_speakers_inner(&elif.then_block, param_names, seen, result);
-                collect_dlg_if_else(&elif.else_block, param_names, seen, result);
-            }
-            DlgElse::Else(lines) => {
-                collect_singleton_speakers_inner(lines, param_names, seen, result);
-            }
-        }
-    }
-}
-
-// =========================================================
 // Private: lower_dlg_lines
 // =========================================================
 
@@ -275,6 +195,9 @@ fn lower_dlg_lines(
 ) -> Vec<AstStmt> {
     let len = lines.len();
     let mut stmts = Vec::new();
+    // What the lines declare is known only to the lines after it, up to the end of
+    // the block.
+    let outer_locals = state.locals.len();
 
     for (i, (line, line_span)) in lines.iter().enumerate() {
         let line_span = *line_span;
@@ -312,7 +235,8 @@ fn lower_dlg_lines(
                     name: speaker_name.to_string(),
                     span: *speaker_span,
                 });
-                // No statement emitted — side-effect only
+                // No statement emitted, but a singleton is made even if it stays silent.
+                resolve_speaker(speaker_name, *speaker_span, state);
             }
 
             DlgLine::TextLine { text, loc_key } => {
@@ -363,10 +287,12 @@ fn lower_dlg_lines(
 
             DlgLine::CodeEscape((escape, _escape_span)) => match escape {
                 DlgEscape::Statement(stmt) => {
+                    declare_local(&stmt.0, state);
                     stmts.push(lower_stmt(*stmt.clone(), ctx));
                 }
                 DlgEscape::Block(stmts_cst) => {
                     for s in stmts_cst {
+                        declare_local(&s.0, state);
                         stmts.push(lower_stmt(s.clone(), ctx));
                     }
                 }
@@ -394,22 +320,58 @@ fn lower_dlg_lines(
         }
     }
 
+    state.locals.truncate(outer_locals);
     stmts
+}
+
+/// Remember a variable that code in a dialogue declares.
+fn declare_local(stmt: &Stmt<'_>, state: &mut DlgLowerState) {
+    if let Stmt::Let {
+        name: (name, _), ..
+    } = stmt
+    {
+        state.locals.push(name.to_string());
+    }
+}
+
+/// Remember the variables that a pattern binds.
+fn declare_bindings(pattern: &Pattern<'_>, state: &mut DlgLowerState) {
+    match pattern {
+        Pattern::Variable(name) => state.locals.push(name.to_string()),
+        Pattern::EnumDestructure(_, patterns) | Pattern::Or(patterns) => {
+            for (pattern, _) in patterns {
+                declare_bindings(pattern, state);
+            }
+        }
+        Pattern::Literal(_) | Pattern::Wildcard | Pattern::Range(..) => {}
+    }
 }
 
 // =========================================================
 // Private: resolve_speaker
 // =========================================================
 
-fn resolve_speaker(speaker_name: &str, speaker_span: SimpleSpan, state: &DlgLowerState) -> AstExpr {
-    if state.param_names.contains(&speaker_name.to_string()) {
-        // Tier 1: direct param reference
+fn resolve_speaker(
+    speaker_name: &str,
+    speaker_span: SimpleSpan,
+    state: &mut DlgLowerState,
+) -> AstExpr {
+    if state.locals.iter().any(|name| name == speaker_name) {
+        // Tier 1: direct reference to a param or a local variable
         AstExpr::Ident {
             name: speaker_name.to_string(),
             span: speaker_span,
         }
     } else {
         // Tier 2: singleton entity — reference hoisted let-binding
+        if !state
+            .singletons
+            .iter()
+            .any(|(name, _)| name == speaker_name)
+        {
+            let singleton = (speaker_name.to_string(), speaker_span);
+            state.singletons.push(singleton);
+        }
         AstExpr::Ident {
             name: format!("_{}", speaker_name.to_lowercase()),
             span: speaker_span,
@@ -787,7 +749,10 @@ fn lower_dlg_match(
         .map(|(arm, arm_span)| {
             // Save speaker scope before each arm (DLG-05)
             let depth = ctx.speaker_stack_depth();
+            let outer_locals = state.locals.len();
+            declare_bindings(&arm.pattern.0, state);
             let body = lower_dlg_lines(&arm.body, state, ctx);
+            state.locals.truncate(outer_locals);
             // Restore speaker scope after each arm
             while ctx.speaker_stack_depth() > depth {
                 ctx.pop_speaker();
