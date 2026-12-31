@@ -12,7 +12,7 @@ use crate::emit::metadata::{HookKind, TypeDefKind, field_flags, method_flags};
 use crate::emit::module_builder::{ModuleBuilder, TypeDefHandle};
 
 use super::encoding::{
-    emit_generics_for_typedef, encode_empty_sig, encode_hook_sig, encode_type_from_ast,
+    Names, emit_generics_for_typedef, encode_empty_sig, encode_hook_sig, encode_type_from_ast,
     method_param_register_count,
 };
 use super::lookup::{find_class_decl, find_entity_decl, find_enum_decl, find_struct_decl};
@@ -27,6 +27,10 @@ pub(super) fn collect_struct(
     _diags: &mut Vec<Diagnostic>,
 ) {
     let entry = def_map.get_entry(def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
     let handle = builder.add_typedef(
@@ -49,7 +53,7 @@ pub(super) fn collect_struct(
                     let flags = field_flags(is_field_pub, has_default, false, f.is_mutable);
                     // Encode type signature as blob.
                     let type_blob =
-                        encode_type_from_ast(&f.ty, interner, &entry.generics, def_map, builder);
+                        encode_type_from_ast(&f.ty, interner, &entry.generics, names, builder);
                     builder.add_fielddef(handle, &f.name, type_blob, flags);
                 }
                 AstStructMember::OnHook {
@@ -89,6 +93,10 @@ pub(super) fn collect_entity(
     _diags: &mut Vec<Diagnostic>,
 ) {
     let entry = def_map.get_entry(def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
     let handle = builder.add_typedef(
@@ -107,7 +115,7 @@ pub(super) fn collect_entity(
             let has_default = prop.default.is_some();
             let flags = field_flags(is_field_pub, has_default, false, prop.is_mutable);
             let type_blob =
-                encode_type_from_ast(&prop.ty, interner, &entry.generics, def_map, builder);
+                encode_type_from_ast(&prop.ty, interner, &entry.generics, names, builder);
             builder.add_fielddef(handle, &prop.name, type_blob, flags);
         }
 
@@ -115,8 +123,7 @@ pub(super) fn collect_entity(
         for hook in &entity_decl.hooks {
             let hook_kind = HookKind::from_event_name(&hook.contract);
             let flags = method_flags(false, false, true, hook_kind);
-            let sig_blob =
-                encode_hook_sig(&hook.method, interner, &entry.generics, def_map, builder);
+            let sig_blob = encode_hook_sig(&hook.method, interner, &entry.generics, names, builder);
             builder.add_methoddef(
                 Some(handle),
                 &format!("on_{}", hook.contract),
@@ -139,6 +146,10 @@ pub(super) fn collect_enum(
     _diags: &mut Vec<Diagnostic>,
 ) {
     let entry = def_map.get_entry(def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
     let handle = builder.add_typedef(
@@ -155,13 +166,8 @@ pub(super) fn collect_enum(
         for variant in &enum_decl.variants {
             if let Some(fields) = &variant.fields {
                 for field in fields {
-                    let type_blob = encode_type_from_ast(
-                        &field.ty,
-                        interner,
-                        &entry.generics,
-                        def_map,
-                        builder,
-                    );
+                    let type_blob =
+                        encode_type_from_ast(&field.ty, interner, &entry.generics, names, builder);
                     // Enum fields are implicitly pub (accessed by pattern matching).
                     let flags = field_flags(true, false, false, false);
                     builder.add_fielddef(handle, &field.name, type_blob, flags);
@@ -183,6 +189,10 @@ pub(super) fn collect_class(
     _diags: &mut Vec<Diagnostic>,
 ) {
     let entry = def_map.get_entry(def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
     let handle = builder.add_typedef(
@@ -203,7 +213,7 @@ pub(super) fn collect_class(
                     let has_default = f.default.is_some();
                     let flags = field_flags(is_field_pub, has_default, false, f.is_mutable);
                     let type_blob =
-                        encode_type_from_ast(&f.ty, interner, &entry.generics, def_map, builder);
+                        encode_type_from_ast(&f.ty, interner, &entry.generics, names, builder);
                     builder.add_fielddef(handle, &f.name, type_blob, flags);
                 }
                 AstStructMember::OnHook {

@@ -95,8 +95,9 @@ pub(super) fn check_path(ctx: &mut CheckCtx, segments: &[String], span: SimpleSp
         let enum_name = &normalized_segments[0];
         let variant_name = &normalized_segments[1];
 
-        // Look up enum by name: first in by_fqn (pub), then in file_private
-        let mut enum_def_id_opt = ctx.def_map.get(enum_name);
+        // Look up enum by name: a public one or one of this file, then one that is
+        // private to another file.
+        let mut enum_def_id_opt = ctx.def_map.get_visible(enum_name, Some(ctx.current_file));
         if enum_def_id_opt.is_none() {
             for privates in ctx.def_map.file_private.values() {
                 if let Some(&def_id) = privates.get(enum_name.as_str()) {

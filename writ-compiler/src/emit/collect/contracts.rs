@@ -17,7 +17,7 @@ use crate::emit::module_builder::{
 };
 
 use super::encoding::{
-    ast_type_to_ty_simple, emit_fn_params, encode_fn_sig, encode_fn_sig_from_ast_sig,
+    Names, ast_type_to_ty_simple, emit_fn_params, encode_fn_sig, encode_fn_sig_from_ast_sig,
     encode_op_sig, encode_type_from_ast, method_param_register_count, resolve_type_handle,
 };
 use super::lookup::{find_component_decl, find_contract_decl, find_impl_decl};
@@ -42,6 +42,10 @@ pub(super) fn collect_contract(
     _diags: &mut Vec<Diagnostic>,
 ) -> super::ContractDefHandle {
     let entry = def_map.get_entry(def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
 
     let contract_handle = builder.add_contract_def(&entry.name, &entry.namespace, Some(def_id));
 
@@ -50,18 +54,12 @@ pub(super) fn collect_contract(
         for member in &contract_decl.members {
             match member {
                 AstContractMember::FnSig(sig) => {
-                    let sig_blob = encode_fn_sig_from_ast_sig(
-                        sig,
-                        interner,
-                        &entry.generics,
-                        def_map,
-                        builder,
-                    );
+                    let sig_blob =
+                        encode_fn_sig_from_ast_sig(sig, interner, &entry.generics, names, builder);
                     builder.add_contract_method(contract_handle, &sig.name, sig_blob, 0);
                 }
                 AstContractMember::OpSig(op_sig) => {
-                    let sig_blob =
-                        encode_op_sig(op_sig, interner, &entry.generics, def_map, builder);
+                    let sig_blob = encode_op_sig(op_sig, interner, &entry.generics, names, builder);
                     let name = format!("operator_{:?}", op_sig.symbol);
                     builder.add_contract_method(contract_handle, &name, sig_blob, 0);
                 }
@@ -91,6 +89,10 @@ pub(super) fn collect_impl(
     diags: &mut Vec<Diagnostic>,
 ) {
     let entry = def_map.get_entry(impl_def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
 
     // Find matching AST impl decl.
     if let Some(impl_decl) = find_impl_decl(asts, entry) {
@@ -98,10 +100,10 @@ pub(super) fn collect_impl(
 
         // Resolve target type.
         let target_def_id =
-            ast_type_constructor_name(&impl_decl.target).and_then(|name| def_map.get(name));
-        let target_type_handle = resolve_type_handle(&impl_decl.target, def_map, typedef_handles);
+            ast_type_constructor_name(&impl_decl.target).and_then(|name| names.get(name));
+        let target_type_handle = resolve_type_handle(&impl_decl.target, names, typedef_handles);
         let target_ty =
-            ast_type_to_ty_simple(&impl_decl.target, &impl_entry_generics, def_map, interner).ok();
+            ast_type_to_ty_simple(&impl_decl.target, &impl_entry_generics, names, interner).ok();
 
         // Resolve the contract constructor, independent of whether it has type
         // arguments. Generic applications such as `Iterable<T>` retain the
@@ -111,7 +113,7 @@ pub(super) fn collect_impl(
             .contract
             .as_ref()
             .and_then(ast_type_constructor_name);
-        let contract_def_id = contract_name.and_then(|name| def_map.get(name));
+        let contract_def_id = contract_name.and_then(|name| names.get(name));
 
         // Emit MethodDefs for each impl method under the target type's TypeDef.
         //
@@ -146,7 +148,7 @@ pub(super) fn collect_impl(
                 .extend(fn_decl.generics.iter().map(|generic| generic.name.clone()));
 
             let (sig_blob, _) =
-                encode_fn_sig(fn_decl, interner, &method_scope_generics, def_map, builder);
+                encode_fn_sig(fn_decl, interner, &method_scope_generics, names, builder);
 
             let has_self = fn_decl
                 .params
@@ -184,7 +186,7 @@ pub(super) fn collect_impl(
                 fn_decl,
                 interner,
                 &method_scope_generics,
-                def_map,
+                names,
                 builder,
                 method_handle,
             );
@@ -194,42 +196,37 @@ pub(super) fn collect_impl(
             // appear first so the body emitter pre-allocates r0 for it.
             let mut fn_params: Vec<(String, crate::check::ty::Ty)> = Vec::new();
             if has_self {
-                let self_ty = ast_type_to_ty_simple(
-                    &impl_decl.target,
-                    &impl_entry_generics,
-                    def_map,
-                    interner,
-                )
-                .unwrap_or_else(|message| {
-                    diags.push(
-                        Diagnostic::error("E2002", message)
-                            .with_primary(
-                                entry.file_id,
-                                impl_decl.span,
-                                "failed to recover checked impl target type",
-                            )
-                            .build(),
-                    );
-                    crate::check::ty::Ty(5)
-                });
+                let self_ty =
+                    ast_type_to_ty_simple(&impl_decl.target, &impl_entry_generics, names, interner)
+                        .unwrap_or_else(|message| {
+                            diags.push(
+                                Diagnostic::error("E2002", message)
+                                    .with_primary(
+                                        entry.file_id,
+                                        impl_decl.span,
+                                        "failed to recover checked impl target type",
+                                    )
+                                    .build(),
+                            );
+                            crate::check::ty::Ty(5)
+                        });
                 fn_params.push(("self".to_string(), self_ty));
             }
             fn_params.extend(fn_decl.params.iter().filter_map(|p| {
                 if let AstFnParam::Regular(p) = p {
-                    let ty =
-                        ast_type_to_ty_simple(&p.ty, &method_scope_generics, def_map, interner)
-                            .unwrap_or_else(|message| {
-                                diags.push(
-                                    Diagnostic::error("E2002", message)
-                                        .with_primary(
-                                            entry.file_id,
-                                            p.name_span,
-                                            "failed to recover checked parameter type",
-                                        )
-                                        .build(),
-                                );
-                                crate::check::ty::Ty(5)
-                            });
+                    let ty = ast_type_to_ty_simple(&p.ty, &method_scope_generics, names, interner)
+                        .unwrap_or_else(|message| {
+                            diags.push(
+                                Diagnostic::error("E2002", message)
+                                    .with_primary(
+                                        entry.file_id,
+                                        p.name_span,
+                                        "failed to recover checked parameter type",
+                                    )
+                                    .build(),
+                            );
+                            crate::check::ty::Ty(5)
+                        });
                     Some((p.name.clone(), ty))
                 } else {
                     None
@@ -254,7 +251,7 @@ pub(super) fn collect_impl(
                 );
                 for bound in &generic.bounds {
                     if let crate::ast::types::AstType::Named { name, .. } = bound
-                        && let Some(contract_def_id) = def_map.get(name)
+                        && let Some(contract_def_id) = names.get(name)
                     {
                         builder.add_generic_constraint(param_index, contract_def_id);
                     }
@@ -297,7 +294,7 @@ pub(super) fn collect_impl(
             })
             .unwrap_or(MetadataToken::NULL);
         let contract_ty = impl_decl.contract.as_ref().and_then(|contract| {
-            ast_type_to_ty_simple(contract, &impl_entry_generics, def_map, interner).ok()
+            ast_type_to_ty_simple(contract, &impl_entry_generics, names, interner).ok()
         });
         let contract_token = contract_ty
             .filter(|ty| {
@@ -404,6 +401,10 @@ pub(super) fn collect_extern_component(
     _diags: &mut Vec<Diagnostic>,
 ) {
     let entry = def_map.get_entry(def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
     let handle = builder.add_typedef(
@@ -421,7 +422,7 @@ pub(super) fn collect_extern_component(
                 let is_field_pub = matches!(f.vis, Some(AstVisibility::Pub));
                 let flags = field_flags(is_field_pub, false, true, f.is_mutable);
                 let type_blob =
-                    encode_type_from_ast(&f.ty, interner, &entry.generics, def_map, builder);
+                    encode_type_from_ast(&f.ty, interner, &entry.generics, names, builder);
                 builder.add_fielddef(handle, &f.name, type_blob, flags);
             }
         }

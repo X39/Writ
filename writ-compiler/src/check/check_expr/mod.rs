@@ -551,7 +551,8 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
             let static_ty = match inner_expr.as_ref() {
                 AstExpr::Ident { name, .. } => {
                     // Attempt to resolve the name as a type definition.
-                    let def_id = ctx.def_map.get(name).or_else(|| {
+                    let visible = ctx.def_map.get_visible(name, Some(ctx.current_file));
+                    let def_id = visible.or_else(|| {
                         ctx.def_map
                             .file_private
                             .values()
@@ -736,8 +737,10 @@ pub(super) fn find_fn_candidates(ctx: &CheckCtx, name: &str) -> Vec<DefId> {
         return fn_candidates;
     }
 
-    // Check file-private (including overloads)
-    for &file_id in ctx.def_map.file_private.keys() {
+    // Check file-private (including overloads), first those of this file.
+    let mut files: Vec<_> = ctx.def_map.file_private.keys().copied().collect();
+    files.sort_by_key(|file_id| (*file_id != ctx.current_file, file_id.0));
+    for file_id in files {
         let candidates = ctx.def_map.get_private_fn_candidates(file_id, name);
         let fn_candidates: Vec<DefId> = candidates
             .into_iter()

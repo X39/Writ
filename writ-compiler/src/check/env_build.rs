@@ -315,33 +315,6 @@ pub fn resolve_ast_type_with_file(
     resolve_ast_type_inner(ast_type, def_map, interner, generic_map, Some(file_id))
 }
 
-fn resolve_named_def_id(name: &str, def_map: &DefMap, file_id: Option<FileId>) -> Option<DefId> {
-    // 1. Public FQN table
-    if let Some(def_id) = def_map.get(name) {
-        return Some(def_id);
-    }
-
-    // 2. Prelude types and contracts are injected from writ-runtime under the
-    // `writ` namespace, while source annotations retain their unqualified
-    // spelling. Mirror resolver prelude lookup so TypeEnv materializes the same
-    // nominal type that name resolution accepted.
-    if (crate::resolve::prelude::PRELUDE_TYPE_NAMES.contains(&name)
-        || crate::resolve::prelude::PRELUDE_CONTRACT_NAMES.contains(&name))
-        && let Some(def_id) = def_map.get(&format!("writ::{name}"))
-    {
-        return Some(def_id);
-    }
-
-    // 3. File-private table (requires file_id context)
-    if let Some(fid) = file_id
-        && let Some(privs) = def_map.file_private.get(&fid)
-        && let Some(&def_id) = privs.get(name)
-    {
-        return Some(def_id);
-    }
-    None
-}
-
 fn def_id_to_ty(def_id: DefId, def_map: &DefMap, interner: &mut TyInterner) -> Ty {
     let entry = def_map.get_entry(def_id);
     match entry.kind {
@@ -376,7 +349,7 @@ fn resolve_ast_type_inner(
                 "void" => interner.void(),
                 "Entity" => interner.any_entity(),
                 _ => {
-                    if let Some(def_id) = resolve_named_def_id(name, def_map, file_id) {
+                    if let Some(def_id) = def_map.get_visible(name, file_id) {
                         def_id_to_ty(def_id, def_map, interner)
                     } else {
                         interner.error()
@@ -421,7 +394,7 @@ fn resolve_ast_type_inner(
                 }
                 _ => {
                     // Named generic type - try DefMap (public + file-private)
-                    if let Some(def_id) = resolve_named_def_id(name, def_map, file_id) {
+                    if let Some(def_id) = def_map.get_visible(name, file_id) {
                         let entry = def_map.get_entry(def_id);
                         let namespace = entry.namespace.clone();
                         let constructor = entry.name.clone();
@@ -485,7 +458,7 @@ pub(super) fn build_fn_sig(
         None => interner.void(),
     };
 
-    let bounds = build_generic_bounds(&fn_decl.generics, def_map);
+    let bounds = build_generic_bounds(&fn_decl.generics, def_map, entry.file_id);
     let bound_decl_spans: Vec<SimpleSpan> = fn_decl.generics.iter().map(|gp| gp.span).collect();
 
     FnSig {
@@ -533,7 +506,7 @@ pub(super) fn build_fn_sig_from_ast_sig(
         None => interner.void(),
     };
 
-    let bounds = build_generic_bounds(&sig.generics, def_map);
+    let bounds = build_generic_bounds(&sig.generics, def_map, entry.file_id);
     let bound_decl_spans: Vec<SimpleSpan> = sig.generics.iter().map(|gp| gp.span).collect();
 
     FnSig {
@@ -551,6 +524,7 @@ pub(super) fn build_fn_sig_from_ast_sig(
 pub(super) fn build_generic_bounds(
     generics: &[AstGenericParam],
     def_map: &DefMap,
+    file_id: FileId,
 ) -> Vec<Vec<DefId>> {
     generics
         .iter()
@@ -559,7 +533,7 @@ pub(super) fn build_generic_bounds(
                 .iter()
                 .filter_map(|bound| {
                     if let AstType::Named { name, .. } = bound {
-                        def_map.get(name)
+                        def_map.get_visible(name, Some(file_id))
                     } else {
                         None
                     }
@@ -785,7 +759,7 @@ pub(super) fn build_impl_entry(
                 ),
                 None => interner.void(),
             };
-            let bounds = build_generic_bounds(&fn_decl.generics, def_map);
+            let bounds = build_generic_bounds(&fn_decl.generics, def_map, entry.file_id);
             methods.push((
                 fn_decl.name.clone(),
                 FnSig {

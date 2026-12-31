@@ -14,7 +14,7 @@
             RET r1
         }
     }
-    .impl ? : ? {
+    .impl Dog : Animal {
         .method "speak" () -> string pub static {
             .reg r0 string
             LOAD_STRING r0, 2470  ; line:11 col:9

@@ -13,7 +13,7 @@ use crate::emit::metadata::{HookKind, TableId, TypeDefKind, field_flags, method_
 use crate::emit::module_builder::{MethodDefHandle, ModuleBuilder, TypeDefHandle};
 
 use super::encoding::{
-    ast_type_to_ty_simple, emit_fn_params, encode_fn_sig, encode_fn_sig_from_ast_sig,
+    Names, ast_type_to_ty_simple, emit_fn_params, encode_fn_sig, encode_fn_sig_from_ast_sig,
     encode_type_from_ast, method_param_register_count,
 };
 use super::lookup::{find_component_decl, find_extern_fn_sig, find_fn_decl};
@@ -28,11 +28,15 @@ pub(super) fn collect_fn(
     diags: &mut Vec<Diagnostic>,
 ) {
     let entry = def_map.get_entry(def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
     if let Some(fn_decl) = find_fn_decl(asts, entry) {
         let (sig_blob, _param_types) =
-            encode_fn_sig(fn_decl, interner, &entry.generics, def_map, builder);
+            encode_fn_sig(fn_decl, interner, &entry.generics, names, builder);
         let mut flags = method_flags(is_pub, true, false, HookKind::None);
         if def_map.dialogue_defs.contains(&def_id) {
             flags |= writ_module::tables::METHOD_FLAG_DIALOGUE;
@@ -57,7 +61,7 @@ pub(super) fn collect_fn(
             fn_decl,
             interner,
             &entry.generics,
-            def_map,
+            names,
             builder,
             method_handle,
         );
@@ -68,7 +72,7 @@ pub(super) fn collect_fn(
             .iter()
             .filter_map(|p| {
                 if let AstFnParam::Regular(p) = p {
-                    let ty = ast_type_to_ty_simple(&p.ty, &entry.generics, def_map, interner)
+                    let ty = ast_type_to_ty_simple(&p.ty, &entry.generics, names, interner)
                         .unwrap_or_else(|message| {
                             diags.push(
                                 Diagnostic::error("E2002", message)
@@ -101,7 +105,7 @@ pub(super) fn collect_fn(
             // Emit GenericConstraint rows for each bound on this param.
             for bound_ast_ty in &ast_gp.bounds {
                 if let AstType::Named { name, .. } = bound_ast_ty {
-                    if let Some(contract_def_id) = def_map.get(name) {
+                    if let Some(contract_def_id) = names.get(name) {
                         builder.add_generic_constraint(param_idx, contract_def_id);
                     }
                 }
@@ -119,10 +123,14 @@ pub(super) fn collect_extern_fn(
     _diags: &mut Vec<Diagnostic>,
 ) {
     let entry = def_map.get_entry(def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
     if let Some(sig) = find_extern_fn_sig(asts, entry) {
-        let sig_blob = encode_fn_sig_from_ast_sig(sig, interner, &entry.generics, def_map, builder);
+        let sig_blob = encode_fn_sig_from_ast_sig(sig, interner, &entry.generics, names, builder);
 
         // Build import name: qualifier.name if present, else just name.
         let import_name = if let Some(ref q) = sig.qualifier {
@@ -146,6 +154,10 @@ pub(super) fn collect_component(
     _diags: &mut Vec<Diagnostic>,
 ) {
     let entry = def_map.get_entry(def_id);
+    let names = Names {
+        def_map,
+        file: entry.file_id,
+    };
     let is_pub = matches!(entry.vis, DefVis::Pub);
 
     let handle = builder.add_typedef(
@@ -164,7 +176,7 @@ pub(super) fn collect_component(
                 let has_default = f.default.is_some();
                 let flags = field_flags(is_field_pub, has_default, true, f.is_mutable);
                 let type_blob =
-                    encode_type_from_ast(&f.ty, interner, &entry.generics, def_map, builder);
+                    encode_type_from_ast(&f.ty, interner, &entry.generics, names, builder);
                 builder.add_fielddef(handle, &f.name, type_blob, flags);
             }
         }

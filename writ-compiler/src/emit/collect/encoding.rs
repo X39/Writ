@@ -329,7 +329,7 @@ pub(super) fn collect_component_slots(
                 for slot in &entity_decl.component_slots {
                     // Resolve component name to DefId.
                     let comp_token = def_map
-                        .get(&slot.component)
+                        .get_visible(&slot.component, Some(entry.file_id))
                         .and_then(|comp_id| {
                             typedef_handles
                                 .get(&comp_id)
@@ -348,6 +348,20 @@ pub(super) fn collect_component_slots(
 // Type signature encoding helpers
 // =============================================================================
 
+/// The names that the code of one file can use for types and contracts.
+#[derive(Clone, Copy)]
+pub(super) struct Names<'a> {
+    pub def_map: &'a DefMap,
+    pub file: FileId,
+}
+
+impl Names<'_> {
+    /// The definition that a bare name means in this file.
+    pub fn get(self, name: &str) -> Option<DefId> {
+        self.def_map.get_visible(name, Some(self.file))
+    }
+}
+
 /// Recover the checker Ty for an AST annotation without mutating the interner.
 ///
 /// Type checking has already interned every declaration signature before metadata
@@ -357,7 +371,7 @@ pub(super) fn collect_component_slots(
 pub(super) fn ast_type_to_ty_simple(
     ast_type: &crate::ast::types::AstType,
     generics: &[String],
-    def_map: &DefMap,
+    names: Names<'_>,
     interner: &TyInterner,
 ) -> Result<crate::check::ty::Ty, String> {
     use crate::check::ty::{Ty, TyKind};
@@ -379,7 +393,7 @@ pub(super) fn ast_type_to_ty_simple(
                 "bool" => Ok(Ty(2)),
                 "string" => Ok(Ty(3)),
                 "Entity" => lookup(TyKind::AnyEntity),
-                _ => resolve_named_type_definition(name, def_map)
+                _ => resolve_named_type_definition(name, names)
                     .map(|(def_id, entry)| nominal_ty_kind(def_id, entry.kind))
                     .ok_or_else(|| format!("unresolved metadata type `{name}`"))
                     .and_then(lookup),
@@ -388,14 +402,14 @@ pub(super) fn ast_type_to_ty_simple(
         crate::ast::types::AstType::Generic { name, args, .. } => {
             let args: Vec<Ty> = args
                 .iter()
-                .map(|arg| ast_type_to_ty_simple(arg, generics, def_map, interner))
+                .map(|arg| ast_type_to_ty_simple(arg, generics, names, interner))
                 .collect::<Result<_, _>>()?;
             match (name.as_str(), args.as_slice()) {
                 ("Option", [inner]) => lookup(TyKind::Option(*inner)),
                 ("Result", [ok, err]) => lookup(TyKind::Result(*ok, *err)),
                 ("TaskHandle", [inner]) => lookup(TyKind::TaskHandle(*inner)),
                 ("Array", [inner]) => lookup(TyKind::Array(*inner)),
-                _ => resolve_named_type_definition(name, def_map)
+                _ => resolve_named_type_definition(name, names)
                     .ok_or_else(|| format!("unresolved metadata type `{name}`"))
                     .and_then(|(def_id, entry)| {
                         let base = lookup(nominal_ty_kind(def_id, entry.kind))?;
@@ -410,17 +424,17 @@ pub(super) fn ast_type_to_ty_simple(
             }
         }
         crate::ast::types::AstType::Array { elem, .. } => {
-            let elem = ast_type_to_ty_simple(elem, generics, def_map, interner)?;
+            let elem = ast_type_to_ty_simple(elem, generics, names, interner)?;
             lookup(TyKind::Array(elem))
         }
         crate::ast::types::AstType::Func { params, ret, .. } => {
             let params = params
                 .iter()
-                .map(|param| ast_type_to_ty_simple(param, generics, def_map, interner))
+                .map(|param| ast_type_to_ty_simple(param, generics, names, interner))
                 .collect::<Result<_, _>>()?;
             let ret = ret
                 .as_deref()
-                .map(|ret| ast_type_to_ty_simple(ret, generics, def_map, interner))
+                .map(|ret| ast_type_to_ty_simple(ret, generics, names, interner))
                 .transpose()?
                 .unwrap_or(Ty(4));
             lookup(TyKind::Func { params, ret })
@@ -446,22 +460,22 @@ pub(super) fn encode_type_from_ast(
     ast_type: &crate::ast::types::AstType,
     _interner: &TyInterner,
     generics: &[String],
-    def_map: &DefMap,
+    names: Names<'_>,
     builder: &mut ModuleBuilder,
 ) -> u32 {
     let mut buf = Vec::new();
-    encode_ast_type_into(ast_type, generics, def_map, builder, &mut buf);
+    encode_ast_type_into(ast_type, generics, names, builder, &mut buf);
     builder.blob_heap.intern(&buf)
 }
 
 pub(super) fn encode_ast_type_into(
     ast_type: &crate::ast::types::AstType,
     generics: &[String],
-    def_map: &DefMap,
+    names: Names<'_>,
     builder: &ModuleBuilder,
     buf: &mut Vec<u8>,
 ) {
-    let signature = ast_type_signature(ast_type, generics, def_map, builder);
+    let signature = ast_type_signature(ast_type, generics, names, builder);
     let bytes = writ_module::signature::encode_type_signature(&signature)
         .expect("AST type signature exceeds module format limits");
     buf.extend_from_slice(&bytes);
@@ -470,7 +484,7 @@ pub(super) fn encode_ast_type_into(
 fn ast_type_signature(
     ast_type: &crate::ast::types::AstType,
     generics: &[String],
-    def_map: &DefMap,
+    names: Names<'_>,
     builder: &ModuleBuilder,
 ) -> writ_module::signature::TypeSignature {
     use writ_module::signature::TypeSignature;
@@ -487,14 +501,14 @@ fn ast_type_signature(
                 "bool" => TypeSignature::Bool,
                 "string" => TypeSignature::String,
                 "Entity" => TypeSignature::Entity,
-                _ => TypeSignature::Named(resolve_named_type_token(name, def_map, builder)),
+                _ => TypeSignature::Named(resolve_named_type_token(name, names, builder)),
             }
         }
         crate::ast::types::AstType::Generic { name, args, .. } => {
             if name == "Array" {
                 let element = args
                     .first()
-                    .map(|arg| ast_type_signature(arg, generics, def_map, builder))
+                    .map(|arg| ast_type_signature(arg, generics, names, builder))
                     .unwrap_or(TypeSignature::Void);
                 return TypeSignature::Array(Box::new(element));
             }
@@ -502,7 +516,7 @@ fn ast_type_signature(
             let (namespace, constructor) =
                 if matches!(name.as_str(), "Option" | "Result" | "TaskHandle" | "Type") {
                     ("writ".to_string(), name.clone())
-                } else if let Some((_, entry)) = resolve_named_type_definition(name, def_map) {
+                } else if let Some((_, entry)) = resolve_named_type_definition(name, names) {
                     (entry.namespace.clone(), entry.name.clone())
                 } else {
                     let normalized = name.strip_prefix("::").unwrap_or(name);
@@ -517,21 +531,21 @@ fn ast_type_signature(
                 name: constructor,
                 args: args
                     .iter()
-                    .map(|arg| ast_type_signature(arg, generics, def_map, builder))
+                    .map(|arg| ast_type_signature(arg, generics, names, builder))
                     .collect(),
             }
         }
-        crate::ast::types::AstType::Array { elem, .. } => TypeSignature::Array(Box::new(
-            ast_type_signature(elem, generics, def_map, builder),
-        )),
+        crate::ast::types::AstType::Array { elem, .. } => {
+            TypeSignature::Array(Box::new(ast_type_signature(elem, generics, names, builder)))
+        }
         crate::ast::types::AstType::Func { params, ret, .. } => TypeSignature::Function {
             params: params
                 .iter()
-                .map(|param| ast_type_signature(param, generics, def_map, builder))
+                .map(|param| ast_type_signature(param, generics, names, builder))
                 .collect(),
             ret: Box::new(
                 ret.as_deref()
-                    .map(|ret| ast_type_signature(ret, generics, def_map, builder))
+                    .map(|ret| ast_type_signature(ret, generics, names, builder))
                     .unwrap_or(TypeSignature::Void),
             ),
         },
@@ -541,10 +555,10 @@ fn ast_type_signature(
 
 fn resolve_named_type_token(
     name: &str,
-    def_map: &DefMap,
+    names: Names<'_>,
     builder: &ModuleBuilder,
 ) -> writ_module::MetadataToken {
-    resolve_named_type_definition(name, def_map)
+    resolve_named_type_definition(name, names)
         .map(|(def_id, _)| def_id)
         .and_then(|def_id| builder.token_for_def(def_id))
         .map(|token| writ_module::MetadataToken(token.0))
@@ -553,7 +567,7 @@ fn resolve_named_type_token(
 
 fn resolve_named_type_definition<'a>(
     name: &str,
-    def_map: &'a DefMap,
+    names: Names<'a>,
 ) -> Option<(DefId, &'a crate::resolve::def_map::DefEntry)> {
     let rooted = name.starts_with("::");
     let normalized = name.strip_prefix("::").unwrap_or(name);
@@ -561,23 +575,25 @@ fn resolve_named_type_definition<'a>(
     // Qualified names (including explicit root names) must resolve exactly. Falling
     // back to a short name here could silently bind `a::Thing` to `b::Thing`.
     if rooted || normalized.contains("::") {
-        let def_id = def_map.get(normalized)?;
-        let entry = def_map.get_entry(def_id);
+        let def_id = names.def_map.get(normalized)?;
+        let entry = names.def_map.get_entry(def_id);
         return is_type_definition(entry.kind).then_some((def_id, entry));
     }
 
-    // Mirror the checker's root-scope lookup before considering short-name
-    // matches in other namespaces. A user-defined root `Box`, for example,
-    // must win even when the runtime also provides `writ::Box`.
-    if let Some(def_id) = def_map.get(normalized) {
-        let entry = def_map.get_entry(def_id);
+    // Mirror the checker's lookup before considering short-name matches in other
+    // namespaces. A user-defined root `Box`, for example, must win even when the
+    // runtime also provides `writ::Box`, and a type private to this file must win
+    // over one of the same name in another file.
+    if let Some(def_id) = names.get(normalized) {
+        let entry = names.def_map.get_entry(def_id);
         return is_type_definition(entry.kind).then_some((def_id, entry));
     }
 
     // The AST retains an unqualified spelling rather than its resolved DefId. A
     // short-name fallback is therefore safe only when exactly one type definition
     // has that spelling across all namespaces.
-    let mut matches = def_map
+    let mut matches = names
+        .def_map
         .arena
         .iter()
         .filter(|(_, entry)| entry.name == normalized && is_type_definition(entry.kind));
@@ -624,7 +640,7 @@ pub(super) fn encode_fn_sig(
     fn_decl: &crate::ast::decl::AstFnDecl,
     _interner: &TyInterner,
     generics: &[String],
-    def_map: &DefMap,
+    names: Names<'_>,
     builder: &mut ModuleBuilder,
 ) -> (u32, Vec<u32>) {
     let mut sig_buf = Vec::new();
@@ -643,16 +659,16 @@ pub(super) fn encode_fn_sig(
     sig_buf.extend_from_slice(&(regular_params.len() as u16).to_le_bytes());
 
     for param in &regular_params {
-        encode_ast_type_into(&param.ty, generics, def_map, builder, &mut sig_buf);
+        encode_ast_type_into(&param.ty, generics, names, builder, &mut sig_buf);
         // Also encode each param type for ParamDef
         let mut param_buf = Vec::new();
-        encode_ast_type_into(&param.ty, generics, def_map, builder, &mut param_buf);
+        encode_ast_type_into(&param.ty, generics, names, builder, &mut param_buf);
         param_blobs.push(builder.blob_heap.intern(&param_buf));
     }
 
     // Return type
     match &fn_decl.return_type {
-        Some(rt) => encode_ast_type_into(rt, generics, def_map, builder, &mut sig_buf),
+        Some(rt) => encode_ast_type_into(rt, generics, names, builder, &mut sig_buf),
         None => sig_buf.push(0x00), // void
     }
 
@@ -665,7 +681,7 @@ pub(super) fn encode_fn_sig_from_ast_sig(
     sig: &crate::ast::decl::AstFnSig,
     _interner: &TyInterner,
     generics: &[String],
-    def_map: &DefMap,
+    names: Names<'_>,
     builder: &mut ModuleBuilder,
 ) -> u32 {
     let mut sig_buf = Vec::new();
@@ -680,10 +696,10 @@ pub(super) fn encode_fn_sig_from_ast_sig(
 
     sig_buf.extend_from_slice(&(regular_params.len() as u16).to_le_bytes());
     for param in &regular_params {
-        encode_ast_type_into(&param.ty, generics, def_map, builder, &mut sig_buf);
+        encode_ast_type_into(&param.ty, generics, names, builder, &mut sig_buf);
     }
     match &sig.return_type {
-        Some(rt) => encode_ast_type_into(rt, generics, def_map, builder, &mut sig_buf),
+        Some(rt) => encode_ast_type_into(rt, generics, names, builder, &mut sig_buf),
         None => sig_buf.push(0x00),
     }
 
@@ -695,16 +711,16 @@ pub(super) fn encode_op_sig(
     op_sig: &crate::ast::decl::AstOpSig,
     _interner: &TyInterner,
     generics: &[String],
-    def_map: &DefMap,
+    names: Names<'_>,
     builder: &mut ModuleBuilder,
 ) -> u32 {
     let mut sig_buf = Vec::new();
     sig_buf.extend_from_slice(&(op_sig.params.len() as u16).to_le_bytes());
     for param in &op_sig.params {
-        encode_ast_type_into(&param.ty, generics, def_map, builder, &mut sig_buf);
+        encode_ast_type_into(&param.ty, generics, names, builder, &mut sig_buf);
     }
     match &op_sig.return_type {
-        Some(rt) => encode_ast_type_into(rt, generics, def_map, builder, &mut sig_buf),
+        Some(rt) => encode_ast_type_into(rt, generics, names, builder, &mut sig_buf),
         None => sig_buf.push(0x00),
     }
     builder.blob_heap.intern(&sig_buf)
@@ -715,10 +731,10 @@ pub(super) fn encode_hook_sig(
     fn_decl: &crate::ast::decl::AstFnDecl,
     interner: &TyInterner,
     generics: &[String],
-    def_map: &DefMap,
+    names: Names<'_>,
     builder: &mut ModuleBuilder,
 ) -> u32 {
-    let (sig_blob, _) = encode_fn_sig(fn_decl, interner, generics, def_map, builder);
+    let (sig_blob, _) = encode_fn_sig(fn_decl, interner, generics, names, builder);
     sig_blob
 }
 
@@ -727,7 +743,7 @@ pub(super) fn emit_fn_params(
     fn_decl: &crate::ast::decl::AstFnDecl,
     _interner: &TyInterner,
     generics: &[String],
-    def_map: &DefMap,
+    names: Names<'_>,
     builder: &mut ModuleBuilder,
     method_handle: MethodDefHandle,
 ) {
@@ -735,7 +751,7 @@ pub(super) fn emit_fn_params(
     for param in &fn_decl.params {
         if let AstFnParam::Regular(p) = param {
             let mut buf = Vec::new();
-            encode_ast_type_into(&p.ty, generics, def_map, builder, &mut buf);
+            encode_ast_type_into(&p.ty, generics, names, builder, &mut buf);
             let type_blob = builder.blob_heap.intern(&buf);
             builder.add_paramdef(method_handle, &p.name, type_blob, seq);
             seq += 1;
@@ -761,7 +777,7 @@ pub(super) fn emit_generics_for_typedef(
 
 pub(super) fn resolve_type_handle(
     ast_type: &crate::ast::types::AstType,
-    def_map: &DefMap,
+    names: Names<'_>,
     typedef_handles: &FxHashMap<DefId, TypeDefHandle>,
 ) -> Option<TypeDefHandle> {
     // Handle both `impl Foo` (Named) and `impl<T> Foo<T>` (Generic).
@@ -770,7 +786,7 @@ pub(super) fn resolve_type_handle(
         crate::ast::types::AstType::Generic { name, .. } => name.as_str(),
         _ => return None,
     };
-    let def_id = def_map.get(name)?;
+    let def_id = names.get(name)?;
     typedef_handles.get(&def_id).copied()
 }
 
@@ -780,6 +796,13 @@ mod tests {
     use chumsky::span::SimpleSpan;
 
     use crate::resolve::def_map::{DefEntry, DefVis};
+
+    fn names(def_map: &DefMap) -> Names<'_> {
+        Names {
+            def_map,
+            file: FileId(0),
+        }
+    }
 
     fn add_public_type(def_map: &mut DefMap, namespace: &str, name: &str) -> DefId {
         let span = SimpleSpan {
@@ -824,15 +847,15 @@ mod tests {
         builder.def_token_map.insert(beta, beta_token);
 
         assert_eq!(
-            resolve_named_type_token("Thing", &def_map, &builder),
+            resolve_named_type_token("Thing", names(&def_map), &builder),
             writ_module::MetadataToken::NULL
         );
         assert_eq!(
-            resolve_named_type_token("alpha::Thing", &def_map, &builder),
+            resolve_named_type_token("alpha::Thing", names(&def_map), &builder),
             writ_module::MetadataToken(alpha_token.0)
         );
         assert_eq!(
-            resolve_named_type_token("missing::Thing", &def_map, &builder),
+            resolve_named_type_token("missing::Thing", names(&def_map), &builder),
             writ_module::MetadataToken::NULL
         );
     }
@@ -849,11 +872,11 @@ mod tests {
         builder.def_token_map.insert(runtime, runtime_token);
 
         assert_eq!(
-            resolve_named_type_token("Box", &def_map, &builder),
+            resolve_named_type_token("Box", names(&def_map), &builder),
             writ_module::MetadataToken(root_token.0)
         );
         assert_eq!(
-            resolve_named_type_token("writ::Box", &def_map, &builder),
+            resolve_named_type_token("writ::Box", names(&def_map), &builder),
             writ_module::MetadataToken(runtime_token.0)
         );
     }
@@ -878,7 +901,7 @@ mod tests {
         };
 
         assert_eq!(
-            ast_type_signature(&ast_type, &[], &def_map, &builder),
+            ast_type_signature(&ast_type, &[], names(&def_map), &builder),
             writ_module::signature::TypeSignature::Generic {
                 namespace: "collections".to_string(),
                 name: "Crate".to_string(),

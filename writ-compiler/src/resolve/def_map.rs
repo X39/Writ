@@ -149,6 +149,22 @@ impl DefMap {
         self.by_fqn.get(fqn).copied()
     }
 
+    /// Look up a definition as the code of one file sees it: a public one, then one of
+    /// the prelude, then one that is private to the file (if the file is known).
+    pub fn get_visible(&self, name: &str, file_id: Option<FileId>) -> Option<DefId> {
+        use crate::resolve::prelude::{PRELUDE_CONTRACT_NAMES, PRELUDE_TYPE_NAMES};
+
+        if let Some(def_id) = self.get(name) {
+            return Some(def_id);
+        }
+        if (PRELUDE_TYPE_NAMES.contains(&name) || PRELUDE_CONTRACT_NAMES.contains(&name))
+            && let Some(def_id) = self.get(&format!("writ::{name}"))
+        {
+            return Some(def_id);
+        }
+        self.file_private.get(&file_id?)?.get(name).copied()
+    }
+
     /// Look up one public or private function overload by declaration identity.
     ///
     /// Spans are file-local offsets, so both the file and span must match.
