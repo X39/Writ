@@ -28,6 +28,7 @@ use crate::emit::metadata::TableId;
 
 use super::BodyEmitter;
 use super::call::{emit_call_indirect, pack_args_consecutive};
+pub(super) use eq::emit_written_equality;
 
 /// Emit code for a TypedExpr. Returns the destination register.
 ///
@@ -70,6 +71,9 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
                 .builder
                 .token_for_def(*def_id)
                 .expect("checked source global must have a metadata operand");
+            if matches!(token.table(), TableId::MethodDef | TableId::MethodRef) {
+                return emit_function_value(emitter, *ty, token.0);
+            }
             assert_eq!(
                 token.table(),
                 TableId::GlobalDef,
@@ -95,10 +99,17 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             op,
             right,
             ty,
+            contract,
             ..
         } => {
             let operand_ty = left.ty();
             let r_a = emit_expr(emitter, left);
+            if let Some(contract) = contract {
+                let r_b = emit_expr(emitter, right);
+                return binary::emit_own_operator(
+                    emitter, *ty, op, r_a, r_b, *contract, operand_ty,
+                );
+            }
             if matches!(op, BinaryOp::And | BinaryOp::Or) {
                 let r_dst = emitter.alloc_reg(*ty);
                 let short_label = emitter.new_label();
@@ -740,6 +751,19 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             r_dst
         }
     }
+}
+
+/// Make a delegate of a method that has no `self`.
+pub(super) fn emit_function_value(emitter: &mut BodyEmitter<'_>, ty: Ty, method_idx: u32) -> u16 {
+    let r_dst = emitter.alloc_reg(ty);
+    let r_target = emitter.alloc_reg(Ty(4)); // Void
+    emitter.emit(Instruction::LoadNull { r_dst: r_target });
+    emitter.emit(Instruction::NewDelegate {
+        r_dst,
+        method_idx,
+        r_target,
+    });
+    r_dst
 }
 
 // ─── typeof type_idx resolution ──────────────────────────────────────────────

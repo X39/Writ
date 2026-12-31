@@ -7,7 +7,7 @@ use super::super::error::TypeError;
 use super::super::infer::instantiate_generic_fn;
 use super::super::ir::TypedExpr;
 use super::super::mutability;
-use super::super::ty::{InferVar, TyKind};
+use super::super::ty::{InferVar, Ty, TyKind};
 use super::CheckCtx;
 use super::check_expr;
 use super::{find_fn_candidates, find_fn_def_id};
@@ -455,7 +455,7 @@ fn resolve_overloaded_method_call(
     }
     let resolved_ret = ctx.unify.resolve_ty_deep(ret_ty, &mut ctx.interner);
     if !signature.generics.is_empty() && !signature.bounds.is_empty() {
-        check_contract_bounds(ctx, &signature, &infer_vars, call_span);
+        check_contract_bounds(ctx, &signature, &infer_vars, &bindings, call_span);
     }
     let declaration_params = signature
         .params
@@ -648,7 +648,8 @@ fn resolve_overloaded_call(
             let resolved_ret = ctx.unify.resolve_ty_deep(ret_ty, &mut ctx.interner);
 
             if !sig.generics.is_empty() && !sig.bounds.is_empty() {
-                check_contract_bounds(ctx, &sig, &infer_vars, span);
+                let types = types_of(ctx, &infer_vars);
+                check_contract_bounds(ctx, &sig, &infer_vars, &types, span);
             }
 
             Some(TypedExpr::Call {
@@ -764,7 +765,8 @@ pub(super) fn check_call_with_sig(
 
     // Check contract bounds on resolved generic parameters
     if !sig.generics.is_empty() && !sig.bounds.is_empty() {
-        check_contract_bounds(ctx, &sig, &infer_vars, span);
+        let types = types_of(ctx, &infer_vars);
+        check_contract_bounds(ctx, &sig, &infer_vars, &types, span);
     }
 
     TypedExpr::Call {
@@ -781,11 +783,19 @@ pub(super) fn check_call_with_sig(
     }
 }
 
+/// The types of the type parameters of a function, by their number.
+fn types_of(ctx: &mut CheckCtx, infer_vars: &[InferVar]) -> Vec<(u32, Ty)> {
+    let vars = infer_vars.iter().enumerate();
+    vars.map(|(at, var)| (at as u32, ctx.interner.intern(TyKind::Infer(*var))))
+        .collect()
+}
+
 /// Check contract bounds after generic type argument inference.
 pub(super) fn check_contract_bounds(
     ctx: &mut CheckCtx,
     sig: &FnSig,
     infer_vars: &[InferVar],
+    types: &[(u32, Ty)],
     call_span: SimpleSpan,
 ) {
     for (i, bounds) in sig.bounds.iter().enumerate() {
@@ -795,44 +805,18 @@ pub(super) fn check_contract_bounds(
 
         // Resolve the infer var to a concrete type
         let resolved_ty = if i < infer_vars.len() {
-            ctx.unify.resolve(infer_vars[i])
+            let resolved = ctx.unify.resolve(infer_vars[i]);
+            resolved.map(|ty| ctx.unify.resolve_ty_deep(ty, &mut ctx.interner))
         } else {
             None
         };
 
         if let Some(concrete_ty) = resolved_ty {
-            // Get the DefId of the concrete type to look up in impl_index
-            let concrete_def_id = match ctx.interner.kind(concrete_ty).clone() {
-                TyKind::Struct(did)
-                | TyKind::Class(did)
-                | TyKind::Entity(did)
-                | TyKind::Enum(did)
-                | TyKind::Contract(did) => Some(did),
-                _ => None,
-            };
-
-            for &bound_contract_id in bounds {
-                let bound_entry = ctx.def_map.get_entry(bound_contract_id);
-                let contract_name = bound_entry.name.clone();
-
-                // Check if the concrete type has an impl for this contract
-                let satisfies_bound = if let Some(did) = concrete_def_id {
-                    ctx.type_env
-                        .impl_index
-                        .get(&did)
-                        .map(|impls| {
-                            impls
-                                .iter()
-                                .any(|entry| entry.contract_def_id == Some(bound_contract_id))
-                        })
-                        .unwrap_or(false)
-                } else {
-                    // Primitive types: check built-in implementations
-                    // For now, primitives don't satisfy any contract bounds
-                    false
-                };
-
-                if !satisfies_bound {
+            for &bound in bounds {
+                let bound =
+                    super::super::infer::substitute_bindings(bound, types, &mut ctx.interner);
+                let bound = ctx.unify.resolve_ty_deep(bound, &mut ctx.interner);
+                if !super::operators::satisfies(ctx, concrete_ty, bound) {
                     let ty_name = ctx.display_ty(concrete_ty);
                     let bound_decl_span = if i < sig.bound_decl_spans.len() {
                         sig.bound_decl_spans[i]
@@ -841,7 +825,7 @@ pub(super) fn check_contract_bounds(
                     };
                     ctx.emit_error(TypeError::UnsatisfiedBound {
                         ty_name: ty_name.clone(),
-                        bound_name: contract_name.clone(),
+                        bound_name: ctx.display_ty(bound),
                         call_span,
                         file: ctx.current_file,
                         bound_decl_span,

@@ -14,6 +14,19 @@
             RET r1
         }
     }
+    .impl QuestState : contract_67108865 {
+        .method "eq" (other: QuestState) -> bool pub {
+            .reg r0 QuestState
+            .reg r1 QuestState
+            .reg r2 int
+            .reg r3 int
+            .reg r4 bool
+            GET_TAG r2, r0
+            GET_TAG r3, r1
+            CMP_EQ_I r4, r2, r3
+            RET r4
+        }
+    }
     .impl Merchant : contract_50331684 {
         .method "get_type" () -> Type pub {
             .reg r0 int
@@ -72,15 +85,15 @@
         .reg r7 Entity
         .reg r8 string
         .reg r9 void
-        LOAD_STRING r2, 2625  ; line:36 col:5
+        LOAD_STRING r2, 2640  ; line:36 col:5
         MOV r3, r0
         MOV r4, r2
         CALL_EXTERN r1, 268435458, r3, 2
-        LOAD_STRING r6, 2658  ; line:37 col:5
+        LOAD_STRING r6, 2673  ; line:37 col:5
         MOV r7, r0
         MOV r8, r6
         CALL_EXTERN r5, 268435458, r7, 2
-        TAIL_CALL 117440518, r0, 1  ; line:38 col:5
+        TAIL_CALL 117440519, r0, 1  ; line:38 col:5
         RET_VOID
     }
     .method "merchant_quest" (merchant: Entity) -> void static dialogue {
@@ -106,19 +119,19 @@
         .reg r14 Entity
         .reg r15 string
         NEW_ENUM r1, 33554433, 0, 0, r0  ; line:43 col:7
-        CALL r2, 117440515, r1, 1  ; line:44 col:7
+        CALL r2, 117440516, r1, 1  ; line:44 col:7
         BR_FALSE r2, 86  ; line:45 col:10
-        LOAD_STRING r5, 2687  ; line:46 col:9
+        LOAD_STRING r5, 2702  ; line:46 col:9
         MOV r6, r0
         MOV r7, r5
         CALL_EXTERN r4, 268435458, r6, 2
-        LOAD_STRING r9, 2713  ; line:47 col:9
+        LOAD_STRING r9, 2728  ; line:47 col:9
         MOV r10, r0
         MOV r11, r9
         CALL_EXTERN r8, 268435458, r10, 2
         MOV r3, r8
         BR 46
-        LOAD_STRING r13, 2760  ; line:49 col:9
+        LOAD_STRING r13, 2775  ; line:49 col:9
         MOV r14, r0
         MOV r15, r13
         CALL_EXTERN r12, 268435458, r14, 2
@@ -143,24 +156,24 @@
         .reg r10 string
         .reg r11 void
         .reg r12 string
-        LOAD_STRING r2, 2805  ; line:55 col:5
+        LOAD_STRING r2, 2820  ; line:55 col:5
         MOV r3, r0
         MOV r4, r2
         CALL_EXTERN r1, 268435458, r3, 2
         LOAD_INT r6, 50  ; line:56 col:7
-        CALL r5, 117440516, r6, 1
-        LOAD_STRING r8, 2846  ; line:57 col:5
+        CALL r5, 117440517, r6, 1
+        LOAD_STRING r8, 2861  ; line:57 col:5
         MOV r9, r0
         MOV r10, r8
         CALL_EXTERN r7, 268435458, r9, 2
-        LOAD_STRING r12, 2870  ; line:58 col:7
+        LOAD_STRING r12, 2885  ; line:58 col:7
         CALL_EXTERN r11, 268435457, r12, 1
         RET_VOID
     }
     .method "main" () -> void static {
         .reg r0 void
         .reg r1 string
-        LOAD_STRING r1, 2889  ; line:62 col:5
+        LOAD_STRING r1, 2904  ; line:62 col:5
         CALL_EXTERN r0, 268435457, r1, 1
         RET_VOID
     }

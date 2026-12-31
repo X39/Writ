@@ -7,29 +7,7 @@ use crate::check::ty::{Ty, TyKind};
 
 use super::super::BodyEmitter;
 use super::super::call::pack_args_consecutive;
-use super::eq::{emit_same_variant, emit_struct_eq, emit_struct_neq};
-
-/// Emit equality for an operand whose concrete type is only known at runtime.
-///
-/// Generic bodies are emitted once, so selecting a primitive CMP_EQ opcode from
-/// the static `GenericParam` would be unsound. Dispatch through the prelude
-/// `Eq<T>` contract instead; the runtime type selects the primitive intrinsic or
-/// user implementation. CALL_VIRT's argument block includes `self`, hence the
-/// two-operand block and `argc = 2`.
-fn emit_generic_eq(emitter: &mut BodyEmitter<'_>, r_a: u16, r_b: u16) -> u16 {
-    let bool_ty = Ty(2);
-    let r_dst = emitter.alloc_reg(bool_ty);
-    let r_base = pack_args_consecutive(emitter, &[r_a, r_b]);
-    emitter.emit(Instruction::CallVirt {
-        r_dst,
-        r_obj: r_base,
-        contract_idx: emitter.builder.type_ref_token_by_name("Eq"),
-        slot: 0,
-        r_base,
-        argc: 2,
-    });
-    r_dst
-}
+use super::eq::emit_equal;
 
 /// Whether the operands of a comparison are floats. The result of a comparison is
 /// always a bool, so only the operands tell which instruction to use.
@@ -70,6 +48,63 @@ fn emit_less_or_equal(emitter: &mut BodyEmitter<'_>, r_a: u16, r_b: u16, operand
     emitter.add_fixup(branch, done);
     emitter.emit(Instruction::CmpEqF { r_dst, r_a, r_b });
     emitter.mark_label_here(done);
+    r_dst
+}
+
+/// Emit an operator that is a method of a contract. The type of the operands is only
+/// needed for `<=` and `>=`, which also ask whether the two are equal.
+pub(super) fn emit_own_operator(
+    emitter: &mut BodyEmitter<'_>,
+    ty: Ty,
+    op: &BinaryOp,
+    r_a: u16,
+    r_b: u16,
+    contract: Ty,
+    operand_ty: Ty,
+) -> u16 {
+    let def_id = match emitter.interner.kind(contract) {
+        TyKind::Contract(def_id) => Some(*def_id),
+        _ => None,
+    };
+    let contract_idx = emitter
+        .builder
+        .type_spec_token_for_encoded_ty(contract, emitter.interner)
+        .or_else(|| emitter.builder.token_for_def(def_id?))
+        .expect("the contract of a checked operator must have a token")
+        .0;
+    // a > b is b < a.
+    let args = match op {
+        BinaryOp::Gt | BinaryOp::GtEq => [r_b, r_a],
+        _ => [r_a, r_b],
+    };
+    let r_dst = emitter.alloc_reg(ty);
+    let r_base = pack_args_consecutive(emitter, &args);
+    emitter.emit(Instruction::CallVirt {
+        r_dst,
+        r_obj: r_base,
+        contract_idx,
+        slot: 0,
+        r_base,
+        argc: 2,
+    });
+    if *op == BinaryOp::NotEq {
+        emitter.emit(Instruction::Not {
+            r_dst,
+            r_src: r_dst,
+        });
+    }
+    if matches!(op, BinaryOp::LtEq | BinaryOp::GtEq) {
+        let done = emitter.new_label();
+        let branch = emitter.instructions.len();
+        emitter.emit(Instruction::BrTrue {
+            r_cond: r_dst,
+            offset: 0,
+        });
+        emitter.add_fixup(branch, done);
+        let r_src = emit_binary(emitter, ty, &BinaryOp::Eq, r_a, r_b, operand_ty);
+        emitter.emit(Instruction::Mov { r_dst, r_src });
+        emitter.mark_label_here(done);
+    }
     r_dst
 }
 
@@ -182,113 +217,12 @@ pub(super) fn emit_binary(
         },
 
         // ── Comparison — Equality ─────────────────────────────────────────────
-        BinaryOp::Eq => {
-            // Dispatch on the OPERAND type (ty is Bool, the result type).
-            let bool_ty = Ty(2); // Bool is Ty(2)
-            let operand_ty = emitter.interner.resolve_infer(operand_ty);
-            match emitter.interner.kind(operand_ty).clone() {
-                TyKind::Struct(def_id) => emit_struct_eq(emitter, r_a, r_b, def_id),
-                TyKind::Enum(_) => emit_same_variant(emitter, r_a, r_b),
-                TyKind::GenericParam(_) => emit_generic_eq(emitter, r_a, r_b),
-                TyKind::Float => {
-                    let r_dst = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::CmpEqF { r_dst, r_a, r_b });
-                    r_dst
-                }
-                TyKind::Bool => {
-                    let r_dst = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::CmpEqB { r_dst, r_a, r_b });
-                    r_dst
-                }
-                TyKind::String => {
-                    let r_dst = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::CmpEqS { r_dst, r_a, r_b });
-                    r_dst
-                }
-                _ => {
-                    // Int, Class, Entity, Delegate, Array, Enum, Option -- CmpEqI
-                    let r_dst = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::CmpEqI { r_dst, r_a, r_b });
-                    r_dst
-                }
-            }
-        }
+        BinaryOp::Eq => emit_equal(emitter, r_a, r_b, operand_ty),
         BinaryOp::NotEq => {
-            // Dispatch on the OPERAND type (ty is Bool, the result type).
-            let bool_ty = Ty(2);
-            let operand_ty = emitter.interner.resolve_infer(operand_ty);
-            match emitter.interner.kind(operand_ty).clone() {
-                TyKind::Struct(def_id) => emit_struct_neq(emitter, r_a, r_b, def_id),
-                kind @ (TyKind::GenericParam(_) | TyKind::Enum(_)) => {
-                    let r_cmp = if matches!(kind, TyKind::Enum(_)) {
-                        emit_same_variant(emitter, r_a, r_b)
-                    } else {
-                        emit_generic_eq(emitter, r_a, r_b)
-                    };
-                    let r_dst = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::Not {
-                        r_dst,
-                        r_src: r_cmp,
-                    });
-                    r_dst
-                }
-                TyKind::Float => {
-                    let r_cmp = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::CmpEqF {
-                        r_dst: r_cmp,
-                        r_a,
-                        r_b,
-                    });
-                    let r_dst = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::Not {
-                        r_dst,
-                        r_src: r_cmp,
-                    });
-                    r_dst
-                }
-                TyKind::Bool => {
-                    let r_cmp = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::CmpEqB {
-                        r_dst: r_cmp,
-                        r_a,
-                        r_b,
-                    });
-                    let r_dst = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::Not {
-                        r_dst,
-                        r_src: r_cmp,
-                    });
-                    r_dst
-                }
-                TyKind::String => {
-                    let r_cmp = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::CmpEqS {
-                        r_dst: r_cmp,
-                        r_a,
-                        r_b,
-                    });
-                    let r_dst = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::Not {
-                        r_dst,
-                        r_src: r_cmp,
-                    });
-                    r_dst
-                }
-                _ => {
-                    let r_cmp = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::CmpEqI {
-                        r_dst: r_cmp,
-                        r_a,
-                        r_b,
-                    });
-                    let r_dst = emitter.alloc_reg(bool_ty);
-                    emitter.emit(Instruction::Not {
-                        r_dst,
-                        r_src: r_cmp,
-                    });
-                    r_dst
-                }
-            }
+            let r_src = emit_equal(emitter, r_a, r_b, operand_ty);
+            let r_dst = emitter.alloc_reg(ty);
+            emitter.emit(Instruction::Not { r_dst, r_src });
+            r_dst
         }
         BinaryOp::Lt => emit_less(emitter, r_a, r_b, operand_ty),
         // a > b  ≡  b < a

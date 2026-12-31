@@ -8,6 +8,7 @@
 //! is a distinct concern from cross-module reference resolution.
 
 use writ_module::heap::read_string;
+use writ_module::signature::TypeSignature;
 use writ_module::token::MetadataToken;
 
 use crate::dispatch::{DispatchKey, DispatchTable, DispatchTarget, IntrinsicId};
@@ -22,6 +23,7 @@ impl Domain {
     /// (0x80) are mapped to the corresponding `IntrinsicId`.
     pub fn build_dispatch_table(&self) -> DispatchTable {
         let mut table = DispatchTable::new();
+        table.equality = self.equality_key();
 
         for (mod_idx, loaded) in self.modules.iter().enumerate() {
             let module = &loaded.module;
@@ -125,6 +127,8 @@ impl Domain {
                         slot,
                         target_pattern.clone(),
                         contract_pattern.clone(),
+                        table.equality == Some(contract_key)
+                            && self.is_equality_of(mod_idx, type_key, contract_pattern.as_ref()),
                         target,
                     );
                 }
@@ -132,6 +136,50 @@ impl Domain {
         }
 
         table
+    }
+
+    /// The key of the contract `Eq`.
+    fn equality_key(&self) -> Option<u32> {
+        let module = &self.modules.first()?.module;
+        let name = |row: &writ_module::tables::ContractDefRow| {
+            read_string(&module.string_heap, row.name).unwrap_or("")
+        };
+        let row = module
+            .contract_defs
+            .iter()
+            .position(|row| name(row) == "Eq")?;
+        Some(row as u32)
+    }
+
+    /// Whether `Eq<X>` is implemented for the type X itself.
+    fn is_equality_of(
+        &self,
+        mod_idx: usize,
+        type_key: u32,
+        contract: Option<&(usize, TypeSignature)>,
+    ) -> bool {
+        let Some((_, TypeSignature::Generic { args, .. })) = contract else {
+            return false;
+        };
+        let runtime_type = |name: &str| {
+            let module = &self.modules[0].module;
+            let mut types = module.type_defs.iter();
+            types.position(|row| read_string(&module.string_heap, row.name).unwrap_or("") == name)
+        };
+        let key = match &args[..] {
+            [TypeSignature::Named(token)] => Some(self.resolve_type_key(mod_idx, *token)),
+            [
+                TypeSignature::Generic {
+                    namespace, name, ..
+                },
+            ] => crate::type_specs::type_key_of(mod_idx, namespace, name, &self.modules),
+            [TypeSignature::Int] => runtime_type("Int").map(|row| row as u32),
+            [TypeSignature::Float] => runtime_type("Float").map(|row| row as u32),
+            [TypeSignature::Bool] => runtime_type("Bool").map(|row| row as u32),
+            [TypeSignature::String] => runtime_type("String").map(|row| row as u32),
+            _ => None,
+        };
+        key == Some(type_key)
     }
 
     /// Resolve a type MetadataToken to a global type_key.

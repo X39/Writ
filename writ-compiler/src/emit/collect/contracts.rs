@@ -5,7 +5,7 @@ use writ_diagnostics::{Diagnostic, FileId};
 
 use crate::ast::Ast;
 use crate::ast::decl::{AstComponentMember, AstContractMember, AstFnParam, AstVisibility};
-use crate::check::ir::TypedExpr;
+use crate::check::ir::{Equality, TypedExpr};
 use crate::check::ty::TyInterner;
 use crate::resolve::def_map::{DefId, DefMap, DefVis};
 use crate::resolve::impls::{ImplBlock, ImplPlace, find_impl_block};
@@ -53,17 +53,19 @@ pub(super) fn collect_contract(
     if let Some(contract_decl) = find_contract_decl(asts, entry) {
         // ContractMethod for each method signature (slot assigned later by slots.rs).
         for member in &contract_decl.members {
-            match member {
-                AstContractMember::FnSig(sig) => {
-                    let sig_blob =
-                        encode_fn_sig_from_ast_sig(sig, interner, &entry.generics, names, builder);
-                    builder.add_contract_method(contract_handle, &sig.name, sig_blob, 0);
-                }
-                AstContractMember::OpSig(op_sig) => {
-                    let sig_blob = encode_op_sig(op_sig, interner, &entry.generics, names, builder);
-                    let name = format!("operator_{:?}", op_sig.symbol);
-                    builder.add_contract_method(contract_handle, &name, sig_blob, 0);
-                }
+            if let AstContractMember::FnSig(sig) = member {
+                let sig_blob =
+                    encode_fn_sig_from_ast_sig(sig, interner, &entry.generics, names, builder);
+                builder.add_contract_method(contract_handle, &sig.name, sig_blob, 0);
+            }
+        }
+        // An operator is called through its own contract, such as `Add`. It comes after
+        // the methods, because it has no place in the impl of this contract.
+        for member in &contract_decl.members {
+            if let AstContractMember::OpSig(op_sig) = member {
+                let sig_blob = encode_op_sig(op_sig, interner, &entry.generics, names, builder);
+                let name = format!("operator_{}", op_sig.contract());
+                builder.add_contract_method(contract_handle, &name, sig_blob, 0);
             }
         }
 
@@ -141,7 +143,8 @@ pub(super) fn collect_impl(
         let impl_is_pub = matches!(def_map.get_entry(impl_def_id).vis, DefVis::Pub);
         let mut owned_method_handles = Vec::new();
 
-        for (method_idx, (_method_def_id, _body)) in methods.iter().enumerate() {
+        for (method_idx, (_method_def_id, _body)) in builder.methods_in_order(impl_def_id, methods)
+        {
             let fn_decl = match ast_fn_decls.get(method_idx) {
                 Some(f) => f,
                 None => continue,
@@ -408,6 +411,46 @@ pub(super) fn emit_reflectable_auto_impl(
     let _ = def_id; // used by caller
 
     (method_handle, impl_handle)
+}
+
+/// Emit the rows of the `==` that the compiler writes for a struct or an enum. Its body
+/// follows with that of `get_type`.
+pub(super) fn emit_written_equality_impl(
+    handle: TypeDefHandle,
+    def_id: DefId,
+    interner: &TyInterner,
+    builder: &mut ModuleBuilder,
+) {
+    let Some(Equality::Written {
+        ty,
+        contract,
+        method,
+        ..
+    }) = builder.equality.get(&def_id).cloned()
+    else {
+        return;
+    };
+    let def_tokens = builder.def_token_map.clone();
+    let token_for = |id| def_tokens.get(&id).copied().unwrap_or(MetadataToken::NULL);
+    let signature =
+        crate::emit::type_sig::encode_method_sig_for_fn_ty(method, interner, &token_for)
+            .expect("the operator has a function type");
+    let signature = builder.blob_heap.intern(&signature);
+    let other = crate::emit::type_sig::encode_type_bytes(ty, interner, &token_for);
+    let other = builder.blob_heap.intern(&other);
+
+    let flags = method_flags(true, false, false, HookKind::None);
+    // The two values are the parameters.
+    let method = builder.add_methoddef(Some(handle), "eq", signature, flags, None, 2);
+    builder.add_paramdef(method, "other", other, 0);
+    let type_token = if interner.generic_args(ty).is_some() {
+        super::intern_type_spec_for_ty(ty, interner, builder)
+    } else {
+        MetadataToken::new(TableId::TypeDef, (handle.0 + 1) as u32)
+    };
+    let contract = super::intern_type_spec_for_ty(contract, interner, builder);
+    let implementation = builder.add_impl_def(type_token, contract, 0, None);
+    builder.set_method_impl_owner(method, implementation);
 }
 
 pub(super) fn collect_extern_component(

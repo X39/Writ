@@ -213,6 +213,10 @@ pub struct ModuleBuilder {
     pub def_token_map: FxHashMap<DefId, MetadataToken>,
     /// The `on create` hooks of the classes of other modules.
     pub library_create_hooks: FxHashMap<DefId, MetadataToken>,
+    /// What `==` does with the values of a type.
+    pub equality: FxHashMap<DefId, crate::check::ir::Equality>,
+    /// The impls that have their methods in another order than the contract.
+    pub method_order: FxHashMap<DefId, Vec<usize>>,
 
     // DefId -> ordered (name, Ty) param list for each Fn and Impl method.
     // Populated during collect_fn / collect_impl before body emission.
@@ -285,6 +289,8 @@ impl ModuleBuilder {
             attribute_defs: Vec::new(),
             def_token_map: FxHashMap::default(),
             library_create_hooks: FxHashMap::default(),
+            equality: FxHashMap::default(),
+            method_order: FxHashMap::default(),
             fn_param_map: FxHashMap::default(),
             impl_method_param_map: FxHashMap::default(),
             method_to_contract: FxHashMap::default(),
@@ -1056,6 +1062,23 @@ impl ModuleBuilder {
             }
         }
         None
+    }
+
+    /// The methods of an impl in the order of its contract, each with its place in the impl.
+    pub fn methods_in_order<'m, T>(
+        &self,
+        impl_def_id: DefId,
+        methods: &'m [T],
+    ) -> Vec<(usize, &'m T)> {
+        match self.method_order.get(&impl_def_id) {
+            Some(order) => {
+                let order = order.iter();
+                order
+                    .filter_map(|at| Some((*at, methods.get(*at)?)))
+                    .collect()
+            }
+            None => methods.iter().enumerate().collect(),
+        }
     }
 
     /// Whether the method's declared return signature is `Option<T>`.

@@ -40,6 +40,17 @@ pub enum TypeError {
         span: SimpleSpan,
         file: FileId,
     },
+    NoEquality {
+        ty_name: String,
+        contract_name: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    ExternAsValue {
+        name: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
     CannotInferType {
         name: String,
         span: SimpleSpan,
@@ -274,6 +285,27 @@ impl From<TypeError> for Diagnostic {
             } => Diagnostic::error(code::E0104, format!("type `{}` is not callable", ty_name))
                 .with_primary(file, span, "not a function")
                 .build(),
+            TypeError::NoEquality {
+                ty_name,
+                contract_name,
+                span,
+                file,
+            } => Diagnostic::error(
+                code::E0102,
+                format!("values of type `{ty_name}` have no `==`"),
+            )
+            .with_primary(file, span, "compared here")
+            .with_help(format!(
+                "the contract `{contract_name}` would have to declare `operator ==`"
+            ))
+            .build(),
+            TypeError::ExternAsValue { name, span, file } => Diagnostic::error(
+                code::E0104,
+                format!("the extern function `{name}` can only be called, it is no value"),
+            )
+            .with_primary(file, span, "used as a value")
+            .with_help("write a function that calls it, such as `fn() { ... }`")
+            .build(),
             TypeError::CannotInferType { name, span, file } => {
                 Diagnostic::error(code::E0105, format!("cannot infer type for `{}`", name))
                     .with_primary(file, span, "type annotation needed")

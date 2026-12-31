@@ -27,13 +27,22 @@ pub(super) fn check_path(ctx: &mut CheckCtx, segments: &[String], span: SimpleSp
         match entry.kind {
             DefKind::Fn | DefKind::ExternFn => {
                 if let Some(sig) = ctx.type_env.fn_sigs.get(&def_id) {
-                    let ty = ctx
-                        .interner
-                        .func(sig.params.iter().map(|(_, t)| *t).collect(), sig.ret);
-                    return TypedExpr::Path {
+                    let sig = sig.clone();
+                    if entry.kind == DefKind::ExternFn {
+                        let ty = super::ident::extern_as_value(ctx, &fqn, span);
+                        return TypedExpr::Error { ty, span };
+                    }
+                    let (params, ret, _) = super::super::infer::instantiate_generic_fn(
+                        &sig,
+                        &mut ctx.interner,
+                        &mut ctx.unify,
+                    );
+                    let ty = ctx.interner.func(params, ret);
+                    return TypedExpr::GlobalRef {
                         ty,
                         span,
-                        segments: segments.to_vec(),
+                        name: fqn,
+                        def_id,
                     };
                 }
             }

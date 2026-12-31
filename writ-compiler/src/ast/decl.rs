@@ -368,6 +368,27 @@ pub struct AstOpSig {
     pub span: SimpleSpan,
 }
 
+impl AstOpSig {
+    /// The contract of writ-runtime that stands for this operator.
+    pub fn contract(&self) -> &'static str {
+        match self.symbol {
+            AstOpSymbol::Add => "Add",
+            AstOpSymbol::Sub if self.params.is_empty() => "Neg",
+            AstOpSymbol::Sub => "Sub",
+            AstOpSymbol::Mul => "Mul",
+            AstOpSymbol::Div => "Div",
+            AstOpSymbol::Mod => "Mod",
+            AstOpSymbol::Eq => "Eq",
+            AstOpSymbol::Lt => "Ord",
+            AstOpSymbol::Not => "Not",
+            AstOpSymbol::Index => "Index",
+            AstOpSymbol::IndexSet => "IndexSet",
+            AstOpSymbol::BitAnd => "BitAnd",
+            AstOpSymbol::BitOr => "BitOr",
+        }
+    }
+}
+
 /// Operator declaration with body: `operator SYMBOL (params) [-> type] { body }`
 #[derive(Debug, Clone, PartialEq)]
 pub struct AstOpDecl {

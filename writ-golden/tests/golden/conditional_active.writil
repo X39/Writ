@@ -4,7 +4,7 @@
     .method "greet" () -> void pub static {
         .reg r0 void
         .reg r1 string
-        LOAD_STRING r1, 2469  ; line:3 col:5
+        LOAD_STRING r1, 2475  ; line:3 col:5
         CALL_EXTERN r0, 268435457, r1, 1
         RET_VOID
     }

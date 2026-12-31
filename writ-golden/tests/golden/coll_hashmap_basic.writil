@@ -332,28 +332,28 @@
         NEW_ARRAY r0, 3  ; line:66 col:5
         NEW_ARRAY r1, 0
         NEW r2, 67108866, 2, r0
-        LOAD_STRING r4, 2516  ; line:67 col:5
+        LOAD_STRING r4, 2522  ; line:67 col:5
         LOAD_INT r5, 10
         MOV r6, r2
         MOV r7, r4
         MOV r8, r5
         CALL r3, 117440517, r6, 3
-        LOAD_STRING r10, 2521  ; line:68 col:5
+        LOAD_STRING r10, 2527  ; line:68 col:5
         LOAD_INT r11, 20
         MOV r12, r2
         MOV r13, r10
         MOV r14, r11
         CALL r9, 117440517, r12, 3
-        LOAD_STRING r16, 2516  ; line:69 col:5
+        LOAD_STRING r16, 2522  ; line:69 col:5
         MOV r17, r2
         MOV r18, r16
         CALL r15, 117440516, r17, 2
-        LOAD_STRING r20, 2521  ; line:70 col:5
+        LOAD_STRING r20, 2527  ; line:70 col:5
         MOV r21, r2
         MOV r22, r20
         CALL r19, 117440515, r21, 2
         CALL r23, 117440514, r2, 1  ; line:71 col:5
-        LOAD_STRING r25, 2516  ; line:72 col:5
+        LOAD_STRING r25, 2522  ; line:72 col:5
         MOV r26, r2
         MOV r27, r25
         CALL r24, 117440518, r26, 2

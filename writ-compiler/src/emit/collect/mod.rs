@@ -26,6 +26,7 @@ mod walker;
 
 use contracts::{
     collect_contract, collect_extern_component, collect_impl, emit_reflectable_auto_impl,
+    emit_written_equality_impl,
 };
 use encoding::{
     collect_attribute_decl_defs, collect_attributes, collect_component_slots, collect_exports,
@@ -47,7 +48,8 @@ pub use builtins::{inject_dialogue_extern_defs, inject_log_extern_defs};
 /// fallback produce diagnostic E0010.
 /// Info about a Reflectable auto-impl emitted during collect_defs.
 ///
-/// Used to emit synthetic get_type() bodies in emit_all_bodies.
+/// Used to emit synthetic get_type() bodies in emit_all_bodies, and `==` for a type
+/// whose `==` the compiler writes.
 pub struct ReflectableInfo {
     /// The TypeDef's DefId — used to resolve the type_idx token for TYPEOF.
     pub def_id: DefId,
@@ -63,6 +65,8 @@ pub fn collect_defs(
     library_modules: &[&writ_module::Module],
 ) -> (Vec<ReflectableInfo>, HashSet<DefId>) {
     let def_map = &typed_ast.def_map;
+    builder.equality = typed_ast.equality.clone();
+    builder.method_order = typed_ast.method_order.clone();
 
     // 1. ModuleDef: always exactly 1 row.
     let module_name = find_module_name(def_map, asts);
@@ -177,6 +181,7 @@ pub fn collect_defs(
                 );
                 if let Some(&handle) = typedef_handles.get(def_id) {
                     emit_reflectable_auto_impl(handle, *def_id, builder);
+                    emit_written_equality_impl(handle, *def_id, interner, builder);
                     reflectable_infos.push(ReflectableInfo { def_id: *def_id });
                 }
             }
@@ -222,6 +227,7 @@ pub fn collect_defs(
                 );
                 if let Some(&handle) = typedef_handles.get(def_id) {
                     emit_reflectable_auto_impl(handle, *def_id, builder);
+                    emit_written_equality_impl(handle, *def_id, interner, builder);
                     reflectable_infos.push(ReflectableInfo { def_id: *def_id });
                 }
             }

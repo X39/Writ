@@ -1989,8 +1989,8 @@ mod tests {
         // + 4 Phase 116 Hashable impls (int, float, bool, string) = 71
         assert_eq!(
             table.len(),
-            71,
-            "expected 71 dispatch entries (no generic collisions)"
+            71 + 3, // and == of Option, Result and Range
+            "expected 74 dispatch entries (no generic collisions)"
         );
     }
 
@@ -2143,7 +2143,7 @@ mod tests {
         // + 2 Phase 107 dynamic invocation impls (FieldInfo.set, MethodInfo.invoke) = 64
         // + 3 Phase 108 generic reflection impls (Type.type_args, MethodInfo.attributes, FieldInfo.attributes) = 67
         // + 4 Phase 116 Hashable impls (int, float, bool, string) = 71
-        assert_eq!(table.len(), 71);
+        assert_eq!(table.len(), 71 + 3); // and == of Option, Result and Range
 
         // Spot check specific entries using ContractDef-based keys
         let module = &domain.modules[0].module;

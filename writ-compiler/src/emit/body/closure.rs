@@ -355,20 +355,10 @@ pub fn emit_lambda(
         .methoddef_token_by_name(&invoke_name)
         .unwrap_or(0);
 
-    let r_dst = emitter.alloc_reg(ty);
-
     if captures.is_empty() {
-        // Zero-capture: LOAD_NULL + NEW_DELEGATE
-        // Void = Ty(4)
-        let void_ty = crate::check::ty::Ty(4);
-        let r_null = emitter.alloc_reg(void_ty);
-        emitter.emit(Instruction::LoadNull { r_dst: r_null });
-        emitter.emit(Instruction::NewDelegate {
-            r_dst,
-            method_idx: invoke_method_token,
-            r_target: r_null,
-        });
+        super::expr::emit_function_value(emitter, ty, invoke_method_token)
     } else {
+        let r_dst = emitter.alloc_reg(ty);
         let capture_regs: Vec<u16> = captures
             .iter()
             .map(|cap| emitter.locals.get(&cap.name).copied().unwrap_or(0))
@@ -389,7 +379,6 @@ pub fn emit_lambda(
             method_idx: invoke_method_token,
             r_target: r_env,
         });
+        r_dst
     }
-
-    r_dst
 }

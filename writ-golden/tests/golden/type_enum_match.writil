@@ -10,6 +10,19 @@
             RET r1
         }
     }
+    .impl Color : contract_67108865 {
+        .method "eq" (other: Color) -> bool pub {
+            .reg r0 Color
+            .reg r1 Color
+            .reg r2 int
+            .reg r3 int
+            .reg r4 bool
+            GET_TAG r2, r0
+            GET_TAG r3, r1
+            CMP_EQ_I r4, r2, r3
+            RET r4
+        }
+    }
     .method "pick" (c: Color) -> int static {
         .locals {
             r0: Color "c" [0, 106)
@@ -40,7 +53,7 @@
         .reg r0 int
         .reg r1 Color
         NEW_ENUM r1, 33554433, 0, 0, r0  ; line:16 col:5
-        CALL r0, 117440514, r1, 1
+        CALL r0, 117440515, r1, 1
         RET_VOID
     }
 }

@@ -14,6 +14,7 @@
 //! All primitive and array contract implementations are marked as intrinsic
 //! (flag 0x80) since they map to native operations, not IL method bodies.
 
+use crate::instruction::Instruction;
 use crate::module::MethodBody;
 use crate::signature::{TypeSignature, encode_method_signature, encode_type_signature};
 use crate::tables::{
@@ -298,6 +299,113 @@ fn add_intrinsic_type_method(
     )
 }
 
+/// Add the `==` of a type, with its code. The two values are in r0 and r1.
+fn add_equality(
+    builder: &mut ModuleBuilder,
+    type_token: MetadataToken,
+    ty: TypeSignature,
+    registers: u16,
+    code: &[Instruction],
+) {
+    let contract = encode_type_signature(&generic_type("Eq", vec![ty.clone()]))
+        .expect("writ-runtime contract specialization must fit the module format");
+    let contract = builder.add_type_spec(&contract);
+    let implementation = builder.add_impl_def(type_token, contract);
+    let signature = method_signature(&[ty], &TypeSignature::Bool);
+    let mut body = empty_body();
+    body.register_types = vec![0; registers as usize];
+    body.code = encoded(code);
+    builder.add_impl_method(
+        implementation,
+        "eq",
+        &signature,
+        PUBLIC_FLAG,
+        registers,
+        body,
+    );
+}
+
+fn encoded(code: &[Instruction]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for instruction in code {
+        instruction
+            .encode(&mut bytes)
+            .expect("writing to memory cannot fail");
+    }
+    bytes
+}
+
+/// `r_dst = r_base == r_base + 1`, by the `==` of their type.
+fn call_equality(eq_contract: MetadataToken, r_dst: u16, r_base: u16) -> Instruction {
+    Instruction::CallVirt {
+        r_dst,
+        r_obj: r_base,
+        contract_idx: eq_contract.0,
+        slot: 0,
+        r_base,
+        argc: 2,
+    }
+}
+
+/// `Option`, `Result` and `Range` have the `==` of every enum and struct.
+fn add_equality_of_core_types(
+    builder: &mut ModuleBuilder,
+    eq_contract: MetadataToken,
+    [option, result, range]: [MetadataToken; 3],
+    range_fields: [MetadataToken; 4],
+) {
+    let param = TypeSignature::GenericParam;
+    let data = |r_dst, r_enum| Instruction::ExtractField {
+        r_dst,
+        r_enum,
+        field_idx: 0,
+    };
+    let same_data = [
+        data(2, 0),
+        data(3, 1),
+        call_equality(eq_contract, 4, 2),
+        Instruction::Ret { r_src: 4 },
+    ];
+    // Without a value an option is null, which is no enum. So both have one here.
+    add_equality(builder, option, option_of(param(0)), 5, &same_data);
+
+    let tag = |r_dst, r_enum| Instruction::GetTag { r_dst, r_enum };
+    let other_variant = Instruction::Ret { r_src: 4 };
+    let branch = |offset| Instruction::BrTrue { r_cond: 4, offset };
+    let skipped = encoded(&[branch(0), other_variant.clone()]).len();
+    let mut code = vec![
+        tag(2, 0),
+        tag(3, 1),
+        Instruction::CmpEqI {
+            r_dst: 4,
+            r_a: 2,
+            r_b: 3,
+        },
+        branch(skipped as i32),
+        other_variant,
+    ];
+    code.extend(same_data);
+    let ty = generic_type("Result", vec![param(0), param(1)]);
+    add_equality(builder, result, ty, 5, &code);
+
+    let mut code = vec![Instruction::LoadTrue { r_dst: 5 }];
+    for field in range_fields {
+        code.extend([0, 1].map(|r_obj| Instruction::GetField {
+            r_dst: 2 + r_obj,
+            r_obj,
+            field_token: field.0,
+        }));
+        code.push(call_equality(eq_contract, 4, 2));
+        code.push(Instruction::BitAnd {
+            r_dst: 5,
+            r_a: 5,
+            r_b: 4,
+        });
+    }
+    code.push(Instruction::Ret { r_src: 5 });
+    add_equality(builder, range, range_of(param(0)), 6, &code);
+}
+
 /// Build the complete `writ-runtime` virtual module.
 ///
 /// This module is constructed programmatically in memory and provides all
@@ -508,10 +616,13 @@ pub fn build_writ_runtime_module() -> Module {
 
     // Range<T> (kind=Struct=0) with 4 fields
     let range_type = builder.add_type_def("Range", "writ", TypeDefKind::Struct, 0);
-    builder.add_field_def("start", &[0x12, 0x00, 0x00], FIELD_FLAG_READONLY); // GenericParam ordinal 0 = T
-    builder.add_field_def("end", &[0x12, 0x00, 0x00], FIELD_FLAG_READONLY);
-    builder.add_field_def("start_inclusive", &[0x03], FIELD_FLAG_READONLY); // bool
-    builder.add_field_def("end_inclusive", &[0x03], FIELD_FLAG_READONLY);
+    let range_fields = [
+        ("start", &[0x12, 0x00, 0x00][..]), // GenericParam ordinal 0 = T
+        ("end", &[0x12, 0x00, 0x00]),
+        ("start_inclusive", &[0x03]), // bool
+        ("end_inclusive", &[0x03]),
+    ]
+    .map(|(name, ty)| builder.add_field_def(name, ty, FIELD_FLAG_READONLY));
     builder.add_generic_param(range_type, TYPE_GENERIC_OWNER_KIND, 0, "T");
 
     // ────────────────────────────────────────────────────────────────
@@ -789,6 +900,9 @@ pub fn build_writ_runtime_module() -> Module {
         vec![TypeSignature::String],
         "string_into_string",
     );
+
+    let core_types = [option_type, result_type, range_type];
+    add_equality_of_core_types(&mut builder, eq_contract, core_types, range_fields);
 
     // --- Primitive Reflectable implementations (4) ---
     add_intrinsic_impl(&mut builder, int_type, reflectable_contract, "int_get_type");
@@ -1674,7 +1788,8 @@ mod tests {
             .iter()
             .filter(|row| row.contract.table_id() == TableId::TypeSpec.as_u8())
             .collect();
-        assert_eq!(specialized_impls.len(), 36);
+        // The operators of the built-in types, and `==` of Option, Result and Range.
+        assert_eq!(specialized_impls.len(), 36 + 3);
 
         assert_eq!(
             contract_specialization_for_method(&module, "int_into_float"),
@@ -1969,7 +2084,10 @@ mod tests {
     fn all_intrinsic_methods_have_intrinsic_flag() {
         let module = build_writ_runtime_module();
         for method in &module.method_defs {
-            // All methods in the virtual module should be intrinsic
+            // Only the `==` of Option, Result and Range has code.
+            if str_from_heap(&module, method.name) == "eq" {
+                continue;
+            }
             assert!(
                 method.flags & METHOD_FLAG_INTRINSIC != 0,
                 "method should have intrinsic flag set, flags=0x{:04x}",

@@ -10,6 +10,19 @@
             RET r1
         }
     }
+    .impl Direction : contract_67108865 {
+        .method "eq" (other: Direction) -> bool pub {
+            .reg r0 Direction
+            .reg r1 Direction
+            .reg r2 int
+            .reg r3 int
+            .reg r4 bool
+            GET_TAG r2, r0
+            GET_TAG r3, r1
+            CMP_EQ_I r4, r2, r3
+            RET r4
+        }
+    }
     .method "main" () -> void static {
         .locals {
             r0: writ::Type<Direction> "t" [8, 10)

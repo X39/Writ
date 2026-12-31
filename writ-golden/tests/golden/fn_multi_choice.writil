@@ -6,7 +6,7 @@
         .method "__invoke_0" () -> void static {
             .reg r0 void
             .reg r1 string
-            LOAD_STRING r1, 2549  ; line:10 col:53
+            LOAD_STRING r1, 2555  ; line:10 col:53
             CALL_EXTERN r0, 268435457, r1, 1
             RET_VOID
         }
@@ -36,8 +36,8 @@
         .reg r5 fn()
         .reg r6 void
         .reg r7 int
-        LOAD_STRING r3, 2534  ; line:10 col:5
-        LOAD_STRING r4, 2544
+        LOAD_STRING r3, 2540  ; line:10 col:5
+        LOAD_STRING r4, 2550
         LOAD_NULL r6
         NEW_DELEGATE r5, 117440516, r6
         CALL_EXTERN r2, 268435459, r3, 3

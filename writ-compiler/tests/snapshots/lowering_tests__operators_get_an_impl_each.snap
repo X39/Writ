@@ -12,16 +12,16 @@ Ast {
                         name: "Eq",
                         args: [
                             Named {
-                                name: "vec2",
-                                span: 31..35,
+                                name: "MyNum",
+                                span: 32..37,
                             },
                         ],
-                        span: 12..53,
+                        span: 13..55,
                     },
                 ),
                 target: Named {
-                    name: "vec2",
-                    span: 5..9,
+                    name: "MyNum",
+                    span: 5..10,
                 },
                 members: [
                     Fn(
@@ -29,45 +29,45 @@ Ast {
                             attrs: [],
                             vis: None,
                             name: "eq",
-                            name_span: 21..23,
+                            name_span: 22..24,
                             generics: [],
                             params: [
                                 SelfParam {
                                     mutable: false,
-                                    span: 12..53,
+                                    span: 13..55,
                                 },
                                 Regular(
                                     AstParam {
                                         name: "other",
-                                        name_span: 24..29,
+                                        name_span: 25..30,
                                         ty: Named {
-                                            name: "vec2",
-                                            span: 31..35,
+                                            name: "MyNum",
+                                            span: 32..37,
                                         },
-                                        span: 24..35,
+                                        span: 25..37,
                                     },
                                 ),
                             ],
                             return_type: Some(
                                 Named {
                                     name: "bool",
-                                    span: 40..44,
+                                    span: 42..46,
                                 },
                             ),
                             body: [
                                 Expr {
                                     expr: BoolLit {
                                         value: true,
-                                        span: 47..51,
+                                        span: 49..53,
                                     },
-                                    span: 47..51,
+                                    span: 49..53,
                                 },
                             ],
-                            span: 12..53,
+                            span: 13..55,
                         },
                     ),
                 ],
-                span: 12..53,
+                span: 13..55,
             },
         ),
         Impl(
@@ -75,74 +75,65 @@ Ast {
                 generics: [],
                 contract: Some(
                     Generic {
-                        name: "Ne",
+                        name: "Ord",
                         args: [
                             Named {
-                                name: "vec2",
-                                span: 31..35,
+                                name: "MyNum",
+                                span: 74..79,
                             },
                         ],
-                        span: 0..55,
+                        span: 56..98,
                     },
                 ),
                 target: Named {
-                    name: "vec2",
-                    span: 5..9,
+                    name: "MyNum",
+                    span: 5..10,
                 },
                 members: [
                     Fn(
                         AstFnDecl {
                             attrs: [],
                             vis: None,
-                            name: "ne",
-                            name_span: 0..55,
+                            name: "lt",
+                            name_span: 65..66,
                             generics: [],
                             params: [
+                                SelfParam {
+                                    mutable: false,
+                                    span: 56..98,
+                                },
                                 Regular(
                                     AstParam {
                                         name: "other",
-                                        name_span: 0..55,
+                                        name_span: 67..72,
                                         ty: Named {
-                                            name: "vec2",
-                                            span: 31..35,
+                                            name: "MyNum",
+                                            span: 74..79,
                                         },
-                                        span: 0..55,
+                                        span: 67..79,
                                     },
                                 ),
                             ],
                             return_type: Some(
                                 Named {
                                     name: "bool",
-                                    span: 0..55,
+                                    span: 84..88,
                                 },
                             ),
                             body: [
-                                Return {
-                                    value: Some(
-                                        UnaryPrefix {
-                                            op: Not,
-                                            expr: Binary {
-                                                left: SelfLit {
-                                                    span: 0..55,
-                                                },
-                                                op: Eq,
-                                                right: Ident {
-                                                    name: "other",
-                                                    span: 0..55,
-                                                },
-                                                span: 0..55,
-                                            },
-                                            span: 0..55,
-                                        },
-                                    ),
-                                    span: 0..55,
+                                Expr {
+                                    expr: BoolLit {
+                                        value: false,
+                                        span: 91..96,
+                                    },
+                                    span: 91..96,
                                 },
                             ],
-                            span: 0..55,
+                            span: 56..98,
                         },
                     ),
                 ],
-                span: 0..55,
+                span: 56..98,
             },
         ),
     ],

@@ -9,6 +9,7 @@ pub(crate) mod check_stmt;
 pub(crate) mod desugar;
 pub mod env;
 pub(crate) mod env_build;
+mod equality;
 pub(crate) mod error;
 pub(crate) mod infer;
 pub mod ir;
@@ -130,6 +131,8 @@ pub fn typecheck(
             })
             .collect();
 
+    let equality = equality::of_all_types(&resolved.def_map, &type_env, &mut ctx.interner);
+
     // 6. Retain contextual inference results needed by code generation, then
     //    collect diagnostics and extract the interner.
     ctx.unify.record_resolutions(&mut ctx.interner);
@@ -141,6 +144,8 @@ pub fn typecheck(
         decls: typed_decls,
         def_map: resolved.def_map,
         struct_field_types,
+        equality,
+        method_order: type_env.method_order(),
         conditional_fns: type_env.conditional_fns.clone(),
         fallback_for_conditional: type_env.fallback_for_conditional.clone(),
     };

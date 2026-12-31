@@ -22,7 +22,7 @@ use writ_diagnostics::FileId;
 
 use writ_module::instruction::Instruction;
 
-use crate::check::ir::{TypedAst, TypedDecl, TypedExpr, TypedLiteral, TypedStmt};
+use crate::check::ir::{Equality, TypedAst, TypedDecl, TypedExpr, TypedLiteral, TypedStmt};
 use crate::check::ty::{Ty, TyInterner, TyKind};
 use crate::emit::collect::ReflectableInfo;
 use crate::emit::module_builder::ModuleBuilder;
@@ -99,7 +99,7 @@ pub struct BodyEmitter<'a> {
     pub pending_strings: Vec<(usize, String)>,
     /// Struct field types from the type checker.
     /// Maps struct DefId -> ordered list of (field_name, field_ty).
-    /// Used by emit_struct_eq / emit_struct_neq for field-by-field structural equality.
+    /// Used for the `==` that the compiler writes.
     pub struct_field_types: &'a FxHashMap<DefId, Vec<(String, crate::check::ty::Ty)>>,
 }
 
@@ -536,7 +536,8 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                 def_id: impl_def_id,
                 methods,
             } => {
-                for (method_idx, (def_id, body)) in methods.iter().enumerate() {
+                let methods = builder.methods_in_order(*impl_def_id, methods);
+                for (method_idx, (_, (def_id, body))) in methods.into_iter().enumerate() {
                     if expr_has_error(body) {
                         let method_name = typed_ast
                             .def_map
@@ -756,6 +757,22 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
             pending_strings: Vec::new(),
             label_allocator: labels::LabelAllocator::new(),
         });
+
+        if let Some(Equality::Written { ty, variants, .. }) = builder.equality.get(&info.def_id) {
+            let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
+            expr::emit_written_equality(&mut emitter, info.def_id, *ty, variants);
+            bodies.push(EmittedBody {
+                method_def_id: None,
+                file: None,
+                reg_count: emitter.regs.reg_count(),
+                reg_types: emitter.regs.types().to_vec(),
+                instructions: emitter.instructions,
+                source_spans: Vec::new(),
+                debug_locals: Vec::new(),
+                pending_strings: Vec::new(),
+                label_allocator: emitter.labels,
+            });
+        }
     }
 
     // Emit lambda bodies as separate EmittedBody entries.

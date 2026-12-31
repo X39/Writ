@@ -14,12 +14,38 @@
             RET r1
         }
     }
+    .impl Alpha : contract_67108865 {
+        .method "eq" (other: Alpha) -> bool pub {
+            .reg r0 Alpha
+            .reg r1 Alpha
+            .reg r2 int
+            .reg r3 int
+            .reg r4 bool
+            GET_FIELD r2, r0, token(83886081)
+            GET_FIELD r3, r1, token(83886081)
+            CMP_EQ_I r4, r2, r3
+            RET r4
+        }
+    }
     .impl Beta : contract_50331684 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int
             TYPEOF r1, 33554434
             RET r1
+        }
+    }
+    .impl Beta : contract_67108866 {
+        .method "eq" (other: Beta) -> bool pub {
+            .reg r0 Beta
+            .reg r1 Beta
+            .reg r2 int
+            .reg r3 int
+            .reg r4 bool
+            GET_FIELD r2, r0, token(83886082)
+            GET_FIELD r3, r1, token(83886082)
+            CMP_EQ_I r4, r2, r3
+            RET r4
         }
     }
     .method "main" () -> bool static {
@@ -35,10 +61,10 @@
         .reg r5 bool
         TYPEOF r0, 33554433  ; line:5 col:5
         TYPEOF r1, 33554433
-        CMP_EQ_I r2, r0, r1
+        CMP_EQ_R r2, r0, r1
         TYPEOF r3, 33554433  ; line:6 col:5
         TYPEOF r4, 33554434
-        CMP_EQ_I r5, r3, r4
+        CMP_EQ_R r5, r3, r4
         RET r2  ; line:7 col:5
     }
 }

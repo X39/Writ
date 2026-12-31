@@ -5,7 +5,7 @@ use chumsky::span::SimpleSpan;
 use super::super::error::TypeError;
 use super::super::ir::TypedExpr;
 use super::super::mutability;
-use super::super::ty::TyKind;
+use super::super::ty::{Ty, TyKind};
 use super::CheckCtx;
 use super::check_expr;
 use crate::ast::expr::AstExpr;
@@ -589,6 +589,53 @@ pub(super) fn check_bracket_access(
     span: SimpleSpan,
 ) -> TypedExpr {
     let typed_obj = check_expr(ctx, object);
+    check_typed_bracket_access(ctx, typed_obj, index, span)
+}
+
+/// Whether `[]` on this type is an operator of the type, and not a place in an array
+/// or a component of an entity.
+pub(super) fn is_indexed_by_operator(ctx: &CheckCtx, ty: Ty) -> bool {
+    matches!(
+        ctx.interner.kind(ty),
+        TyKind::Struct(_)
+            | TyKind::Class(_)
+            | TyKind::Enum(_)
+            | TyKind::Contract(_)
+            | TyKind::GenericParam(_)
+    )
+}
+
+/// Report a type that has neither places nor this operator.
+pub(super) fn no_index(
+    ctx: &mut CheckCtx,
+    object: TypedExpr,
+    args: Vec<TypedExpr>,
+    operator: &str,
+    span: SimpleSpan,
+) -> TypedExpr {
+    if ctx.is_error(object.ty()) || args.iter().any(|arg| ctx.is_error(arg.ty())) {
+        let ty = ctx.interner.error();
+        return TypedExpr::Error { ty, span };
+    }
+    let ty = ctx.emit_error(TypeError::TypeMismatch {
+        expected: "array or entity".to_string(),
+        found: ctx.display_ty(object.ty()),
+        expected_span: span,
+        found_span: object.span(),
+        file: ctx.current_file,
+        help: Some(format!(
+            "bracket access requires an array, an entity or a type with `operator {operator}`"
+        )),
+    });
+    TypedExpr::Error { ty, span }
+}
+
+pub(super) fn check_typed_bracket_access(
+    ctx: &mut CheckCtx,
+    typed_obj: TypedExpr,
+    index: &AstExpr,
+    span: SimpleSpan,
+) -> TypedExpr {
     let obj_ty = typed_obj.ty();
 
     // Poison propagation
@@ -699,23 +746,14 @@ pub(super) fn check_bracket_access(
             }
         }
         _ => {
-            // Not indexable
             let typed_index = check_expr(ctx, index);
-            let ty_name = ctx.display_ty(obj_ty);
-            let err_ty = ctx.emit_error(TypeError::TypeMismatch {
-                expected: "array or entity".to_string(),
-                found: ty_name,
-                expected_span: span,
-                found_span: typed_obj.span(),
-                file: ctx.current_file,
-                help: Some("bracket access requires an array or entity type".to_string()),
-            });
-            TypedExpr::Index {
-                ty: err_ty,
-                span,
-                receiver: Box::new(typed_obj),
-                index: Box::new(typed_index),
+            if is_indexed_by_operator(ctx, obj_ty)
+                && let Some(operator) =
+                    super::operators::find(ctx, obj_ty, "Index", &[&typed_index], span)
+            {
+                return super::operators::call(ctx, operator, typed_obj, vec![typed_index], span);
             }
+            no_index(ctx, typed_obj, vec![typed_index], "[]", span)
         }
     }
 }

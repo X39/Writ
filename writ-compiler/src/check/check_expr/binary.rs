@@ -4,9 +4,10 @@ use chumsky::span::SimpleSpan;
 
 use super::super::error::TypeError;
 use super::super::ir::TypedExpr;
-use super::super::ty::TyKind;
+use super::super::ty::{Ty, TyKind};
 use super::CheckCtx;
 use super::check_expr;
+use super::operators;
 use crate::ast::expr::{AstExpr, BinaryOp, PrefixOp};
 
 pub(super) fn check_binary(
@@ -29,9 +30,11 @@ pub(super) fn check_binary(
             left: Box::new(typed_left),
             op: op.clone(),
             right: Box::new(typed_right),
+            contract: None,
         };
     }
 
+    let mut contract = None;
     let result_ty = match op {
         // Arithmetic: both same numeric, result same type
         BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => {
@@ -59,14 +62,25 @@ pub(super) fn check_binary(
                     ctx.interner.string_ty()
                 }
                 _ => {
-                    let op_str = match op {
-                        BinaryOp::Add => "+",
-                        BinaryOp::Sub => "-",
-                        BinaryOp::Mul => "*",
-                        BinaryOp::Div => "/",
-                        BinaryOp::Mod => "%",
+                    let (op_str, name) = match op {
+                        BinaryOp::Add => ("+", "Add"),
+                        BinaryOp::Sub => ("-", "Sub"),
+                        BinaryOp::Mul => ("*", "Mul"),
+                        BinaryOp::Div => ("/", "Div"),
+                        BinaryOp::Mod => ("%", "Mod"),
                         _ => unreachable!(),
                     };
+                    let found = operators::find(ctx, left_ty, name, &[&typed_right], span);
+                    if let Some(operator) = found {
+                        return TypedExpr::Binary {
+                            ty: operator.result,
+                            span,
+                            left: Box::new(typed_left),
+                            op: op.clone(),
+                            right: Box::new(typed_right),
+                            contract: Some(operator.contract),
+                        };
+                    }
                     ctx.emit_error(TypeError::TypeMismatch {
                         expected: ctx.display_ty(left_ty),
                         found: ctx.display_ty(right_ty),
@@ -83,12 +97,67 @@ pub(super) fn check_binary(
         }
 
         // Comparison: same type, result bool
-        BinaryOp::Eq
-        | BinaryOp::NotEq
-        | BinaryOp::Lt
-        | BinaryOp::Gt
-        | BinaryOp::LtEq
-        | BinaryOp::GtEq => {
+        BinaryOp::Lt | BinaryOp::Gt | BinaryOp::LtEq | BinaryOp::GtEq
+            if !is_ordered(ctx, left_ty) || !is_ordered(ctx, right_ty) =>
+        {
+            // a > b is b < a, so the operator of the other operand decides.
+            let (less, more) = match op {
+                BinaryOp::Lt | BinaryOp::LtEq => (&typed_left, &typed_right),
+                _ => (&typed_right, &typed_left),
+            };
+            let found = operators::find(ctx, less.ty(), "Ord", &[more], span);
+            contract = found.map(|operator| operator.contract);
+            // a <= b is a < b || a == b.
+            let same = matches!(op, BinaryOp::Lt | BinaryOp::Gt)
+                || ctx
+                    .unify
+                    .unify(left_ty, right_ty, &mut ctx.interner)
+                    .is_ok();
+            if contract.is_some() && same {
+                ctx.interner.bool_ty()
+            } else {
+                ctx.emit_error(TypeError::TypeMismatch {
+                    expected: ctx.display_ty(left_ty),
+                    found: ctx.display_ty(right_ty),
+                    expected_span: typed_left.span(),
+                    found_span: typed_right.span(),
+                    file: ctx.current_file,
+                    help: Some("this comparison requires a type with `operator <`".to_string()),
+                })
+            }
+        }
+        BinaryOp::Eq | BinaryOp::NotEq => {
+            let same = operators::same_for_equality(ctx, left_ty, right_ty);
+            let without = same
+                .then(|| operators::without_equality(ctx, left_ty))
+                .flatten();
+            let is_contract = matches!(ctx.interner.kind(left_ty), TyKind::Contract(_));
+            if let Some(without) = without {
+                ctx.emit_error(TypeError::NoEquality {
+                    ty_name: ctx.display_ty(left_ty),
+                    contract_name: ctx.display_ty(without),
+                    span,
+                    file: ctx.current_file,
+                })
+            } else if same && !is_contract {
+                ctx.interner.bool_ty()
+            } else if let Some(operator) =
+                operators::find(ctx, left_ty, "Eq", &[&typed_right], span)
+            {
+                contract = Some(operator.contract);
+                ctx.interner.bool_ty()
+            } else {
+                ctx.emit_error(TypeError::TypeMismatch {
+                    expected: ctx.display_ty(left_ty),
+                    found: ctx.display_ty(right_ty),
+                    expected_span: typed_left.span(),
+                    found_span: typed_right.span(),
+                    file: ctx.current_file,
+                    help: Some("comparison requires matching types".to_string()),
+                })
+            }
+        }
+        BinaryOp::Lt | BinaryOp::Gt | BinaryOp::LtEq | BinaryOp::GtEq => {
             if ctx
                 .unify
                 .unify(left_ty, right_ty, &mut ctx.interner)
@@ -136,7 +205,18 @@ pub(super) fn check_binary(
         // Bitwise: both int, result int
         BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::Shl | BinaryOp::Shr => {
             let int_ty = ctx.interner.int();
-            if left_ty != int_ty || right_ty != int_ty {
+            let name = match op {
+                BinaryOp::BitAnd => Some("BitAnd"),
+                BinaryOp::BitOr => Some("BitOr"),
+                _ => None,
+            };
+            let found = name
+                .filter(|_| left_ty != int_ty)
+                .and_then(|name| operators::find(ctx, left_ty, name, &[&typed_right], span));
+            if let Some(operator) = found {
+                contract = Some(operator.contract);
+                operator.result
+            } else if left_ty != int_ty || right_ty != int_ty {
                 ctx.emit_error(TypeError::TypeMismatch {
                     expected: "int".to_string(),
                     found: ctx.display_ty(if left_ty != int_ty { left_ty } else { right_ty }),
@@ -161,7 +241,18 @@ pub(super) fn check_binary(
         left: Box::new(typed_left),
         op: op.clone(),
         right: Box::new(typed_right),
+        contract,
     }
+}
+
+/// Whether the instructions for numbers compare values of this type. What a type
+/// without a name yet will be, inference decides.
+fn is_ordered(ctx: &mut CheckCtx, ty: Ty) -> bool {
+    let ty = ctx.unify.resolve_ty(ty, &ctx.interner);
+    matches!(
+        ctx.interner.kind(ty),
+        TyKind::Int | TyKind::Float | TyKind::Infer(_)
+    )
 }
 
 pub(super) fn check_unary_prefix(
@@ -180,6 +271,19 @@ pub(super) fn check_unary_prefix(
             op: op.clone(),
             expr: Box::new(typed_expr),
         };
+    }
+
+    let operator = match op {
+        PrefixOp::Neg if !matches!(ctx.interner.kind(inner_ty), TyKind::Int | TyKind::Float) => {
+            operators::find(ctx, inner_ty, "Neg", &[], span)
+        }
+        PrefixOp::Not if *ctx.interner.kind(inner_ty) != TyKind::Bool => {
+            operators::find(ctx, inner_ty, "Not", &[], span)
+        }
+        _ => None,
+    };
+    if let Some(operator) = operator {
+        return operators::call(ctx, operator, typed_expr, Vec::new(), span);
     }
 
     let result_ty = match op {

@@ -169,6 +169,8 @@ fn make_clean_ast() -> TypedAst {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     }
@@ -189,6 +191,8 @@ fn make_ast_with_error_expr() -> TypedAst {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     }
@@ -211,6 +215,8 @@ fn make_ast_with_error_stmt() -> TypedAst {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     }
@@ -348,6 +354,7 @@ fn test_emit_binary_int_add() {
             value: TypedLiteral::Int(1),
         }),
         op: BinaryOp::Add,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_int,
             span: dummy_span(),
@@ -392,6 +399,7 @@ fn test_emit_binary_float_mul() {
             value: TypedLiteral::Float(3.0),
         }),
         op: BinaryOp::Mul,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_float,
             span: dummy_span(),
@@ -436,6 +444,7 @@ fn test_emit_generic_equality_uses_eq_contract_dispatch() {
             name: "a".to_string(),
         }),
         op: BinaryOp::Eq,
+        contract: None,
         right: Box::new(TypedExpr::Var {
             ty: ty_generic,
             span: dummy_span(),
@@ -486,6 +495,7 @@ fn test_emit_generic_inequality_negates_eq_contract_result() {
             name: "a".to_string(),
         }),
         op: BinaryOp::NotEq,
+        contract: None,
         right: Box::new(TypedExpr::Var {
             ty: ty_generic,
             span: dummy_span(),
@@ -3063,6 +3073,7 @@ fn test_string_concat_emits_str_concat() {
             value: TypedLiteral::String("a".to_string()),
         }),
         op: BinaryOp::Add,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_str,
             span: dummy_span(),
@@ -3139,6 +3150,7 @@ fn test_const_fold_int_addition() {
             value: TypedLiteral::Int(2),
         }),
         op: BinaryOp::Add,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_int,
             span: dummy_span(),
@@ -3169,6 +3181,7 @@ fn test_const_fold_float_multiplication() {
             value: TypedLiteral::Float(2.0),
         }),
         op: BinaryOp::Mul,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_float,
             span: dummy_span(),
@@ -3199,6 +3212,7 @@ fn test_const_fold_non_constant_returns_none() {
             name: "x".to_string(),
         }),
         op: BinaryOp::Add,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_int,
             span: dummy_span(),
@@ -3229,6 +3243,7 @@ fn test_const_fold_subtraction() {
             value: TypedLiteral::Int(10),
         }),
         op: BinaryOp::Sub,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_int,
             span: dummy_span(),
@@ -3337,6 +3352,8 @@ fn make_two_fn_ast_error_first() -> (TypedAst, TyInterner, DefId, DefId) {
         ],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -3396,6 +3413,8 @@ fn make_two_fn_ast_both_valid() -> (TypedAst, TyInterner) {
         ],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -3451,6 +3470,8 @@ fn make_two_fn_ast_both_error() -> (TypedAst, TyInterner) {
         ],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -3689,6 +3710,7 @@ fn test_const_decl_foldable_emits_load_int() {
             value: TypedLiteral::Int(2),
         }),
         op: BinaryOp::Add,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_int,
             span: dummy_span(),
@@ -3700,6 +3722,8 @@ fn test_const_decl_foldable_emits_load_int() {
         decls: vec![TypedDecl::Const { def_id, value }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -3743,6 +3767,7 @@ fn test_const_decl_non_foldable_emits_instructions() {
             name: "x".to_string(),
         }),
         op: BinaryOp::Add,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_int,
             span: dummy_span(),
@@ -3754,6 +3779,8 @@ fn test_const_decl_non_foldable_emits_instructions() {
         decls: vec![TypedDecl::Const { def_id, value }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -3806,6 +3833,8 @@ fn test_lambda_body_emitted_as_separate_body_entry() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -3891,6 +3920,8 @@ fn test_capturing_lambda_method_metadata_decodes_regular_signature_and_receiver(
         ],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -3983,6 +4014,8 @@ fn test_zero_capture_lambda_method_metadata_decodes_static_signature() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -4044,6 +4077,7 @@ fn test_capturing_lambda_body_places_params_before_capture_temporaries() {
                 name: "value".to_string(),
             }),
             op: BinaryOp::Add,
+            contract: None,
             right: Box::new(TypedExpr::Var {
                 ty: ty_int,
                 span: dummy_span(),
@@ -4059,6 +4093,8 @@ fn test_capturing_lambda_body_places_params_before_capture_temporaries() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -4134,6 +4170,8 @@ fn test_zero_capture_lambda_body_starts_params_at_r0() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -4204,6 +4242,8 @@ fn test_lambdas_in_separate_functions_use_module_wide_method_tokens() {
         ],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -4275,6 +4315,8 @@ fn test_nested_lambda_body_uses_inner_method_token() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -4337,6 +4379,8 @@ fn test_nullable_lambda_tail_is_lifted_into_some() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -4396,6 +4440,8 @@ fn test_string_literal_interning_via_emit_bodies() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -4432,6 +4478,8 @@ fn test_string_literal_pending_strings_populated() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -4509,6 +4557,8 @@ fn test_two_string_literals_produce_different_pending_entries() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -4900,6 +4950,7 @@ fn test_str_build_three_part_chain_emits_str_build() {
                 value: TypedLiteral::String("a".to_string()),
             }),
             op: BinaryOp::Add,
+            contract: None,
             right: Box::new(TypedExpr::Literal {
                 ty: ty_str,
                 span: dummy_span(),
@@ -4907,6 +4958,7 @@ fn test_str_build_three_part_chain_emits_str_build() {
             }),
         }),
         op: BinaryOp::Add,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_str,
             span: dummy_span(),
@@ -4949,6 +5001,7 @@ fn test_str_build_four_part_chain_emits_str_build() {
                     value: TypedLiteral::String("a".to_string()),
                 }),
                 op: BinaryOp::Add,
+                contract: None,
                 right: Box::new(TypedExpr::Literal {
                     ty: ty_str,
                     span: dummy_span(),
@@ -4956,6 +5009,7 @@ fn test_str_build_four_part_chain_emits_str_build() {
                 }),
             }),
             op: BinaryOp::Add,
+            contract: None,
             right: Box::new(TypedExpr::Literal {
                 ty: ty_str,
                 span: dummy_span(),
@@ -4963,6 +5017,7 @@ fn test_str_build_four_part_chain_emits_str_build() {
             }),
         }),
         op: BinaryOp::Add,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_str,
             span: dummy_span(),
@@ -5000,6 +5055,7 @@ fn test_str_build_two_part_still_uses_str_concat() {
             value: TypedLiteral::String("a".to_string()),
         }),
         op: BinaryOp::Add,
+        contract: None,
         right: Box::new(TypedExpr::Literal {
             ty: ty_str,
             span: dummy_span(),

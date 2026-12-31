@@ -20,12 +20,38 @@ pub struct TypedAst {
     /// Maps struct DefId -> ordered list of (field_name, field_ty).
     /// Used by the emitter for field-by-field structural equality emission.
     pub struct_field_types: FxHashMap<DefId, Vec<(String, Ty)>>,
+    /// What `==` does with the values of a type.
+    pub equality: FxHashMap<DefId, Equality>,
+    /// The impls that have their methods in another order than the contract: the place
+    /// in the impl of each method of the contract.
+    pub method_order: FxHashMap<DefId, Vec<usize>>,
     /// Condition-name map for [Conditional] functions. Empty when no conditions are used.
     /// Transferred from TypeEnv after type checking for downstream emit consumption.
     pub conditional_fns: FxHashMap<DefId, String>,
     /// Conditional fn -> fallback fn mapping. Empty when no conditions are used.
     /// Transferred from TypeEnv after type checking for downstream emit consumption.
     pub fallback_for_conditional: FxHashMap<DefId, DefId>,
+}
+
+/// The `==` of a type with a name.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Equality {
+    /// The type declares `operator ==`.
+    Own,
+    /// Two values are equal if they are the same object, entity or component.
+    Reference,
+    /// The compiler writes the operator: each value inside has to be equal.
+    Written {
+        /// The type with its own type parameters, such as `Pair<T>`.
+        ty: Ty,
+        /// `Eq` of this type.
+        contract: Ty,
+        /// The type of the operator as a function.
+        method: Ty,
+        /// The values in each variant of an enum. The fields of a struct are in
+        /// `struct_field_types`.
+        variants: Vec<Vec<Ty>>,
+    },
 }
 
 /// A typed expression. Every variant carries `ty: Ty` and `span: SimpleSpan`.
@@ -91,6 +117,9 @@ pub enum TypedExpr {
         left: Box<TypedExpr>,
         op: BinaryOp,
         right: Box<TypedExpr>,
+        /// The contract with the method for this operator, such as
+        /// `Add<Money, Money>`, unless the operator is built in.
+        contract: Option<Ty>,
     },
     UnaryPrefix {
         ty: Ty,

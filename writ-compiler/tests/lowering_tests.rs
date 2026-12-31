@@ -186,24 +186,23 @@ fn operator_unary_not_desugars_to_not_contract() {
     insta::assert_debug_snapshot!(ast);
 }
 
-/// operator == → two impl blocks: Eq + auto-derived Ne
+/// operator == → impl Eq. `!=` is a rule of the language and no method.
 #[test]
-fn operator_eq_desugars_with_derived_ne() {
+fn operator_eq_desugars_to_eq_contract() {
     let ast = lower_src("impl vec2 { operator ==(other: vec2) -> bool { true } }");
     insta::assert_debug_snapshot!(ast);
 }
 
-/// operator < → two impl blocks: Ord + auto-derived Gt
+/// operator < → impl Ord. `>` is a rule of the language and no method.
 #[test]
-fn operator_ord_desugars_with_derived_gt() {
+fn operator_lt_desugars_to_ord_contract() {
     let ast = lower_src("impl MyNum { operator <(other: MyNum) -> bool { false } }");
     insta::assert_debug_snapshot!(ast);
 }
 
-/// operator == and operator < together → six impl blocks total:
-/// Eq, Ord, Ne (derived), Gt (derived), LtEq (derived), GtEq (derived)
+/// operator == and operator < together → an impl block for each
 #[test]
-fn operator_eq_and_ord_derives_all_four() {
+fn operators_get_an_impl_each() {
     let ast = lower_src(
         "impl MyNum { operator ==(other: MyNum) -> bool { true } operator <(other: MyNum) -> bool { false } }",
     );

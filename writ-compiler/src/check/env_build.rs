@@ -434,7 +434,13 @@ pub(super) fn build_fn_sig(
         None => interner.void(),
     };
 
-    let bounds = build_generic_bounds(&fn_decl.generics, def_map, entry.place());
+    let bounds = build_generic_bounds(
+        &fn_decl.generics,
+        &generic_map,
+        def_map,
+        interner,
+        entry.place(),
+    );
     let bound_decl_spans: Vec<SimpleSpan> = fn_decl.generics.iter().map(|gp| gp.span).collect();
 
     FnSig {
@@ -476,7 +482,13 @@ pub(super) fn build_fn_sig_from_ast_sig(
         None => interner.void(),
     };
 
-    let bounds = build_generic_bounds(&sig.generics, def_map, entry.place());
+    let bounds = build_generic_bounds(
+        &sig.generics,
+        &generic_map,
+        def_map,
+        interner,
+        entry.place(),
+    );
     let bound_decl_spans: Vec<SimpleSpan> = sig.generics.iter().map(|gp| gp.span).collect();
 
     FnSig {
@@ -491,26 +503,20 @@ pub(super) fn build_fn_sig_from_ast_sig(
     }
 }
 
-pub(super) fn build_generic_bounds(
+fn build_generic_bounds(
     generics: &[AstGenericParam],
+    generic_map: &FxHashMap<String, u32>,
     def_map: &DefMap,
+    interner: &mut TyInterner,
     place: Place<'_>,
-) -> Vec<Vec<DefId>> {
-    generics
-        .iter()
-        .map(|gp| {
-            gp.bounds
-                .iter()
-                .filter_map(|bound| {
-                    if let AstType::Named { name, .. } = bound {
-                        def_map.find(name, place)
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        })
-        .collect()
+) -> Vec<Vec<Ty>> {
+    let mut bounds_of = |generic: &AstGenericParam| {
+        let bounds = generic.bounds.iter();
+        bounds
+            .map(|bound| resolve_ast_type_at(bound, def_map, interner, generic_map, place))
+            .collect()
+    };
+    generics.iter().map(&mut bounds_of).collect()
 }
 
 pub(super) fn build_struct_fields(
@@ -649,6 +655,37 @@ pub(super) fn build_contract_methods(
     methods
 }
 
+/// The operators that a contract asks for.
+pub(super) fn build_contract_operators(
+    contract_decl: &AstContractDecl,
+    entry: &DefEntry,
+    def_map: &DefMap,
+    interner: &mut TyInterner,
+) -> Vec<FnSig> {
+    let generic_map = build_generic_map(&entry.generics);
+    let mut resolve = |ty| resolve_ast_type_at(ty, def_map, interner, &generic_map, entry.place());
+    let operators = contract_decl.members.iter().filter_map(|member| {
+        let AstContractMember::OpSig(sig) = member else {
+            return None;
+        };
+        let params = sig.params.iter();
+        Some(FnSig {
+            name: sig.contract().to_string(),
+            params: params.map(|p| (p.name.clone(), resolve(&p.ty))).collect(),
+            ret: match &sig.return_type {
+                Some(ty) => resolve(ty),
+                None => crate::check::ty::Ty(4), // void
+            },
+            generics: Vec::new(),
+            self_param: Some(sig.contract() == "IndexSet"),
+            bounds: Vec::new(),
+            bound_decl_spans: Vec::new(),
+            fn_file: entry.file_id,
+        })
+    });
+    operators.collect()
+}
+
 pub(super) fn build_impl_entry(
     impl_def_id: DefId,
     impl_decl: &AstImplDecl,
@@ -739,13 +776,14 @@ pub(super) fn build_method_sig(
         Some(ret) => resolve_ast_type_at(ret, def_map, interner, &generic_map, place),
         None => interner.void(),
     };
+    let bounds = build_generic_bounds(&fn_decl.generics, &generic_map, def_map, interner, place);
     FnSig {
         name: fn_decl.name.clone(),
         params,
         ret,
         generics: fn_decl.generics.iter().map(|g| g.name.clone()).collect(),
         self_param,
-        bounds: build_generic_bounds(&fn_decl.generics, def_map, place),
+        bounds,
         bound_decl_spans: fn_decl.generics.iter().map(|gp| gp.span).collect(),
         fn_file: entry.file_id,
     }

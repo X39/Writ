@@ -24,7 +24,12 @@ pub(super) fn try_collect_str_build_parts<'a>(
     expr: &'a TypedExpr,
     interner: &TyInterner,
 ) -> Option<Vec<&'a TypedExpr>> {
-    if let TypedExpr::Binary { op, ty, .. } = expr
+    if let TypedExpr::Binary {
+        op,
+        ty,
+        contract: None,
+        ..
+    } = expr
         && *op == BinaryOp::Add
         && matches!(interner.kind(*ty), TyKind::String)
     {
@@ -49,6 +54,7 @@ fn collect_string_chain<'a>(
             op,
             right,
             ty,
+            contract: None,
             ..
         } if *op == BinaryOp::Add && matches!(interner.kind(*ty), TyKind::String) => {
             // Recurse left (may be another string Add), push right leaf

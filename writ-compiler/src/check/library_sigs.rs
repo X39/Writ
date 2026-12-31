@@ -961,6 +961,7 @@ pub fn inject_library_sigs(
             };
 
             let mut sigs: Vec<FnSig> = Vec::new();
+            let mut operators: Vec<FnSig> = Vec::new();
             for cm_idx in cm_start..cm_end.min(module.contract_methods.len()) {
                 let cm = &module.contract_methods[cm_idx];
                 let cm_name = writ_module::heap::read_string(&module.string_heap, cm.name)
@@ -981,8 +982,14 @@ pub fn inject_library_sigs(
                     .enumerate()
                     .map(|(i, ty)| (format!("p{}", i), ty))
                     .collect();
-                sigs.push(FnSig {
-                    name: cm_name,
+                let operator = cm_name.strip_prefix("operator_").map(str::to_string);
+                let to = if operator.is_some() {
+                    &mut operators
+                } else {
+                    &mut sigs
+                };
+                to.push(FnSig {
+                    name: operator.unwrap_or(cm_name),
                     params,
                     ret: ret_ty,
                     generics: Vec::new(),
@@ -994,6 +1001,9 @@ pub fn inject_library_sigs(
             }
 
             type_env.contract_methods.insert(contract_def_id, sigs);
+            type_env
+                .contract_operators
+                .insert(contract_def_id, operators);
         }
     }
 }

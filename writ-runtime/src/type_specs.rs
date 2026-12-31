@@ -214,6 +214,17 @@ fn resolve_contract_location_inner(
     }
 }
 
+/// The key of a type with type parameters.
+pub(crate) fn type_key_of(
+    module_idx: usize,
+    namespace: &str,
+    name: &str,
+    modules: &[LoadedModule],
+) -> Option<u32> {
+    let (module, row) = find_type_location(module_idx, namespace, name, modules)?;
+    Some(((module as u32) << 16) | row as u32)
+}
+
 fn find_type_location(
     module_idx: usize,
     namespace: &str,
@@ -323,7 +334,7 @@ fn hash_signature(
             hash_nominal_key(hash, key);
             hash_bytes(hash, &(args.len() as u32).to_le_bytes());
             for arg in args {
-                if !hash_signature(arg, module_idx, modules, nested_space(space), hash) {
+                if !hash_signature(arg, module_idx, modules, NominalSpace::Any, hash) {
                     return false;
                 }
             }
@@ -334,7 +345,7 @@ fn hash_signature(
         }
         TypeSignature::Array(element) => {
             hash_byte(hash, 0x20);
-            if !hash_signature(element, module_idx, modules, nested_space(space), hash) {
+            if !hash_signature(element, module_idx, modules, NominalSpace::Any, hash) {
                 return false;
             }
         }
@@ -342,11 +353,11 @@ fn hash_signature(
             hash_byte(hash, 0x30);
             hash_bytes(hash, &(params.len() as u32).to_le_bytes());
             for param in params {
-                if !hash_signature(param, module_idx, modules, nested_space(space), hash) {
+                if !hash_signature(param, module_idx, modules, NominalSpace::Any, hash) {
                     return false;
                 }
             }
-            if !hash_signature(ret, module_idx, modules, nested_space(space), hash) {
+            if !hash_signature(ret, module_idx, modules, NominalSpace::Any, hash) {
                 return false;
             }
         }
@@ -411,7 +422,7 @@ pub(crate) fn matches_impl_specialization(
     )
 }
 
-fn has_type_parameter(signature: &TypeSignature) -> bool {
+pub(crate) fn has_type_parameter(signature: &TypeSignature) -> bool {
     match signature {
         TypeSignature::GenericParam(_) => true,
         TypeSignature::Generic { args, .. } => args.iter().any(has_type_parameter),
@@ -521,16 +532,16 @@ fn signature_is_resolvable(
         } => {
             constructor_key(module_idx, namespace, name, modules, space).is_some()
                 && args.iter().all(|argument| {
-                    signature_is_resolvable(argument, module_idx, nested_space(space), modules)
+                    signature_is_resolvable(argument, module_idx, NominalSpace::Any, modules)
                 })
         }
         TypeSignature::Array(element) => {
-            signature_is_resolvable(element, module_idx, nested_space(space), modules)
+            signature_is_resolvable(element, module_idx, NominalSpace::Any, modules)
         }
         TypeSignature::Function { params, ret } => {
             params.iter().all(|parameter| {
-                signature_is_resolvable(parameter, module_idx, nested_space(space), modules)
-            }) && signature_is_resolvable(ret, module_idx, nested_space(space), modules)
+                signature_is_resolvable(parameter, module_idx, NominalSpace::Any, modules)
+            }) && signature_is_resolvable(ret, module_idx, NominalSpace::Any, modules)
         }
     }
 }
@@ -551,7 +562,7 @@ fn match_signature(
                 *bound_module,
                 actual,
                 actual_module,
-                nested_space(space),
+                NominalSpace::Any,
                 modules,
             ),
             None => {
@@ -604,7 +615,7 @@ fn match_signature(
                     pattern_module,
                     right,
                     actual_module,
-                    nested_space(space),
+                    NominalSpace::Any,
                     modules,
                     bindings,
                 )
@@ -615,7 +626,7 @@ fn match_signature(
             pattern_module,
             right,
             actual_module,
-            nested_space(space),
+            NominalSpace::Any,
             modules,
             bindings,
         ),
@@ -636,7 +647,7 @@ fn match_signature(
                         pattern_module,
                         right,
                         actual_module,
-                        nested_space(space),
+                        NominalSpace::Any,
                         modules,
                         bindings,
                     )
@@ -646,7 +657,7 @@ fn match_signature(
                     pattern_module,
                     right_ret,
                     actual_module,
-                    nested_space(space),
+                    NominalSpace::Any,
                     modules,
                     bindings,
                 )
@@ -709,7 +720,7 @@ fn signatures_equal(
                         left_module,
                         right,
                         right_module,
-                        nested_space(space),
+                        NominalSpace::Any,
                         modules,
                     )
                 })
@@ -719,7 +730,7 @@ fn signatures_equal(
             left_module,
             right,
             right_module,
-            nested_space(space),
+            NominalSpace::Any,
             modules,
         ),
         (
@@ -739,7 +750,7 @@ fn signatures_equal(
                         left_module,
                         right,
                         right_module,
-                        nested_space(space),
+                        NominalSpace::Any,
                         modules,
                     )
                 })
@@ -748,7 +759,7 @@ fn signatures_equal(
                     left_module,
                     right_ret,
                     right_module,
-                    nested_space(space),
+                    NominalSpace::Any,
                     modules,
                 )
         }
@@ -787,13 +798,6 @@ fn nominal_token_key(
                 resolve_contract_location(module_idx, token, modules)
                     .map(|(owner, row)| (1, owner, row))
             }),
-    }
-}
-
-fn nested_space(space: NominalSpace) -> NominalSpace {
-    match space {
-        NominalSpace::Any => NominalSpace::Any,
-        NominalSpace::Type | NominalSpace::Contract => NominalSpace::Type,
     }
 }
 

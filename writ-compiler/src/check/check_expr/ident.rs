@@ -3,8 +3,9 @@
 use chumsky::span::SimpleSpan;
 
 use super::super::error::TypeError;
+use super::super::infer::instantiate_generic_fn;
 use super::super::ir::TypedExpr;
-use super::super::ty::TyKind;
+use super::super::ty::{Ty, TyKind};
 use super::CheckCtx;
 use crate::resolve::def_map::DefKind;
 use writ_diagnostics::{Diagnostic, code};
@@ -29,13 +30,19 @@ pub(super) fn check_ident(ctx: &mut CheckCtx, name: &str, span: SimpleSpan) -> T
                     // Emit W0006 for deprecated function-as-value references from different files.
                     // (Direct call sites are handled in check_call_with_sig; this covers fn values.)
                     emit_deprecated_warning_if_cross_file(ctx, def_id, name, span);
-                    let ty = ctx
-                        .interner
-                        .func(sig.params.iter().map(|(_, t)| *t).collect(), sig.ret);
-                    return TypedExpr::Var {
+                    let sig = sig.clone();
+                    if entry.kind == DefKind::ExternFn {
+                        let ty = extern_as_value(ctx, name, span);
+                        return TypedExpr::Error { ty, span };
+                    }
+                    let (params, ret, _) =
+                        instantiate_generic_fn(&sig, &mut ctx.interner, &mut ctx.unify);
+                    let ty = ctx.interner.func(params, ret);
+                    return TypedExpr::GlobalRef {
                         ty,
                         span,
                         name: name.to_string(),
+                        def_id,
                     };
                 }
             }
@@ -95,6 +102,15 @@ pub(super) fn check_ident(ctx: &mut CheckCtx, name: &str, span: SimpleSpan) -> T
         file: ctx.current_file,
     });
     TypedExpr::Error { ty: err_ty, span }
+}
+
+/// Report a function of the host that is used as a value. Only a call can reach it.
+pub(super) fn extern_as_value(ctx: &mut CheckCtx, name: &str, span: SimpleSpan) -> Ty {
+    ctx.emit_error(TypeError::ExternAsValue {
+        name: name.to_string(),
+        span,
+        file: ctx.current_file,
+    })
 }
 
 /// A variant of `Option` or `Result` by its short name.

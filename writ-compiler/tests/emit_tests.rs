@@ -392,11 +392,11 @@ fn impl_emits_impldef() {
         "#,
     );
     assert!(diags.is_empty(), "unexpected emit diags: {:?}", diags);
-    // ImplDef rows: 1 user impl + 1 Reflectable auto-impl for struct Foo = 2
+    // ImplDef rows: 1 user impl + Reflectable and Eq for struct Foo = 3
     assert_eq!(
         builder.impl_def_count(),
-        2,
-        "should have 2 ImplDefs (1 user + 1 Reflectable auto-impl)"
+        3,
+        "should have 3 ImplDefs (1 user + Reflectable + Eq)"
     );
 }
 
@@ -414,17 +414,17 @@ fn reflectable_auto_impl_three_types() {
         "#,
     );
     assert!(diags.is_empty(), "unexpected emit diags: {:?}", diags);
-    // 3 user types -> 3 Reflectable auto-impls (no user impls in this source)
+    // 3 user types -> 3 Reflectable auto-impls, and Eq for the struct and the enum
     assert_eq!(
         builder.impl_def_count(),
-        3,
-        "should have 3 Reflectable auto-impls"
+        5,
+        "should have 3 Reflectable and 2 Eq auto-impls"
     );
-    // 3 synthetic get_type() MethodDefs (one per user type)
+    // 3 synthetic get_type() MethodDefs (one per user type) and 2 of ==
     assert_eq!(
         builder.method_def_count(),
-        3,
-        "should have 3 get_type() MethodDefs"
+        5,
+        "should have 3 get_type() and 2 eq() MethodDefs"
     );
     let reflectable_token = MetadataToken(builder.type_ref_token_by_name("Reflectable"));
     assert!(
@@ -435,7 +435,9 @@ fn reflectable_auto_impl_three_types() {
         builder
             .finalized_impl_defs()
             .iter()
-            .all(|implementation| implementation.contract_token == reflectable_token),
+            .filter(|implementation| implementation.contract_token == reflectable_token)
+            .count()
+            == 3,
         "auto-impls must reference writ-runtime::Reflectable through a TypeRef"
     );
 }
@@ -452,7 +454,7 @@ fn method_owner_invariant_holds() {
         "#,
     );
     assert!(diags.is_empty(), "unexpected emit diags: {:?}", diags);
-    assert_eq!(builder.impl_def_count(), 2, "2 Reflectable auto-impls");
+    assert_eq!(builder.impl_def_count(), 4, "Reflectable and Eq for each");
     assert_eq!(builder.type_def_count(), 2, "2 TypeDefs");
     assert_eq!(
         builder.typedef_method_list(0),
@@ -472,10 +474,11 @@ fn method_owner_invariant_holds() {
         .finalized_method_defs()
         .map(|row| row.owner)
         .collect();
-    assert_eq!(owners.len(), 2);
+    assert_eq!(owners.len(), 4);
     assert!(owners.iter().all(|owner| owner.table() == TableId::ImplDef));
-    assert_eq!(owners[0].row(), 1);
-    assert_eq!(owners[1].row(), 2);
+    for (at, owner) in owners.iter().enumerate() {
+        assert_eq!(owner.row(), at as u32 + 1);
+    }
 }
 
 // =========================================================
@@ -668,13 +671,13 @@ fn combined_struct_fn_const() {
     assert!(diags.is_empty(), "unexpected emit diags: {:?}", diags);
     assert_eq!(builder.type_def_count(), 1, "1 TypeDef (Circle)");
     assert_eq!(builder.field_def_count(), 1, "1 FieldDef (radius)");
-    // 2 MethodDefs: 1 user fn (area) + 1 Reflectable get_type() for Circle
+    // 3 MethodDefs: 1 user fn (area) + get_type() and == of Circle
     assert_eq!(
         builder.method_def_count(),
-        2,
-        "2 MethodDefs (area + Circle.get_type)"
+        3,
+        "3 MethodDefs (area + Circle.get_type + Circle.eq)"
     );
-    assert_eq!(builder.param_def_count(), 1, "1 ParamDef (r)");
+    assert_eq!(builder.param_def_count(), 2, "2 ParamDefs (r, other)");
     assert_eq!(builder.global_def_count(), 1, "1 GlobalDef (PI)");
 }
 

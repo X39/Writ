@@ -17,6 +17,27 @@
             RET r1
         }
     }
+    .impl Point : contract_67108865 {
+        .method "eq" (other: Point) -> bool pub {
+            .reg r0 Point
+            .reg r1 Point
+            .reg r2 int
+            .reg r3 int
+            .reg r4 bool
+            .reg r5 int
+            .reg r6 int
+            .reg r7 bool
+            GET_FIELD r2, r0, token(83886081)
+            GET_FIELD r3, r1, token(83886081)
+            CMP_EQ_I r4, r2, r3
+            BR_TRUE r4, 12
+            RET r4
+            GET_FIELD r5, r0, token(83886082)
+            GET_FIELD r6, r1, token(83886082)
+            CMP_EQ_I r7, r5, r6
+            RET r7
+        }
+    }
     .impl Color : contract_50331684 {
         .method "get_type" () -> Type pub {
             .reg r0 int
@@ -25,11 +46,40 @@
             RET r1
         }
     }
+    .impl Color : contract_67108866 {
+        .method "eq" (other: Color) -> bool pub {
+            .reg r0 Color
+            .reg r1 Color
+            .reg r2 float
+            .reg r3 float
+            .reg r4 bool
+            .reg r5 float
+            .reg r6 float
+            .reg r7 bool
+            .reg r8 float
+            .reg r9 float
+            .reg r10 bool
+            GET_FIELD r2, r0, token(83886083)
+            GET_FIELD r3, r1, token(83886083)
+            CMP_EQ_F r4, r2, r3
+            BR_TRUE r4, 12
+            RET r4
+            GET_FIELD r5, r0, token(83886084)
+            GET_FIELD r6, r1, token(83886084)
+            CMP_EQ_F r7, r5, r6
+            BR_TRUE r7, 12
+            RET r7
+            GET_FIELD r8, r0, token(83886085)
+            GET_FIELD r9, r1, token(83886085)
+            CMP_EQ_F r10, r8, r9
+            RET r10
+        }
+    }
     .method "test_eq" () -> bool static {
         .locals {
-            r2: Point "a" [36, 140)
-            r5: Point "b" [72, 140)
-            r12: bool "result" [136, 140)
+            r2: Point "a" [36, 104)
+            r5: Point "b" [72, 104)
+            r6: bool "result" [100, 104)
         }
         .reg r0 int
         .reg r1 int
@@ -37,33 +87,25 @@
         .reg r3 int
         .reg r4 int
         .reg r5 Point
-        .reg r6 int
-        .reg r7 int
-        .reg r8 bool
-        .reg r9 int
-        .reg r10 int
-        .reg r11 bool
-        .reg r12 bool
+        .reg r6 bool
+        .reg r7 Point
+        .reg r8 Point
         LOAD_INT r0, 1  ; line:13 col:5
         LOAD_INT r1, 2
         NEW r2, 33554433, 2, r0
         LOAD_INT r3, 1  ; line:14 col:5
         LOAD_INT r4, 2
         NEW r5, 33554433, 2, r3
-        GET_FIELD r6, r2, token(83886081)  ; line:15 col:5
-        GET_FIELD r7, r5, token(83886081)
-        CMP_EQ_I r8, r6, r7
-        GET_FIELD r9, r2, token(83886082)
-        GET_FIELD r10, r5, token(83886082)
-        CMP_EQ_I r11, r9, r10
-        BIT_AND r12, r8, r11
-        RET r12  ; line:16 col:5
+        MOV r7, r2  ; line:15 col:5
+        MOV r8, r5
+        CALL_VIRT r6, r7, 50331655, 0, r7, 2
+        RET r6  ; line:16 col:5
     }
     .method "test_neq" () -> bool static {
         .locals {
-            r2: Point "a" [36, 152)
-            r5: Point "b" [72, 152)
-            r14: bool "result" [148, 152)
+            r2: Point "a" [36, 110)
+            r5: Point "b" [72, 110)
+            r9: bool "result" [106, 110)
         }
         .reg r0 int
         .reg r1 int
@@ -71,31 +113,21 @@
         .reg r3 int
         .reg r4 int
         .reg r5 Point
-        .reg r6 int
-        .reg r7 int
-        .reg r8 bool
+        .reg r6 bool
+        .reg r7 Point
+        .reg r8 Point
         .reg r9 bool
-        .reg r10 int
-        .reg r11 int
-        .reg r12 bool
-        .reg r13 bool
-        .reg r14 bool
         LOAD_INT r0, 1  ; line:20 col:5
         LOAD_INT r1, 2
         NEW r2, 33554433, 2, r0
         LOAD_INT r3, 3  ; line:21 col:5
         LOAD_INT r4, 4
         NEW r5, 33554433, 2, r3
-        GET_FIELD r6, r2, token(83886081)  ; line:22 col:5
-        GET_FIELD r7, r5, token(83886081)
-        CMP_EQ_I r8, r6, r7
-        NOT r9, r8
-        GET_FIELD r10, r2, token(83886082)
-        GET_FIELD r11, r5, token(83886082)
-        CMP_EQ_I r12, r10, r11
-        NOT r13, r12
-        BIT_OR r14, r9, r13
-        RET r14  ; line:23 col:5
+        MOV r7, r2  ; line:22 col:5
+        MOV r8, r5
+        CALL_VIRT r6, r7, 50331655, 0, r7, 2
+        NOT r9, r6
+        RET r9  ; line:23 col:5
     }
     .method "main" () -> void static {
         .locals {
@@ -104,8 +136,8 @@
         }
         .reg r0 bool
         .reg r1 bool
-        CALL r0, 117440515, r1, 0  ; line:27 col:5
-        CALL r1, 117440516, r2, 0  ; line:28 col:5
+        CALL r0, 117440517, r1, 0  ; line:27 col:5
+        CALL r1, 117440518, r2, 0  ; line:28 col:5
         RET_VOID
     }
     .export "Color" type 33554434

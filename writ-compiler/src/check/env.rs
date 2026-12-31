@@ -33,8 +33,9 @@ pub struct FnSig {
     pub generics: Vec<String>,
     /// If this is a method: Some(mutable) where mutable indicates `mut self`.
     pub self_param: Option<bool>,
-    /// Contract bounds per generic param: bounds[i] = DefIds of required contracts for generics[i].
-    pub bounds: Vec<Vec<DefId>>,
+    /// Contract bounds per generic param: bounds[i] = the contracts required for generics[i],
+    /// with their type arguments.
+    pub bounds: Vec<Vec<Ty>>,
     /// Spans of the generic param declarations, parallel to `bounds`.
     /// `bound_decl_spans[i]` is the span of `AstGenericParam[i]` — used
     /// for secondary labels in UnsatisfiedBound diagnostics.
@@ -94,6 +95,9 @@ pub struct TypeEnv {
     pub entity_components: FxHashMap<DefId, Vec<String>>,
     pub enum_variants: FxHashMap<DefId, Vec<EnumVariantSig>>,
     pub contract_methods: FxHashMap<DefId, Vec<FnSig>>,
+    /// The operators that a contract asks for. Their name is that of the contract in
+    /// writ-runtime, such as `Add`.
+    pub contract_operators: FxHashMap<DefId, Vec<FnSig>>,
     pub impl_index: FxHashMap<DefId, Vec<ImplEntry>>,
     pub const_types: FxHashMap<DefId, Ty>,
     pub global_types: FxHashMap<DefId, (Ty, bool)>,
@@ -128,6 +132,7 @@ impl TypeEnv {
             entity_components: FxHashMap::default(),
             enum_variants: FxHashMap::default(),
             contract_methods: FxHashMap::default(),
+            contract_operators: FxHashMap::default(),
             impl_index: FxHashMap::default(),
             const_types: FxHashMap::default(),
             global_types: FxHashMap::default(),
@@ -222,6 +227,13 @@ impl TypeEnv {
                             interner,
                         );
                         env.contract_methods.insert(def_id, methods);
+                        let operators = env_build::build_contract_operators(
+                            contract_decl,
+                            entry,
+                            &resolved.def_map,
+                            interner,
+                        );
+                        env.contract_operators.insert(def_id, operators);
                     }
                 }
                 DefKind::Impl => {
@@ -612,6 +624,29 @@ impl TypeEnv {
         diagnostics
     }
 
+    /// The impls that have their methods in another order than their contract. A method is
+    /// called by its place in the contract.
+    pub fn method_order(&self) -> FxHashMap<DefId, Vec<usize>> {
+        let mut orders = FxHashMap::default();
+        for implementation in self.impl_index.values().flatten() {
+            let contract = implementation.contract_def_id;
+            let Some(wanted) = contract.and_then(|id| self.contract_methods.get(&id)) else {
+                continue;
+            };
+            let place = |at: &usize| {
+                let (name, _) = &implementation.methods[*at];
+                let place = wanted.iter().position(|method| method.name == *name);
+                place.unwrap_or(wanted.len())
+            };
+            let mut order: Vec<usize> = (0..implementation.methods.len()).collect();
+            order.sort_by_key(place);
+            if !order.is_sorted() {
+                orders.insert(implementation.impl_def_id, order);
+            }
+        }
+        orders
+    }
+
     /// Check every `impl Contract for Type` block for completeness.
     ///
     /// For each impl that has a `contract_def_id`, look up the contract's required
@@ -641,11 +676,20 @@ impl TypeEnv {
                     .collect();
 
                 // Find missing method names.
-                let missing: Vec<String> = required_methods
+                let mut missing: Vec<String> = required_methods
                     .iter()
                     .filter(|req| !provided.contains(req.name.as_str()))
                     .map(|req| req.name.clone())
                     .collect();
+
+                // Lowering gives each operator an impl of its own.
+                let operators = self.contract_operators.get(&contract_def_id);
+                for operator in operators.into_iter().flatten() {
+                    let wanted = def_map.get(&format!("writ::{}", operator.name));
+                    if !impl_entries.iter().any(|one| one.contract_def_id == wanted) {
+                        missing.push(format!("the operator of `{}`", operator.name));
+                    }
+                }
 
                 if missing.is_empty() {
                     continue;

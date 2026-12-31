@@ -255,6 +255,13 @@ fn walk_expr_types(
     types: &mut Vec<Ty>,
 ) {
     record_type(expr.ty(), interner, seen, types);
+    if let TypedExpr::Binary {
+        contract: Some(contract),
+        ..
+    } = expr
+    {
+        record_type(*contract, interner, seen, types);
+    }
     match expr {
         TypedExpr::Call { callee, args, .. } => {
             walk_expr_types(callee, interner, seen, types);

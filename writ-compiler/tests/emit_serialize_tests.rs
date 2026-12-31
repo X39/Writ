@@ -253,6 +253,8 @@ fn test_emit_returns_bytes_for_valid_ast() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };
@@ -288,6 +290,8 @@ fn test_emit_returns_err_for_error_nodes() {
         }],
         def_map,
         struct_field_types: FxHashMap::default(),
+        equality: Default::default(),
+        method_order: Default::default(),
         conditional_fns: FxHashMap::default(),
         fallback_for_conditional: FxHashMap::default(),
     };

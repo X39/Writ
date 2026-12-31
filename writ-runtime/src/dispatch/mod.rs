@@ -151,6 +151,8 @@ pub enum IntrinsicId {
 pub struct DispatchTable {
     table: FxHashMap<DispatchKey, Vec<DispatchTarget>>,
     patterns: Vec<DispatchPatternEntry>,
+    /// The contract `Eq` of writ-runtime.
+    pub(crate) equality: Option<u32>,
 }
 
 struct DispatchPatternEntry {
@@ -159,6 +161,8 @@ struct DispatchPatternEntry {
     slot: u16,
     target_pattern: Option<(usize, TypeSignature)>,
     contract_pattern: Option<(usize, TypeSignature)>,
+    /// Whether this is `==` between two values of the type.
+    own_equality: bool,
     target: DispatchTarget,
 }
 
@@ -167,6 +171,7 @@ impl DispatchTable {
         DispatchTable {
             table: FxHashMap::default(),
             patterns: Vec::new(),
+            equality: None,
         }
     }
 
@@ -184,6 +189,7 @@ impl DispatchTable {
         slot: u16,
         target_pattern: Option<(usize, TypeSignature)>,
         contract_pattern: Option<(usize, TypeSignature)>,
+        own_equality: bool,
         target: DispatchTarget,
     ) {
         if type_key == u32::MAX || contract_key == u32::MAX {
@@ -195,6 +201,7 @@ impl DispatchTable {
             slot,
             target_pattern,
             contract_pattern,
+            own_equality,
             target,
         });
     }
@@ -225,6 +232,39 @@ impl DispatchTable {
             .flat_map(|(_, targets)| targets);
         let first = targets.next()?;
         targets.next().is_none().then_some(first)
+    }
+
+    /// The `==` that a type declares for its own values, if it does.
+    pub(crate) fn own_equality(
+        &self,
+        type_key: u32,
+        target_type: Option<(usize, &TypeSignature)>,
+        modules: &[LoadedModule],
+    ) -> Result<Option<&DispatchTarget>, usize> {
+        let found: Vec<_> = self
+            .patterns
+            .iter()
+            .filter(|entry| entry.own_equality && entry.type_key == type_key)
+            .filter(|entry| {
+                // An enum does not carry the types it was made with.
+                let (Some((module, pattern)), Some(actual)) = (&entry.target_pattern, target_type)
+                else {
+                    return true;
+                };
+                crate::type_specs::matches_impl_specialization(
+                    Some((*module, pattern)),
+                    Some(actual),
+                    None,
+                    None,
+                    modules,
+                )
+            })
+            .collect();
+        match found[..] {
+            [] => Ok(None),
+            [entry] => Ok(Some(&entry.target)),
+            _ => Err(found.len()),
+        }
     }
 
     pub(crate) fn resolve_pattern(

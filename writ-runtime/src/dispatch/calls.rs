@@ -93,6 +93,40 @@ pub(super) fn exec_call_virt(
     }
     let obj_val = ctx.task.call_stack.last().unwrap().registers[r_obj_idx];
 
+    // Resolve contract_key from the contract_idx in the current module
+    let contract_key =
+        resolve_contract_key_from_idx(contract_idx, ctx.modules, ctx.current_module_idx);
+    if contract_key == u32::MAX {
+        return ExecutionResult::Crash(format!(
+            "CALL_VIRT: unresolved contract token 0x{contract_idx:08x}"
+        ));
+    }
+
+    let contract_token = writ_module::MetadataToken(contract_idx);
+    let contract_type = if contract_token.table_id() == 4 {
+        let Some(signature) = crate::type_specs::type_spec_signature(
+            ctx.current_module_idx,
+            contract_token,
+            ctx.modules,
+        ) else {
+            return ExecutionResult::Crash(format!(
+                "CALL_VIRT: malformed contract TypeSpec token 0x{contract_idx:08x}"
+            ));
+        };
+        Some((ctx.current_module_idx, signature))
+    } else {
+        None
+    };
+
+    // `Eq` of a type that the code names has an implementation. Without a name, or where a
+    // type parameter stands for the type, the value has to be asked.
+    let is_open = contract_type
+        .as_ref()
+        .is_none_or(|(_, contract)| crate::type_specs::has_type_parameter(contract));
+    if argc == 2 && is_open && ctx.dispatch_table.equality == Some(contract_key) {
+        return exec_equality(ctx, r_dst, r_base);
+    }
+
     // Determine type_key from the object value's runtime type
     let of_entity = match obj_val {
         Value::Entity(entity) => match ctx.entity_registry.get_type_identity(entity) {
@@ -126,31 +160,6 @@ pub(super) fn exec_call_virt(
         None => None,
     };
 
-    // Resolve contract_key from the contract_idx in the current module
-    let contract_key =
-        resolve_contract_key_from_idx(contract_idx, ctx.modules, ctx.current_module_idx);
-    if contract_key == u32::MAX {
-        return ExecutionResult::Crash(format!(
-            "CALL_VIRT: unresolved contract token 0x{contract_idx:08x}"
-        ));
-    }
-
-    let contract_token = writ_module::MetadataToken(contract_idx);
-    let contract_type = if contract_token.table_id() == 4 {
-        let Some(signature) = crate::type_specs::type_spec_signature(
-            ctx.current_module_idx,
-            contract_token,
-            ctx.modules,
-        ) else {
-            return ExecutionResult::Crash(format!(
-                "CALL_VIRT: malformed contract TypeSpec token 0x{contract_idx:08x}"
-            ));
-        };
-        Some((ctx.current_module_idx, signature))
-    } else {
-        None
-    };
-
     let resolved_target = match ctx.dispatch_table.resolve_pattern(
         type_key,
         target_type
@@ -171,11 +180,28 @@ pub(super) fn exec_call_virt(
         }
     };
 
-    match resolved_target {
-        Some(DispatchTarget::Method {
+    let Some(target) = resolved_target else {
+        return ExecutionResult::Crash(format!(
+            "CALL_VIRT: no implementation for type_key=0x{type_key:08x}, contract_key=0x{contract_key:08x}, slot={slot}"
+        ));
+    };
+    call_target(ctx, target, r_dst, r_obj, r_base, argc)
+}
+
+/// Call what an implementation provides. The receiver is the first argument.
+fn call_target(
+    ctx: &mut ExecContext<'_>,
+    target: DispatchTarget,
+    r_dst: u16,
+    r_obj: u16,
+    r_base: u16,
+    argc: u16,
+) -> ExecutionResult {
+    match target {
+        DispatchTarget::Method {
             module_idx,
             method_idx,
-        }) => {
+        } => {
             let (reg_count, param_count) = match checked_method_register_count(
                 "CALL_VIRT",
                 ctx.modules,
@@ -215,7 +241,7 @@ pub(super) fn exec_call_virt(
             }
             ExecutionResult::Continue
         }
-        Some(DispatchTarget::Intrinsic(id)) => {
+        DispatchTarget::Intrinsic(id) => {
             let expected_param_count = intrinsic_param_count(id);
             if argc as usize != expected_param_count {
                 return ExecutionResult::Crash(format!(
@@ -224,11 +250,54 @@ pub(super) fn exec_call_virt(
             }
             intrinsics::execute_intrinsic(ctx, id, r_dst, r_obj, r_base, argc)
         }
-        None => ExecutionResult::Crash(format!(
-            "CALL_VIRT: no implementation for type_key=0x{:08x}, contract_key=0x{:08x}, slot={}",
-            type_key, contract_key, slot
-        )),
     }
+}
+
+/// `a == b` where the code does not name the operator of a type: the one that the type
+/// declares for itself, or else whether the two are the same.
+fn exec_equality(ctx: &mut ExecContext<'_>, r_dst: u16, r_base: u16) -> ExecutionResult {
+    let registers = &ctx.task.call_stack.last().unwrap().registers;
+    let values = [0, 1].map(|at| match registers[r_base as usize + at] {
+        Value::Ref(href) => match ctx.heap.get_object(href) {
+            Ok(HeapObject::Boxed(inner)) => *inner,
+            _ => Value::Ref(href),
+        },
+        value => value,
+    });
+    let keys = values.map(|value| match value {
+        Value::Entity(entity) => {
+            let identity = ctx.entity_registry.get_type_identity(entity);
+            let identity = identity.ok().flatten();
+            identity.map_or(u32::MAX, |it| {
+                ((it.module_idx as u32) << 16) | it.type_def_idx as u32
+            })
+        }
+        value => resolve_runtime_type_key(value, ctx.heap, ctx.modules),
+    });
+    let mut own = None;
+    if keys[0] == keys[1] && keys[0] != u32::MAX {
+        let spec = resolve_runtime_type_spec(values[0], ctx.heap);
+        let spec = spec.and_then(|(module_idx, token)| {
+            let signature = crate::type_specs::type_spec_signature(module_idx, token, ctx.modules);
+            Some((module_idx, signature?))
+        });
+        let spec = spec.as_ref().map(|(module_idx, spec)| (*module_idx, spec));
+        own = match ctx.dispatch_table.own_equality(keys[0], spec, ctx.modules) {
+            Ok(own) => own.copied(),
+            Err(count) => {
+                return ExecutionResult::Crash(format!(
+                    "CALL_VIRT: {count} implementations of == for type_key=0x{:08x}",
+                    keys[0]
+                ));
+            }
+        };
+    }
+    if let Some(target) = own {
+        return call_target(ctx, target, r_dst, r_base, r_base, 2);
+    }
+    let same = Value::Bool(values[0] == values[1]);
+    ctx.task.call_stack.last_mut().unwrap().registers[r_dst as usize] = same;
+    ExecutionResult::Continue
 }
 
 #[inline]

@@ -12,6 +12,27 @@
             RET r1
         }
     }
+    .impl Point : contract_67108865 {
+        .method "eq" (other: Point) -> bool pub {
+            .reg r0 Point
+            .reg r1 Point
+            .reg r2 int
+            .reg r3 int
+            .reg r4 bool
+            .reg r5 int
+            .reg r6 int
+            .reg r7 bool
+            GET_FIELD r2, r0, token(83886081)
+            GET_FIELD r3, r1, token(83886081)
+            CMP_EQ_I r4, r2, r3
+            BR_TRUE r4, 12
+            RET r4
+            GET_FIELD r5, r0, token(83886082)
+            GET_FIELD r6, r1, token(83886082)
+            CMP_EQ_I r7, r5, r6
+            RET r7
+        }
+    }
     .method "main" () -> void static {
         .locals {
             r0: writ::Type<Point> "t" [8, 10)

@@ -9,6 +9,7 @@
 //! - `access`       — member and bracket access
 //! - `match_`       — match expressions and patterns
 //! - `lambda`       — lambda/closure checking
+//! - `operators`    — operators that a type has through a contract
 //! - `construction` — `new` struct/class/entity construction and array literals
 
 use chumsky::span::SimpleSpan;
@@ -34,6 +35,7 @@ mod control;
 mod ident;
 mod lambda;
 mod match_;
+mod operators;
 mod path;
 
 use access::{check_bracket_access, check_member_access};
@@ -483,7 +485,26 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
             value,
             span,
         } => {
-            let typed_target = check_expr(ctx, target);
+            let typed_target = if let AstExpr::BracketAccess {
+                object,
+                index,
+                span: target_span,
+            } = &**target
+            {
+                let object = check_expr(ctx, object);
+                if access::is_indexed_by_operator(ctx, object.ty()) {
+                    let args = [&**index, &**value].map(|arg| check_expr(ctx, arg));
+                    let both = [&args[0], &args[1]];
+                    let found = operators::find(ctx, object.ty(), "IndexSet", &both, *span);
+                    let Some(operator) = found else {
+                        return access::no_index(ctx, object, args.into(), "[]=", *span);
+                    };
+                    return operators::call(ctx, operator, object, args.into(), *span);
+                }
+                access::check_typed_bracket_access(ctx, object, index, *target_span)
+            } else {
+                check_expr(ctx, target)
+            };
             let typed_value = check_expr(ctx, value);
             let target_ty = typed_target.ty();
             let value_ty = typed_value.ty();
