@@ -108,7 +108,7 @@
     * [1.15.2 Creating Entities](#1152-creating-entities)
     * [1.15.3 Component Access](#1153-component-access)
     * [1.15.4 Singleton Entities](#1154-singleton-entities)
-    * [1.15.5 Entity References & EntityList](#1155-entity-references--entitylist)
+    * [1.15.5 Entity References](#1155-entity-references)
     * [1.15.5.1 Entity Handles](#11551-entity-handles)
     * [1.15.5.2 Entity Static Methods](#11552-entity-static-methods)
     * [1.15.6 Lifecycle Hooks](#1156-lifecycle-hooks)

@@ -12,7 +12,7 @@ const MAX_REPUTATION: int = 100;
 // Mutable global (requires explicit global mut)
 global mut reputation: int = 0;
 global mut questLog: Map<string, QuestStatus> = Map::new();
-global mut partyMembers: EntityList<Entity> = EntityList::new();
+global mut partyMembers: List<Entity> = List::new();
 ```
 
 ## 1.23.2 Concurrency Safety

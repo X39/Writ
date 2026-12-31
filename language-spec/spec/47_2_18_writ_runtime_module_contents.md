@@ -265,7 +265,7 @@ entity types are assignable to `Entity` for handle operations.
 | `destroy`     | `fn destroy(entity: Entity)`         | `DESTROY_ENTITY`  |
 | `isAlive`     | `fn isAlive(entity: Entity) -> bool` | `ENTITY_IS_ALIVE` |
 | `getOrCreate` | `fn getOrCreate<T>() -> T`           | `GET_OR_CREATE`   |
-| `findAll`     | `fn findAll<T>() -> EntityList<T>`   | `FIND_ALL`        |
+| `findAll`     | `fn findAll<T>() -> T[]`             | `FIND_ALL`        |
 
 ## 2.18.8 Versioning
 

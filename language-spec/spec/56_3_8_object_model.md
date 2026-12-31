@@ -10,7 +10,7 @@
 | `GET_COMPONENT`   | var   | r_dst, r_entity, comp_type_idx:u32 | Access a component that the entity's type declares. Returns the component. Crashes if the entity does not have it. Encoding: same as GET_FIELD (10B). |
 | `GET_COMPONENT_OPT` | var   | r_dst, r_entity, comp_type_idx:u32 | Access a component that the entity may have. Returns `Option<Component>`: Some if the entity has the component, None otherwise. Encoding: same as GET_FIELD (10B). |
 | `GET_OR_CREATE`   | RI32  | r_dst, singleton_type_idx:u32      | `Entity.getOrCreate<T>()`. Returns an existing singleton. The current creation form is valid only for a zero-script-field entity; otherwise it crashes and source must use `new` with explicit/default initializers. |
-| `FIND_ALL`        | RI32  | r_dst, entity_type_idx:u32         | `Entity.findAll<T>()`. Returns an EntityList of all live entities of the given type.                                                                                     |
+| `FIND_ALL`        | RI32  | r_dst, entity_type_idx:u32         | `Entity.findAll<T>()`. Returns a new array of all live entities of the given type.                                                                                       |
 | `DESTROY_ENTITY`  | R     | r_entity                           | Destroy an entity. Fires `on_destroy`, marks entity as dead in the registry, notifies host. Crashes if entity is already dead.                                           |
 | `ENTITY_IS_ALIVE` | RR    | r_dst, r_entity                    | Check if entity handle refers to a live entity. Returns bool in r_dst. Does not crash on dead handles.                                                                   |
 

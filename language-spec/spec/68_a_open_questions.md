@@ -12,7 +12,7 @@ Are anonymous tuple types `(int, string)` useful, or are named structs sufficien
 Should `let (x, y) = getPosition();` or `let { name, gold } = merchant;` be supported?
 
 **Standard library API**
-Exact API surface for `List<T>`, `Map<K,V>`, `Set<T>`, `EntityList<T>`, iterators, string utilities, math functions.
+Exact API surface for `List<T>`, `Map<K,V>`, `Set<T>`, iterators, string utilities, math functions.
 Core array operations (`T[]`) are defined in Section 1.6.3. Relationship between arrays and `List<T>` (wrapper, alias, or
 distinct type) is TBD.
 
@@ -25,9 +25,6 @@ What does `Entity.getOrCreate` return for a destroyed singleton? Recreate silent
 **Component dynamic add/remove**
 Components are extern and data-only (host-provided). The component set is fixed at construction time by the entity
 declaration. Dynamic add/remove would require host engine support and is not a language-level feature.
-
-**EntityList.with\<T\>() narrowing**
-Should `.with<Component>()` refine the type so that component access is guaranteed non-optional within the filtered set?
 
 **Custom attributes**
 Can users define their own attributes, or are they limited to builtin ones?

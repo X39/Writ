@@ -120,7 +120,7 @@ The runtime must provide these core functions as root-namespace inbuilts (§1.27
 | `choice`             | `fn choice(options: ChoiceOption[]) -> int`                        | Present choices, **suspend** until player selects, return selected index      |
 | `ChoiceOption`       | `fn ChoiceOption(label: string, key: string, body: fn() -> void) -> ChoiceOption` | Construct a choice descriptor with label, loc key, and callback  |
 | `Entity.getOrCreate` | `fn getOrCreate<T>() -> T`                                         | Get or create singleton entity instance                                       |
-| `Entity.findAll`     | `fn findAll<T>() -> EntityList<T>`                                 | Find all entities of a type                                                   |
+| `Entity.findAll`     | `fn findAll<T>() -> T[]`                                           | Find all entities of a type                                                   |
 | `Entity.destroy`     | `fn destroy(entity: Entity)`                                       | Destroy entity, fire `on destroy`, mark dead                                  |
 | `Entity.isAlive`     | `fn isAlive(entity: Entity) -> bool`                               | Check if handle refers to a live entity                                       |
 

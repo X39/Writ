@@ -15,8 +15,8 @@ The following naming conventions are enforced by the compiler as warnings and by
 | Builtin generic types                             | PascalCase           | `Option`, `Result`, `List`, `Map`         |
 
 > **Note:** Primitive types (`int`, `float`, `bool`, `string`) are lowercase because they are language keywords. Array
-> types use postfix `[]` notation (e.g., `int[]`). Standard library types (`Option`, `Result`, `List`, `Map`, `Set`,
-`EntityList`) follow PascalCase as they are regular types, even though `Option` and `Result` have special compiler
+> types use postfix `[]` notation (e.g., `int[]`). Standard library types (`Option`, `Result`, `List`, `Map`, `Set`)
+> follow PascalCase as they are regular types, even though `Option` and `Result` have special compiler
 > support.
 
 ---

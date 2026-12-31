@@ -31,7 +31,6 @@ These types are provided by the standard library with no special compiler suppor
 | `List<T>`       | Ordered, growable collection                                   |
 | `Map<K, V>`     | Key-value associative collection                               |
 | `Set<T>`        | Unordered unique collection                                    |
-| `EntityList<T>` | Typed entity reference collection with component query support |
 
 ## 1.27.4 Root-Namespace Inbuilt Calls
 

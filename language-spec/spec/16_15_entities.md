@@ -146,15 +146,14 @@ dlg shopDialog(customer: Entity) {
 }
 ```
 
-## 1.15.5 Entity References & EntityList
+## 1.15.5 Entity References
 
-Entities reference each other by handle. The `EntityList<T>` type provides a typed collection for managing groups of
-entities.
+Entities reference each other by handle. Groups of entities are kept in ordinary collections.
 
 ```writ
 entity Party {
     leader: Player,
-    mut members: EntityList<Entity> = EntityList::new(),
+    mut members: List<Entity> = List::new(),
 
     fn addMember(mut self, e: Entity) {
         self.members.add(e);
@@ -208,7 +207,7 @@ The `Entity` namespace provides static methods for entity lifecycle and queries:
 | `Entity.destroy`     | `fn destroy(entity: Entity)`         | Destroy an entity. Fires `on destroy`, marks dead, notifies host.          |
 | `Entity.isAlive`     | `fn isAlive(entity: Entity) -> bool` | Check if a handle refers to a live entity. Does not crash on dead handles. |
 | `Entity.getOrCreate` | `fn getOrCreate<T>() -> T`           | Get or create a singleton entity (see §1.15.4).                              |
-| `Entity.findAll`     | `fn findAll<T>() -> EntityList<T>`   | Find all live entities of a type.                                          |
+| `Entity.findAll`     | `fn findAll<T>() -> T[]`             | Find all live entities of a type. Returns a new array; what happens later does not change it. |
 
 `Entity.destroy` and `Entity.isAlive` lower to dedicated IL instructions (`DESTROY_ENTITY`, `ENTITY_IS_ALIVE`).
 `Entity.getOrCreate` and `Entity.findAll` lower to `GET_OR_CREATE` and `FIND_ALL` respectively.
