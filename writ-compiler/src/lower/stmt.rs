@@ -28,10 +28,16 @@ pub(crate) fn lower_stmt(spanned: Spanned<Stmt<'_>>, ctx: &mut LoweringContext) 
             span,
         },
 
-        Stmt::Expr(inner) => AstStmt::Expr {
-            expr: lower_expr(inner, ctx),
-            span,
-        },
+        Stmt::Expr(inner) => {
+            let ended = span.end > inner.1.end;
+            let expr = lower_expr(inner, ctx);
+            let mut span = span;
+            // `AstStmt::drops_value` tells from the places whether a semicolon follows.
+            if !ended {
+                span.end = expr.span().end;
+            }
+            AstStmt::Expr { expr, span }
+        }
 
         Stmt::For {
             binding: (b, b_span),

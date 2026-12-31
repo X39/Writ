@@ -89,6 +89,7 @@ pub fn typecheck(
         self_type: None,
         current_generics: FxHashMap::default(),
         current_namespace: String::new(),
+        in_dialogue: false,
     };
 
     // 4. Check each declaration

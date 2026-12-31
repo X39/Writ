@@ -205,6 +205,45 @@ pub enum AstExpr {
     Error { span: SimpleSpan },
 }
 
+impl AstExpr {
+    /// The place of this expression in the source.
+    pub fn span(&self) -> SimpleSpan {
+        match self {
+            AstExpr::IntLit { span, .. }
+            | AstExpr::FloatLit { span, .. }
+            | AstExpr::StringLit { span, .. }
+            | AstExpr::BoolLit { span, .. }
+            | AstExpr::SelfLit { span, .. }
+            | AstExpr::Ident { span, .. }
+            | AstExpr::Path { span, .. }
+            | AstExpr::Binary { span, .. }
+            | AstExpr::UnaryPrefix { span, .. }
+            | AstExpr::UnaryPostfix { span, .. }
+            | AstExpr::MemberAccess { span, .. }
+            | AstExpr::BracketAccess { span, .. }
+            | AstExpr::Call { span, .. }
+            | AstExpr::GenericCall { span, .. }
+            | AstExpr::If { span, .. }
+            | AstExpr::IfLet { span, .. }
+            | AstExpr::Match { span, .. }
+            | AstExpr::Block { span, .. }
+            | AstExpr::Range { span, .. }
+            | AstExpr::FromEnd { span, .. }
+            | AstExpr::Lambda { span, .. }
+            | AstExpr::Spawn { span, .. }
+            | AstExpr::Join { span, .. }
+            | AstExpr::Cancel { span, .. }
+            | AstExpr::Defer { span, .. }
+            | AstExpr::Try { span, .. }
+            | AstExpr::ArrayLit { span, .. }
+            | AstExpr::New { span, .. }
+            | AstExpr::TypeOf { span, .. }
+            | AstExpr::Assign { span, .. }
+            | AstExpr::Error { span, .. } => *span,
+        }
+    }
+}
+
 // =========================================================
 // Supporting types for AstExpr
 // =========================================================

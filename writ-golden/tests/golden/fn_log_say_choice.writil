@@ -26,7 +26,7 @@
     .extern_fn "ChoiceOption" (string, string, fn()) -> int "ChoiceOption" pub
     .method "main" () -> void pub static {
         .locals {
-            r0: Narrator "speaker" [8, 204)
+            r0: Narrator "speaker" [8, 202)
         }
         .reg r0 Narrator
         .reg r1 void
@@ -74,7 +74,7 @@
         MOV r22, r16
         ARRAY_INIT r10, 0, 2, r21
         CALL_EXTERN r9, 268435459, r10, 1
-        RET r9
+        RET_VOID
     }
     .export "main" method 117440514
 }

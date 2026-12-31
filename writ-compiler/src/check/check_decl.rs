@@ -7,7 +7,9 @@ use crate::ast::decl::{
 use crate::resolve::def_map::DefId;
 use crate::resolve::ir::ResolvedDecl;
 
-use super::check_expr::{CheckCtx, check_block_stmts, check_expr};
+use super::check_expr::{
+    Blocks, CheckCtx, check_block, check_block_stmts, check_dropped_result, check_expr,
+};
 use super::env::Mutability;
 use super::ir::{TypedDecl, TypedExpr};
 use writ_diagnostics::code;
@@ -80,7 +82,15 @@ fn check_fn_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> 
     }
 
     // Check body
-    let body = check_block_stmts(ctx, &fn_decl.body, span);
+    ctx.in_dialogue = fn_decl.is_dialogue;
+    let blocks = if fn_decl.is_dialogue {
+        Blocks::Lines
+    } else {
+        Blocks::Code
+    };
+    let body = check_block(ctx, &fn_decl.body, span, blocks);
+    check_dropped_result(ctx, &fn_decl.body, &body, ret_ty);
+    ctx.in_dialogue = false;
 
     ctx.local_env.pop_scope();
 
@@ -190,6 +200,9 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
             }
 
             let body = check_block_stmts(ctx, &fn_decl.body, span);
+            if let Some(ret_ty) = method_ret {
+                check_dropped_result(ctx, &fn_decl.body, &body, ret_ty);
+            }
 
             ctx.local_env.pop_scope();
             ctx.current_fn_ret = old_ret;

@@ -4,10 +4,8 @@ use chumsky::span::SimpleSpan;
 
 use super::super::error::TypeError;
 use super::super::ir::TypedExpr;
-use super::CheckCtx;
-use super::check_block_stmts;
-use super::check_expr;
-use crate::ast::expr::AstExpr;
+use super::{Blocks, CheckCtx, check_block, check_else, check_expr, check_pattern};
+use crate::ast::expr::{AstExpr, AstPattern};
 
 pub(super) fn check_if(
     ctx: &mut CheckCtx,
@@ -15,6 +13,7 @@ pub(super) fn check_if(
     then_block: &[crate::ast::stmt::AstStmt],
     else_block: Option<&AstExpr>,
     span: SimpleSpan,
+    blocks: Blocks,
 ) -> TypedExpr {
     let typed_cond = check_expr(ctx, condition);
     let cond_ty = typed_cond.ty();
@@ -32,12 +31,12 @@ pub(super) fn check_if(
     }
 
     // Check then block
-    let then_typed = check_block_stmts(ctx, then_block, span);
+    let then_typed = check_block(ctx, then_block, span, blocks);
     let then_ty = then_typed.ty();
 
     // Check else block
     if let Some(else_expr) = else_block {
-        let else_typed = check_expr(ctx, else_expr);
+        let else_typed = check_else(ctx, else_expr, blocks);
         let else_ty = else_typed.ty();
 
         // Unify branch types
@@ -73,6 +72,67 @@ pub(super) fn check_if(
             ty: ctx.interner.void(),
             span,
             condition: Box::new(typed_cond),
+            then_branch: Box::new(then_typed),
+            else_branch: None,
+        }
+    }
+}
+
+pub(super) fn check_if_let(
+    ctx: &mut CheckCtx,
+    pattern: &AstPattern,
+    value: &AstExpr,
+    then_block: &[crate::ast::stmt::AstStmt],
+    else_block: Option<&AstExpr>,
+    span: SimpleSpan,
+    blocks: Blocks,
+) -> TypedExpr {
+    let typed_value = check_expr(ctx, value);
+    let value_ty = typed_value.ty();
+
+    // Check then block with pattern bindings
+    ctx.local_env.push_scope();
+    let _typed_pattern = check_pattern(ctx, pattern, value_ty);
+    let then_typed = check_block(ctx, then_block, span, blocks);
+    let then_ty = then_typed.ty();
+    ctx.local_env.pop_scope();
+
+    // Check else block
+    if let Some(else_expr) = else_block {
+        let else_typed = check_else(ctx, else_expr, blocks);
+        let else_ty = else_typed.ty();
+
+        let result_ty = if ctx.is_error(then_ty) || ctx.is_error(else_ty) {
+            ctx.interner.error()
+        } else if ctx
+            .unify
+            .unify(then_ty, else_ty, &mut ctx.interner)
+            .is_err()
+        {
+            ctx.emit_error(TypeError::TypeMismatch {
+                expected: ctx.display_ty(then_ty),
+                found: ctx.display_ty(else_ty),
+                expected_span: then_typed.span(),
+                found_span: else_typed.span(),
+                file: ctx.current_file,
+                help: Some("if-let branches must have the same type".to_string()),
+            })
+        } else {
+            then_ty
+        };
+
+        TypedExpr::If {
+            ty: result_ty,
+            span,
+            condition: Box::new(typed_value),
+            then_branch: Box::new(then_typed),
+            else_branch: Some(Box::new(else_typed)),
+        }
+    } else {
+        TypedExpr::If {
+            ty: ctx.interner.void(),
+            span,
+            condition: Box::new(typed_value),
             then_branch: Box::new(then_typed),
             else_branch: None,
         }

@@ -6,9 +6,7 @@ use super::super::env::Mutability;
 use super::super::error::TypeError;
 use super::super::ir::{TypedArm, TypedExpr, TypedLiteral, TypedPattern};
 use super::super::ty::TyKind;
-use super::CheckCtx;
-use super::check_block_stmts;
-use super::check_expr;
+use super::{Blocks, CheckCtx, check_block, check_expr};
 use crate::ast::expr::{AstExpr, AstMatchArm, AstPattern, RangeKind};
 
 pub(super) fn check_match(
@@ -16,6 +14,7 @@ pub(super) fn check_match(
     scrutinee: &AstExpr,
     arms: &[AstMatchArm],
     span: SimpleSpan,
+    blocks: Blocks,
 ) -> TypedExpr {
     let typed_scrutinee = check_expr(ctx, scrutinee);
     let scrutinee_ty = typed_scrutinee.ty();
@@ -39,7 +38,7 @@ pub(super) fn check_match(
         let typed_pattern = check_pattern(ctx, &arm.pattern, scrutinee_ty);
 
         // Check body
-        let body = check_block_stmts(ctx, &arm.body, arm.span);
+        let body = check_block(ctx, &arm.body, arm.span, blocks);
         let body_ty = body.ty();
 
         ctx.local_env.pop_scope();

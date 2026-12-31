@@ -6,8 +6,7 @@ use std::collections::HashSet;
 use super::super::env::Mutability;
 use super::super::ir::{Capture, CaptureMode, TypedExpr, TypedStmt};
 use super::super::ty::TyKind;
-use super::CheckCtx;
-use super::check_block_stmts;
+use super::{Blocks, CheckCtx, check_block, check_dropped_result};
 use crate::ast::expr::AstLambdaParam;
 use crate::ast::types::AstType;
 
@@ -52,7 +51,13 @@ pub(super) fn check_lambda(
     }
 
     // Check body
-    let typed_body = check_block_stmts(ctx, body, span);
+    let blocks = if ctx.in_dialogue && return_type.is_none() {
+        Blocks::Lines
+    } else {
+        Blocks::Code
+    };
+    let typed_body = check_block(ctx, body, span, blocks);
+    check_dropped_result(ctx, body, &typed_body, ret_ty);
 
     // Pop the lambda's param scope — params are now gone from local_env.
     // The enclosing function's scope is still visible.

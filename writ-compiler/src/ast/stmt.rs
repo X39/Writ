@@ -60,3 +60,11 @@ pub enum AstStmt {
     /// Error recovery sentinel
     Error { span: SimpleSpan },
 }
+
+impl AstStmt {
+    /// Whether this is an expression whose value is dropped, because a semicolon
+    /// follows it. The place of the statement then goes beyond the expression.
+    pub fn drops_value(&self) -> bool {
+        matches!(self, AstStmt::Expr { expr, span } if span.end > expr.span().end)
+    }
+}

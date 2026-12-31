@@ -15,6 +15,7 @@ use chumsky::span::SimpleSpan;
 use rustc_hash::FxHashMap;
 
 use crate::ast::expr::{AstExpr, PostfixOp, PrefixOp};
+use crate::ast::stmt::AstStmt;
 use crate::resolve::def_map::{DefId, DefKind, DefMap};
 
 use super::env::{LocalEnv, TypeEnv};
@@ -38,7 +39,7 @@ use access::{check_bracket_access, check_member_access};
 use binary::{check_binary, check_unary_prefix};
 use call::{check_call, check_generic_call};
 use construction::{check_array_lit, check_new_construction};
-use control::check_if;
+use control::{check_if, check_if_let};
 use ident::check_ident;
 use lambda::check_lambda;
 use match_::{check_match, check_pattern};
@@ -62,6 +63,8 @@ pub struct CheckCtx<'def> {
     /// Set from `DefEntry::namespace` before checking a function/method body.
     /// Used for namespace-prefixed FQN lookup of type annotations in namespaced projects.
     pub current_namespace: String,
+    /// Whether the body of a `dlg` is being checked.
+    pub in_dialogue: bool,
 }
 
 impl CheckCtx<'_> {
@@ -277,9 +280,16 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
             then_block,
             else_block,
             span,
-        } => check_if(ctx, condition, then_block, else_block.as_deref(), *span),
+        } => check_if(
+            ctx,
+            condition,
+            then_block,
+            else_block.as_deref(),
+            *span,
+            Blocks::Code,
+        ),
 
-        AstExpr::Block { stmts, span } => check_block(ctx, stmts, *span),
+        AstExpr::Block { stmts, span } => check_block(ctx, stmts, *span, Blocks::Code),
 
         AstExpr::MemberAccess {
             object,
@@ -314,65 +324,22 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
             scrutinee,
             arms,
             span,
-        } => check_match(ctx, scrutinee, arms, *span),
+        } => check_match(ctx, scrutinee, arms, *span, Blocks::Code),
         AstExpr::IfLet {
             pattern,
             value,
             then_block,
             else_block,
             span,
-        } => {
-            let typed_value = check_expr(ctx, value);
-            let value_ty = typed_value.ty();
-
-            // Check then block with pattern bindings
-            ctx.local_env.push_scope();
-            let _typed_pattern = check_pattern(ctx, pattern, value_ty);
-            let then_typed = check_block_stmts(ctx, then_block, *span);
-            let then_ty = then_typed.ty();
-            ctx.local_env.pop_scope();
-
-            // Check else block
-            if let Some(else_expr) = else_block {
-                let else_typed = check_expr(ctx, else_expr);
-                let else_ty = else_typed.ty();
-
-                let result_ty = if ctx.is_error(then_ty) || ctx.is_error(else_ty) {
-                    ctx.interner.error()
-                } else if ctx
-                    .unify
-                    .unify(then_ty, else_ty, &mut ctx.interner)
-                    .is_err()
-                {
-                    ctx.emit_error(TypeError::TypeMismatch {
-                        expected: ctx.display_ty(then_ty),
-                        found: ctx.display_ty(else_ty),
-                        expected_span: then_typed.span(),
-                        found_span: else_typed.span(),
-                        file: ctx.current_file,
-                        help: Some("if-let branches must have the same type".to_string()),
-                    })
-                } else {
-                    then_ty
-                };
-
-                TypedExpr::If {
-                    ty: result_ty,
-                    span: *span,
-                    condition: Box::new(typed_value),
-                    then_branch: Box::new(then_typed),
-                    else_branch: Some(Box::new(else_typed)),
-                }
-            } else {
-                TypedExpr::If {
-                    ty: ctx.interner.void(),
-                    span: *span,
-                    condition: Box::new(typed_value),
-                    then_branch: Box::new(then_typed),
-                    else_branch: None,
-                }
-            }
-        }
+        } => check_if_let(
+            ctx,
+            pattern,
+            value,
+            then_block,
+            else_block.as_deref(),
+            *span,
+            Blocks::Code,
+        ),
         AstExpr::Lambda {
             params,
             return_type,
@@ -668,46 +635,172 @@ fn unsupported_spawn_reason(ctx: &CheckCtx<'_>, expr: &TypedExpr) -> Option<&'st
     }
 }
 
-pub(super) fn check_block(
-    ctx: &mut CheckCtx,
-    stmts: &[crate::ast::stmt::AstStmt],
-    span: SimpleSpan,
-) -> TypedExpr {
-    check_block_stmts(ctx, stmts, span)
+/// What the blocks of an expression hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Blocks {
+    /// Code, where an expression at the end is the value of a block.
+    Code,
+    /// The lines of a dialogue. They are all statements, so the blocks have no value.
+    Lines,
 }
 
 /// Check a list of statements as a block expression.
-/// The type of the block is the type of the last expression-statement (if it's an Expr without
-/// semicolon), otherwise Void.
-pub fn check_block_stmts(
+/// The type of the block is that of an expression at its end. A block that ends with
+/// any other statement, or with an expression and a semicolon, has no value.
+pub fn check_block_stmts(ctx: &mut CheckCtx, stmts: &[AstStmt], span: SimpleSpan) -> TypedExpr {
+    check_block(ctx, stmts, span, Blocks::Code)
+}
+
+pub(super) fn check_block(
     ctx: &mut CheckCtx,
-    stmts: &[crate::ast::stmt::AstStmt],
+    stmts: &[AstStmt],
     span: SimpleSpan,
+    blocks: Blocks,
 ) -> TypedExpr {
     ctx.local_env.push_scope();
 
     let mut typed_stmts = Vec::new();
     for stmt in stmts {
-        typed_stmts.push(super::check_stmt::check_stmt(ctx, stmt));
+        typed_stmts.push(match stmt {
+            AstStmt::Expr { expr, span } if blocks == Blocks::Lines => TypedStmt::Expr {
+                expr: check_line(ctx, expr),
+                span: *span,
+            },
+            _ => super::check_stmt::check_stmt(ctx, stmt),
+        });
     }
 
     ctx.local_env.pop_scope();
 
-    // Block type: type of last Expr statement, or void
-    let block_ty = typed_stmts
-        .last()
-        .and_then(|s| match s {
-            TypedStmt::Expr { expr, .. } => Some(expr.ty()),
-            TypedStmt::Return { .. } | TypedStmt::Transition { .. } => Some(ctx.interner.void()),
-            _ => None,
-        })
-        .unwrap_or_else(|| ctx.interner.void());
+    let has_value = blocks == Blocks::Code && !stmts.last().is_some_and(AstStmt::drops_value);
+    let block_ty = match typed_stmts.last() {
+        Some(TypedStmt::Expr { expr, .. }) if has_value => expr.ty(),
+        _ => ctx.interner.void(),
+    };
 
     TypedExpr::Block {
         ty: block_ty,
         span,
         stmts: typed_stmts,
         tail: None,
+    }
+}
+
+/// Check an expression that is a line of a dialogue.
+fn check_line(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
+    match expr {
+        AstExpr::If {
+            condition,
+            then_block,
+            else_block,
+            span,
+        } => check_if(
+            ctx,
+            condition,
+            then_block,
+            else_block.as_deref(),
+            *span,
+            Blocks::Lines,
+        ),
+        AstExpr::IfLet {
+            pattern,
+            value,
+            then_block,
+            else_block,
+            span,
+        } => check_if_let(
+            ctx,
+            pattern,
+            value,
+            then_block,
+            else_block.as_deref(),
+            *span,
+            Blocks::Lines,
+        ),
+        AstExpr::Match {
+            scrutinee,
+            arms,
+            span,
+        } => check_match(ctx, scrutinee, arms, *span, Blocks::Lines),
+        AstExpr::Block { stmts, span } => check_block(ctx, stmts, *span, Blocks::Lines),
+        _ => check_expr(ctx, expr),
+    }
+}
+
+/// Check the branch after an `else`.
+fn check_else(ctx: &mut CheckCtx, expr: &AstExpr, blocks: Blocks) -> TypedExpr {
+    match blocks {
+        Blocks::Code => check_expr(ctx, expr),
+        Blocks::Lines => check_line(ctx, expr),
+    }
+}
+
+/// Report where the body of a function that returns something ends with a value that a
+/// semicolon drops, in the body itself or in the branches at its end.
+pub(super) fn check_dropped_result(
+    ctx: &mut CheckCtx,
+    stmts: &[AstStmt],
+    body: &TypedExpr,
+    ret_ty: Ty,
+) {
+    let has_value = |ctx: &CheckCtx, ty: Ty| {
+        !ctx.is_error(ty) && !matches!(ctx.interner.kind(ty), TyKind::Void)
+    };
+    let TypedExpr::Block { stmts: typed, .. } = body else {
+        return;
+    };
+    let (Some(last), Some(TypedStmt::Expr { expr: typed, .. })) = (stmts.last(), typed.last())
+    else {
+        return;
+    };
+    if !has_value(ctx, ret_ty) {
+        return;
+    }
+    if !has_value(ctx, typed.ty()) {
+        if let AstStmt::Expr { expr, .. } = last {
+            check_dropped_in(ctx, expr, typed, ret_ty);
+        }
+    } else if last.drops_value() {
+        ctx.emit_error(TypeError::TypeMismatch {
+            expected: ctx.display_ty(ret_ty),
+            found: "void".to_string(),
+            expected_span: typed.span(),
+            found_span: typed.span(),
+            file: ctx.current_file,
+            help: Some("remove the semicolon to return this value".to_string()),
+        });
+    }
+}
+
+fn check_dropped_in(ctx: &mut CheckCtx, expr: &AstExpr, typed: &TypedExpr, ret_ty: Ty) {
+    match (expr, typed) {
+        (AstExpr::Block { stmts, .. }, _) => check_dropped_result(ctx, stmts, typed, ret_ty),
+        (
+            AstExpr::If {
+                then_block,
+                else_block: Some(else_block),
+                ..
+            }
+            | AstExpr::IfLet {
+                then_block,
+                else_block: Some(else_block),
+                ..
+            },
+            TypedExpr::If {
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            },
+        ) => {
+            check_dropped_result(ctx, then_block, then_branch, ret_ty);
+            check_dropped_in(ctx, else_block, else_branch, ret_ty);
+        }
+        (AstExpr::Match { arms, .. }, TypedExpr::Match { arms: typed, .. }) => {
+            for (arm, typed) in arms.iter().zip(typed) {
+                check_dropped_result(ctx, &arm.body, &typed.body, ret_ty);
+            }
+        }
+        _ => {}
     }
 }
 
