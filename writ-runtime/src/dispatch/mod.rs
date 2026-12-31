@@ -333,6 +333,8 @@ pub(crate) enum ExecutionResult {
     },
     /// Task wants to join another task.
     JoinTask { r_dst: u16, target: TaskId },
+    /// Another task makes the one entity that the task wants.
+    WaitForSingleton,
     /// Task wants to cancel another task.
     CancelTask { target: TaskId },
     /// Task suspended for debug (breakpoint or step). Unlike Suspended(RequestId),

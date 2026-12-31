@@ -558,10 +558,18 @@ pub(super) fn exec_get_or_create(
         Ok(resolved) => resolved,
         Err(error) => return ExecutionResult::Crash(format!("GetOrCreate: {error}")),
     };
+    if !ctx
+        .entity_registry
+        .begin_singleton(&entity_type, ctx.task.id)
+    {
+        ctx.task.call_stack.last_mut().unwrap().pc -= 1;
+        return ExecutionResult::WaitForSingleton;
+    }
     // The initial values are other code, so after them the host is asked once more.
     let found = or_end!(find(ctx, Some(entity_type.clone())));
     let at = ctx.task.call_stack.len() - 1;
     if let Some(entity) = found.first() {
+        ctx.entity_registry.end_singleton(&entity_type);
         let frame = &mut ctx.task.call_stack[at];
         frame.initial.clear();
         frame.registers[r_dst as usize] = Value::Entity(*entity);
@@ -573,9 +581,10 @@ pub(super) fn exec_get_or_create(
     let mut fields = or_end!(initial_values(ctx, &methods));
     let values = fields.split_off(field_count);
     let components = with_values(components, &values);
-    let entity = or_end!(spawn(ctx, entity_type, fields, components));
+    let entity = or_end!(spawn(ctx, entity_type.clone(), fields, components));
     ctx.task.call_stack[at].registers[r_dst as usize] = Value::Entity(entity);
     or_end!(init(ctx, entity));
+    ctx.entity_registry.end_singleton(&entity_type);
     ctx.task.call_stack[at].initial.clear();
     ExecutionResult::Continue
 }

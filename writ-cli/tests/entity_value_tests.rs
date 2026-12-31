@@ -240,6 +240,91 @@ fn get_or_create_uses_the_defaults() {
     assert_eq!(runtime.host().spawned.len(), 2);
 }
 
+/// Answer all questions that wait, the oldest first, until none is left. `refuse` says
+/// which one gets an error.
+fn answer_all(runtime: &mut Runtime<World>, refuse: impl Fn(&HostRequest, usize) -> bool) {
+    let mut spawns = 0;
+    loop {
+        let waiting = match runtime.tick(0.0, ExecutionLimit::None) {
+            TickResult::TasksSuspended(waiting) => waiting,
+            TickResult::ExecutionLimitReached => continue,
+            _ => return,
+        };
+        runtime.collect_garbage();
+        for one in waiting {
+            let is_spawn = matches!(one.request, HostRequest::EntitySpawn { .. });
+            spawns += usize::from(is_spawn);
+            let answer = if refuse(&one.request, spawns) {
+                HostResponse::Error(writ_runtime::host::HostError::Failed("full".into()))
+            } else {
+                runtime.host_mut().waits = false;
+                runtime.host_mut().on_request(one.request_id, &one.request)
+            };
+            runtime.host_mut().waits = true;
+            runtime.confirm(one.request_id, answer).unwrap();
+        }
+    }
+}
+
+const TWO_AT_ONCE: &str = "
+    extern fn tell(number: int);
+    pub entity Clock { pub mut hour: int = 4, on create { tell(1); self.hour += 10; } }
+    pub entity Calendar { pub day: int = 2 }
+    fn work() -> int {
+        let mut clock = Entity.getOrCreate<Clock>();
+        clock.hour += 1;
+        return Entity.getOrCreate<Calendar>().day;
+    }
+    pub fn main() -> int {
+        let first = spawn work(); let second = spawn work(); let third = spawn work();
+        join first; join second;
+        let day = join third;
+        return Entity.getOrCreate<Clock>().hour * 10 + day;
+    }
+";
+
+#[test]
+fn two_tasks_get_the_same_singleton() {
+    let mut runtime = load(compile(&[TWO_AT_ONCE]).unwrap(), &[]);
+    runtime.host_mut().waits = true;
+    let main = runtime.find_method("main").unwrap();
+    let task = runtime.spawn_task(main, vec![]).unwrap();
+    answer_all(&mut runtime, |_, _| false);
+    assert_eq!(runtime.return_value(task), Some(Value::Int(172)));
+    assert_eq!(runtime.host().spawned.len(), 2);
+    assert_eq!(runtime.host().host.numbers, [1]);
+}
+
+/// If the one that makes it fails or is cancelled, the next one makes it.
+#[test]
+fn a_singleton_does_not_wait_for_a_task_that_is_gone() {
+    let mut runtime = load(compile(&[TWO_AT_ONCE]).unwrap(), &[]);
+    runtime.host_mut().waits = true;
+    let main = runtime.find_method("main").unwrap();
+    let task = runtime.spawn_task(main, vec![]).unwrap();
+    let first =
+        |request: &HostRequest, at| at == 1 && matches!(request, HostRequest::EntitySpawn { .. });
+    answer_all(&mut runtime, first);
+    assert_eq!(runtime.return_value(task), Some(Value::Int(162)));
+    assert_eq!(runtime.host().spawned.len(), 2);
+
+    let main = "pub fn main() -> int {
+        let first = spawn work(); let second = spawn work(); let third = spawn work();
+        let none = Entity.findAll<Calendar>();
+        cancel first; cancel second;
+        return join third;
+    }";
+    let cancelled = TWO_AT_ONCE.split("pub fn main").next().unwrap();
+    let source = format!("{cancelled} {main}");
+    let mut runtime = load(compile(&[&source]).unwrap(), &[]);
+    let method = runtime.find_method("main").unwrap();
+    runtime.host_mut().waits = true;
+    let task = runtime.spawn_task(method, vec![]).unwrap();
+    answer_all(&mut runtime, |_, _| false);
+    assert_eq!(runtime.return_value(task), Some(Value::Int(2)));
+    assert_eq!(runtime.host().spawned.len(), 2);
+}
+
 #[test]
 fn get_or_create_needs_all_defaults() {
     let source = "

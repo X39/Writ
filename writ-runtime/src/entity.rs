@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 
 use crate::error::RuntimeError;
 use crate::full_type::FullType;
-use crate::value::{EntityId, HeapRef, Value};
+use crate::value::{EntityId, HeapRef, TaskId, Value};
 
 /// Where in its life an entity is that the runtime keeps something about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,11 +99,50 @@ struct EntitySlot {
 #[derive(Debug, Default)]
 pub struct EntityRegistry {
     entities: FxHashMap<EntityId, EntitySlot>,
+    /// The types of which a task looks for the one entity, or makes it, and the tasks that
+    /// want the same meanwhile. There would be two if they did not wait.
+    singletons: FxHashMap<EntityType, (TaskId, Vec<TaskId>)>,
+    /// The tasks that have waited long enough.
+    pub(crate) awake: Vec<TaskId>,
 }
 
 impl EntityRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Let a task find or make the one entity of a type. `false` if another one does so:
+    /// then the task has to wait until it is in `awake`.
+    pub(crate) fn begin_singleton(&mut self, entity_type: &EntityType, task: TaskId) -> bool {
+        let Some((owner, waiting)) = self.singletons.get_mut(entity_type) else {
+            let entry = (task, vec![]);
+            self.singletons.insert(entity_type.clone(), entry);
+            return true;
+        };
+        if *owner != task {
+            waiting.push(task);
+        }
+        *owner == task
+    }
+
+    /// The one entity of the type is there, or it cannot be made.
+    pub(crate) fn end_singleton(&mut self, entity_type: &EntityType) {
+        if let Some((_, waiting)) = self.singletons.remove(entity_type) {
+            self.awake.extend(waiting);
+        }
+    }
+
+    /// A task has crashed or is cancelled, and no other one waits for it.
+    pub(crate) fn drop_singletons_of(&mut self, task: TaskId) {
+        let awake = &mut self.awake;
+        self.singletons.retain(|_, (owner, waiting)| {
+            waiting.retain(|one| *one != task);
+            if *owner == task {
+                awake.append(waiting);
+            }
+            *owner != task
+        });
+        awake.retain(|one| *one != task);
     }
 
     /// The host made an entity for a script. It is pending until `commit_init`.

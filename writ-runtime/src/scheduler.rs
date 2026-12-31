@@ -156,8 +156,13 @@ impl Scheduler {
                     limit,
                 )
             };
+            self.wake_for_singletons();
 
             match result {
+                ExecutionResult::WaitForSingleton => {
+                    self.tasks.get_mut(&task_id).unwrap().state = TaskState::Suspended;
+                    return ExecutionResult::Suspended(RequestId(0));
+                }
                 ExecutionResult::Continue => continue,
                 ExecutionResult::Completed(val) => {
                     return self.complete(task_id, val);
@@ -315,6 +320,16 @@ impl Scheduler {
         }
     }
 
+    /// Whoever waited for an entity that another task made looks for it now.
+    fn wake_for_singletons(&mut self) {
+        for task_id in std::mem::take(&mut self.entity_registry.awake) {
+            if let Some(task) = self.tasks.get_mut(&task_id) {
+                task.state = TaskState::Ready;
+                self.ready_queue.push_back(task_id);
+            }
+        }
+    }
+
     /// A task has returned.
     fn complete(&mut self, task_id: TaskId, value: Value) -> ExecutionResult {
         let task = self.tasks.get_mut(&task_id).unwrap();
@@ -345,6 +360,7 @@ impl Scheduler {
         reflection: &mut ReflectionIndex,
     ) {
         let task = self.tasks.get_mut(&task_id).unwrap();
+        self.entity_registry.drop_singletons_of(task_id);
         // Before anything is unwound, so that it shows where the task was.
         let registry = &self.entity_registry;
         let info = crash_info(task, message.clone(), modules, root_module_idx, registry);
@@ -356,9 +372,12 @@ impl Scheduler {
             entity_registry: &mut self.entity_registry,
             pool: &mut self.pool,
         };
-        if !unwind::crash(task, &message, 0, &mut around) {
+        let ends = unwind::crash(task, &message, 0, &mut around);
+        self.wake_for_singletons();
+        if !ends {
             return;
         }
+        let task = self.tasks.get_mut(&task_id).unwrap();
         task.crash_info = Some(info);
         for child_id in task.scoped_children.clone() {
             self.cancel_task_tree(
@@ -613,6 +632,7 @@ impl Scheduler {
                 return; // It ends already, and one of its handlers waits
             }
 
+            self.entity_registry.drop_singletons_of(task_id);
             let registry = &self.entity_registry;
             let message = "task cancelled".to_string();
             let info = crash_info(task, message, modules, current_module_idx, registry);
@@ -628,6 +648,7 @@ impl Scheduler {
             };
             unwind::cancel(task, &mut around);
         }
+        self.wake_for_singletons();
 
         self.unwind_now(
             task_id,
