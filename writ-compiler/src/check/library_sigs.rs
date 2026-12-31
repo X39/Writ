@@ -744,9 +744,29 @@ pub fn inject_library_sigs(
         }
 
         // ---- Impl blocks (method signatures) ----
-        for (impl_idx, impl_def) in module.impl_defs.iter().enumerate() {
+        let impl_blocks = module
+            .impl_defs
+            .iter()
+            .enumerate()
+            .map(|(index, impl_def)| {
+                let methods = module.impl_method_indices(index);
+                (impl_def.type_token, impl_def.contract, methods)
+            });
+        // The methods that an entity declares itself count like an impl block of it.
+        let is_core = crate::core_library::is_core_module(module);
+        let entities = module.type_defs.iter().enumerate().filter(|(_, type_def)| {
+            !is_core && TypeDefKind::from_u8(type_def.kind) == Some(TypeDefKind::Entity)
+        });
+        let entity_blocks = entities.map(|(index, _)| {
+            let token = writ_module::MetadataToken::new(2, (index + 1) as u32);
+            let methods = module.type_method_indices(index);
+            (token, writ_module::MetadataToken::NULL, methods)
+        });
+        for (impl_idx, (target, contract, owned_methods)) in
+            impl_blocks.chain(entity_blocks).enumerate()
+        {
             let target_ty = match decode_impl_type_token(
-                impl_def.type_token,
+                target,
                 module,
                 &lib_type_token_map,
                 &lib_type_name_map,
@@ -763,10 +783,10 @@ pub fn inject_library_sigs(
                 _ => continue,
             };
 
-            let contract_ty = (!impl_def.contract.is_null())
+            let contract_ty = (!contract.is_null())
                 .then(|| {
                     decode_impl_type_token(
-                        impl_def.contract,
+                        contract,
                         module,
                         &lib_type_token_map,
                         &lib_type_name_map,
@@ -779,15 +799,11 @@ pub fn inject_library_sigs(
                 _ => None,
             });
 
-            let owned_methods = module.impl_method_indices(impl_idx);
             if owned_methods.is_empty() {
                 continue;
             }
-            let impl_generic_count = impl_generic_param_count(
-                module,
-                [impl_def.type_token, impl_def.contract],
-                &owned_methods,
-            );
+            let impl_generic_count =
+                impl_generic_param_count(module, [target, contract], &owned_methods);
 
             // Create a synthetic DefId for this impl block by allocating a DefEntry
             let impl_entry_def_id = {

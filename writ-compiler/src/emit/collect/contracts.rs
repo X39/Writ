@@ -8,6 +8,7 @@ use crate::ast::decl::{AstComponentMember, AstContractMember, AstFnParam, AstVis
 use crate::check::ir::TypedExpr;
 use crate::check::ty::TyInterner;
 use crate::resolve::def_map::{DefId, DefMap, DefVis};
+use crate::resolve::impls::{ImplBlock, ImplPlace, find_impl_block};
 
 use crate::emit::metadata::{
     HookKind, MetadataToken, TableId, TypeDefKind, field_flags, method_flags,
@@ -20,7 +21,7 @@ use super::encoding::{
     Names, ast_type_to_ty_simple, emit_fn_params, encode_fn_sig, encode_fn_sig_from_ast_sig,
     encode_op_sig, encode_type_from_ast, method_param_register_count, resolve_type_handle,
 };
-use super::lookup::{find_component_decl, find_contract_decl, find_impl_decl};
+use super::lookup::{find_component_decl, find_contract_decl};
 
 /// Resolve a contract owned by writ-runtime through this module's TypeRef table.
 /// Cross-module ContractDef row numbers are not valid metadata tokens here.
@@ -95,7 +96,11 @@ pub(super) fn collect_impl(
     };
 
     // Find matching AST impl decl.
-    if let Some(impl_decl) = find_impl_decl(asts, entry) {
+    if let Some(ImplBlock {
+        decl: impl_decl,
+        place,
+    }) = find_impl_block(asts, entry)
+    {
         let impl_entry_generics = def_map.get_entry(impl_def_id).generics.clone();
 
         // Resolve target type.
@@ -257,6 +262,11 @@ pub(super) fn collect_impl(
                     }
                 }
             }
+        }
+
+        // The methods in the declaration of a type belong to it directly.
+        if place != ImplPlace::Block {
+            return;
         }
 
         // ImplDef row linking type to contract.

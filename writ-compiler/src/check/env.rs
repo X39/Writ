@@ -13,6 +13,7 @@ use rustc_hash::FxHashMap;
 use crate::ast::Ast;
 use crate::ast::expr::AstExpr;
 use crate::resolve::def_map::{DefId, DefKind, DefMap};
+use crate::resolve::impls::find_impl_block;
 use crate::resolve::ir::NameResolvedAst;
 
 use super::env_build;
@@ -224,10 +225,10 @@ impl TypeEnv {
                     }
                 }
                 DefKind::Impl => {
-                    if let Some(impl_decl) = env_build::find_impl_decl(asts, entry) {
+                    if let Some(block) = find_impl_block(asts, entry) {
                         env_build::build_impl_entry(
                             def_id,
-                            impl_decl,
+                            &block.decl,
                             entry,
                             &resolved.def_map,
                             interner,
@@ -565,10 +566,11 @@ impl TypeEnv {
         for impl_entries in self.impl_index.values() {
             for implementation in impl_entries {
                 let impl_entry = resolved.def_map.get_entry(implementation.impl_def_id);
-                let Some(impl_decl) = env_build::find_impl_decl(asts, impl_entry) else {
+                let Some(block) = find_impl_block(asts, impl_entry) else {
                     continue;
                 };
-                let declarations: Vec<_> = impl_decl
+                let declarations: Vec<_> = block
+                    .decl
                     .members
                     .iter()
                     .filter_map(|member| match member {

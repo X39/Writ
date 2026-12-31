@@ -2,9 +2,10 @@
 
 use crate::ast::Ast;
 use crate::ast::decl::{
-    AstConstDecl, AstDecl, AstFnDecl, AstFnParam, AstGlobalDecl, AstImplDecl, AstImplMember,
+    AstConstDecl, AstDecl, AstFnDecl, AstFnParam, AstGlobalDecl, AstImplMember,
 };
 use crate::resolve::def_map::DefId;
+use crate::resolve::impls::find_impl_block;
 use crate::resolve::ir::ResolvedDecl;
 
 use super::check_expr::{
@@ -124,14 +125,13 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
     let file_id = entry.file_id;
     let span = entry.span;
 
-    let impl_decl = find_impl_ast(asts, entry);
-    if impl_decl.is_none() {
+    let Some(block) = find_impl_block(asts, entry) else {
         return TypedDecl::Impl {
             def_id,
             methods: Vec::new(),
         };
-    }
-    let impl_decl = impl_decl.unwrap();
+    };
+    let impl_decl = block.decl;
 
     // Preserve the impl's generic target rather than erasing it to its DefId.
     let impl_generics = super::env_build::build_generic_map(&entry.generics);
@@ -336,25 +336,6 @@ fn find_fn_ast<'a>(
                 && fn_decl.name_span == entry.name_span
             {
                 return Some(fn_decl);
-            }
-        }
-    }
-    None
-}
-
-fn find_impl_ast<'a>(
-    asts: &'a [(FileId, &Ast)],
-    entry: &crate::resolve::def_map::DefEntry,
-) -> Option<&'a AstImplDecl> {
-    for (file_id, ast) in asts {
-        if *file_id != entry.file_id {
-            continue;
-        }
-        for decl in &ast.items {
-            if let AstDecl::Impl(impl_decl) = decl
-                && impl_decl.span == entry.span
-            {
-                return Some(impl_decl);
             }
         }
     }

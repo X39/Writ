@@ -19,11 +19,11 @@ use writ_diagnostics::{Diagnostic, FileId};
 
 use crate::ast::Ast;
 use crate::ast::decl::{
-    AstComponentMember, AstContractMember, AstDecl, AstExternDecl, AstFnParam, AstImplMember,
-    AstNamespaceDecl, AstStructMember,
+    AstComponentMember, AstContractMember, AstDecl, AstExternDecl, AstFnParam, AstImplDecl,
+    AstImplMember, AstNamespaceDecl, AstStructMember,
 };
 use crate::ast::types::AstType;
-use crate::resolve::def_map::{DefKind, DefMap};
+use crate::resolve::def_map::{DefId, DefKind, DefMap};
 use crate::resolve::error::ResolutionError;
 use crate::resolve::ir::{ResolvedDecl, ResolvedType};
 use crate::resolve::prelude;
@@ -431,11 +431,16 @@ fn resolve_decl_list(
                         }
                     }
 
-                    // Set self type for hooks/methods
-                    scope.self_type = Some(def_id);
-
                     decls.push(ResolvedDecl::Entity { def_id });
 
+                    // Set self type for hooks/methods
+                    scope.self_type = Some(def_id);
+                    if let Some(methods) = &e.inherent_impl
+                        && let Some(impl_id) = find_impl_id(methods, scope)
+                    {
+                        resolve_impl_signatures(methods, scope, diags);
+                        decls.push(ResolvedDecl::Impl { def_id: impl_id });
+                    }
                     scope.self_type = None;
                 }
             }
@@ -552,60 +557,12 @@ fn resolve_decl_list(
                     .as_ref()
                     .map(|c| resolve_ast_type(c, scope, diags));
 
-                // Find the impl DefId from impl_blocks
-                // (Impls are tracked by index; find matching span)
-                let impl_def_id = scope
-                    .def_map
-                    .impl_blocks
-                    .iter()
-                    .find(|&&id| scope.def_map.get_entry(id).span == imp.span)
-                    .copied();
-
-                if let Some(impl_id) = impl_def_id {
+                if let Some(impl_id) = find_impl_id(imp, scope) {
                     // Set self type from target
                     if let ResolvedType::Named { def_id, .. } = &target_result {
                         scope.self_type = Some(*def_id);
                     }
-
-                    // Resolve member signatures (param types and return types)
-                    for member in &imp.members {
-                        match member {
-                            AstImplMember::Fn(f) => {
-                                let method_generics: Vec<(String, SimpleSpan)> = f
-                                    .generics
-                                    .iter()
-                                    .map(|generic| (generic.name.clone(), generic.name_span))
-                                    .collect();
-                                if !method_generics.is_empty() {
-                                    check_generic_shadows(&method_generics, scope, diags);
-                                    scope.push_generics(method_generics);
-                                }
-                                for param in &f.params {
-                                    match param {
-                                        AstFnParam::Regular(p) => {
-                                            resolve_ast_type(&p.ty, scope, diags);
-                                        }
-                                        AstFnParam::SelfParam { .. } => {}
-                                    }
-                                }
-                                if let Some(ret) = &f.return_type {
-                                    resolve_ast_type(ret, scope, diags);
-                                }
-                                if !f.generics.is_empty() {
-                                    scope.pop_layer();
-                                }
-                            }
-                            AstImplMember::Op(op) => {
-                                for p in &op.params {
-                                    resolve_ast_type(&p.ty, scope, diags);
-                                }
-                                if let Some(ret) = &op.return_type {
-                                    resolve_ast_type(ret, scope, diags);
-                                }
-                            }
-                        }
-                    }
-
+                    resolve_impl_signatures(imp, scope, diags);
                     scope.self_type = None;
                     decls.push(ResolvedDecl::Impl { def_id: impl_id });
                 }
@@ -919,6 +876,56 @@ fn check_generic_shadows(
                     }
                     .into(),
                 );
+            }
+        }
+    }
+}
+
+/// The definition of an impl block. Impls have no names, so the place tells.
+fn find_impl_id(imp: &AstImplDecl, scope: &ScopeChain) -> Option<DefId> {
+    let mut blocks = scope.def_map.impl_blocks.iter().copied();
+    blocks.find(|&id| {
+        let entry = scope.def_map.get_entry(id);
+        entry.file_id == scope.current_file && entry.span == imp.span
+    })
+}
+
+/// Resolve the types of parameters and results of the methods in an impl block.
+fn resolve_impl_signatures(imp: &AstImplDecl, scope: &mut ScopeChain, diags: &mut Vec<Diagnostic>) {
+    for member in &imp.members {
+        match member {
+            AstImplMember::Fn(f) => {
+                let method_generics: Vec<(String, SimpleSpan)> = f
+                    .generics
+                    .iter()
+                    .map(|generic| (generic.name.clone(), generic.name_span))
+                    .collect();
+                if !method_generics.is_empty() {
+                    check_generic_shadows(&method_generics, scope, diags);
+                    scope.push_generics(method_generics);
+                }
+                for param in &f.params {
+                    match param {
+                        AstFnParam::Regular(p) => {
+                            resolve_ast_type(&p.ty, scope, diags);
+                        }
+                        AstFnParam::SelfParam { .. } => {}
+                    }
+                }
+                if let Some(ret) = &f.return_type {
+                    resolve_ast_type(ret, scope, diags);
+                }
+                if !f.generics.is_empty() {
+                    scope.pop_layer();
+                }
+            }
+            AstImplMember::Op(op) => {
+                for p in &op.params {
+                    resolve_ast_type(&p.ty, scope, diags);
+                }
+                if let Some(ret) = &op.return_type {
+                    resolve_ast_type(ret, scope, diags);
+                }
             }
         }
     }

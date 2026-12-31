@@ -11,6 +11,7 @@
 pub mod collector;
 pub mod def_map;
 pub(crate) mod error;
+pub(crate) mod impls;
 pub(crate) mod inject_library;
 pub mod ir;
 pub mod prelude;

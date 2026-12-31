@@ -150,25 +150,6 @@ pub(super) fn find_contract_decl<'a>(
     None
 }
 
-pub(super) fn find_impl_decl<'a>(
-    asts: &'a [(FileId, &Ast)],
-    entry: &DefEntry,
-) -> Option<&'a AstImplDecl> {
-    for (file_id, ast) in asts {
-        if *file_id != entry.file_id {
-            continue;
-        }
-        for decl in &ast.items {
-            if let crate::ast::decl::AstDecl::Impl(i) = decl
-                && i.span == entry.span
-            {
-                return Some(i);
-            }
-        }
-    }
-    None
-}
-
 pub(super) fn find_component_decl<'a>(
     asts: &'a [(FileId, &Ast)],
     entry: &DefEntry,

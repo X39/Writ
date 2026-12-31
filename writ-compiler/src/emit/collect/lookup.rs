@@ -5,8 +5,7 @@ use writ_diagnostics::FileId;
 use crate::ast::Ast;
 use crate::ast::decl::{
     AstAttribute, AstClassDecl, AstComponentDecl, AstConstDecl, AstContractDecl, AstDecl,
-    AstEntityDecl, AstEnumDecl, AstExternDecl, AstFnDecl, AstFnSig, AstGlobalDecl, AstImplDecl,
-    AstStructDecl,
+    AstEntityDecl, AstEnumDecl, AstExternDecl, AstFnDecl, AstFnSig, AstGlobalDecl, AstStructDecl,
 };
 use crate::resolve::def_map::DefEntry;
 
@@ -108,25 +107,6 @@ pub(super) fn find_contract_decl<'a>(
                 && c.name_span == entry.name_span
             {
                 return Some(c);
-            }
-        }
-    }
-    None
-}
-
-pub(super) fn find_impl_decl<'a>(
-    asts: &'a [(FileId, &Ast)],
-    entry: &DefEntry,
-) -> Option<&'a AstImplDecl> {
-    for (file_id, ast) in asts {
-        if *file_id != entry.file_id {
-            continue;
-        }
-        for decl in &ast.items {
-            if let AstDecl::Impl(i) = decl
-                && i.span == entry.span
-            {
-                return Some(i);
             }
         }
     }

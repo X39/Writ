@@ -5,7 +5,7 @@
 //! prelude shadow checks, and namespace/path mismatch warnings.
 
 use crate::ast::Ast;
-use crate::ast::decl::{AstDecl, AstExternDecl, AstNamespaceDecl, AstVisibility};
+use crate::ast::decl::{AstDecl, AstExternDecl, AstImplDecl, AstNamespaceDecl, AstVisibility};
 use crate::resolve::def_map::{DefEntry, DefKind, DefMap, DefVis};
 use crate::resolve::error::ResolutionError;
 use crate::resolve::prelude::{is_builtin_attribute_name, is_prelude_name};
@@ -48,6 +48,35 @@ struct CollectorContext<'a> {
     file_path: &'a str,
     namespace: String,
     impl_counter: &'a mut usize,
+}
+
+/// Insert an impl block. It has no name of its own, so it gets a number.
+fn insert_impl(
+    imp: &AstImplDecl,
+    ctx: &mut CollectorContext<'_>,
+    def_map: &mut DefMap,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let counter = *ctx.impl_counter;
+    *ctx.impl_counter += 1;
+    let name = format!("impl#{counter}");
+    let fqn = if ctx.namespace.is_empty() {
+        name.clone()
+    } else {
+        format!("{}::{name}", ctx.namespace)
+    };
+    let entry = DefEntry {
+        id: None,
+        kind: DefKind::Impl,
+        vis: DefVis::Pub,
+        file_id: ctx.file_id,
+        namespace: ctx.namespace.clone(),
+        name,
+        name_span: imp.span,
+        generics: imp.generics.iter().map(|g| g.name.clone()).collect(),
+        span: imp.span,
+    };
+    def_map.insert(fqn, entry, diags);
 }
 
 fn collect_items(
@@ -153,6 +182,9 @@ fn collect_items(
                     def_map,
                     diags,
                 );
+                if let Some(methods) = &e.inherent_impl {
+                    insert_impl(methods, ctx, def_map, diags);
+                }
             }
 
             AstDecl::Enum(e) => {
@@ -187,33 +219,7 @@ fn collect_items(
                 );
             }
 
-            AstDecl::Impl(imp) => {
-                let counter = *ctx.impl_counter;
-                *ctx.impl_counter += 1;
-                let name = format!("impl#{counter}");
-                let name_span = imp.span;
-                let generics = imp.generics.iter().map(|g| g.name.clone()).collect();
-
-                let fqn = if ctx.namespace.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{}::{name}", ctx.namespace)
-                };
-
-                let entry = DefEntry {
-                    id: None,
-                    kind: DefKind::Impl,
-                    vis: DefVis::Pub,
-                    file_id: ctx.file_id,
-                    namespace: ctx.namespace.clone(),
-                    name,
-                    name_span,
-                    generics,
-                    span: imp.span,
-                };
-
-                def_map.insert(fqn, entry, diags);
-            }
+            AstDecl::Impl(imp) => insert_impl(imp, ctx, def_map, diags),
 
             AstDecl::Component(c) => {
                 let vis = ast_vis_to_def_vis(c.vis.as_ref());
