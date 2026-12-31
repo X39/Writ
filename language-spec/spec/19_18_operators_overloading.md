@@ -92,7 +92,7 @@ Some operators are auto-derived from a base implementation and cannot be overrid
 | `a != b` | `Eq`         | `!(a == b)`         |
 | `a > b`  | `Ord`        | `b < a`             |
 | `a <= b` | `Eq` + `Ord` | `a < b \|\| a == b` |
-| `a >= b` | `Eq` + `Ord` | `!(a < b)`          |
+| `a >= b` | `Eq` + `Ord` | `b < a \|\| a == b` |
 
 ---
 

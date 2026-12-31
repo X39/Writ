@@ -19,6 +19,6 @@ Derived operators (compiler desugars, not in the IL):
 
 - `a != b` → `CMP_EQ` + `NOT`
 - `a > b`  → `CMP_LT` with swapped operands (`CMP_LT r, r_b, r_a`)
-- `a <= b` → `CMP_LT(a,b) || CMP_EQ(a,b)` or `NOT(CMP_LT(b,a))`
-- `a >= b` → `NOT(CMP_LT(a,b))`
+- `a <= b` → `CMP_LT(a,b) || CMP_EQ(a,b)`; for `int` also `NOT(CMP_LT(b,a))`
+- `a >= b` → `CMP_LT(b,a) || CMP_EQ(a,b)`; for `int` also `NOT(CMP_LT(a,b))`
 
