@@ -6,7 +6,7 @@ use crate::dispatch::{DispatchTable, ExecutionResult, crash_info, execute_batch}
 use crate::entity::EntityRegistry;
 use crate::frame::{CallFrame, RegisterPool};
 use crate::gc::GcHeap;
-use crate::host::{LogLevel, RuntimeHost};
+use crate::host::{LogLevel, RequestId, RuntimeHost};
 use crate::loader::LoadedModule;
 use crate::reflection::ReflectionIndex;
 use crate::task::{SuspendReason, Task, TaskState};
@@ -119,7 +119,24 @@ impl Scheduler {
         next_request_id: &mut u32,
         reflection: &mut ReflectionIndex,
     ) -> ExecutionResult {
-        self.tasks.get_mut(&task_id).unwrap().state = TaskState::Running;
+        let task = self.tasks.get_mut(&task_id).unwrap();
+        task.state = TaskState::Running;
+        if task.waits_for_children {
+            // All of them are done, and the task can end.
+            let end = self.go_on(
+                task_id,
+                modules,
+                current_module_idx,
+                dispatch_table,
+                heap,
+                host,
+                next_request_id,
+                reflection,
+            );
+            if let Some(end) = end {
+                return end;
+            }
+        }
 
         loop {
             let result = {
@@ -179,8 +196,16 @@ impl Scheduler {
                         next_request_id,
                         reflection,
                     );
-                    let end =
-                        self.go_on(task_id, modules, current_module_idx, host, next_request_id);
+                    let end = self.go_on(
+                        task_id,
+                        modules,
+                        current_module_idx,
+                        dispatch_table,
+                        heap,
+                        host,
+                        next_request_id,
+                        reflection,
+                    );
                     if let Some(end) = end {
                         return end;
                     }
@@ -192,8 +217,16 @@ impl Scheduler {
                     return ExecutionResult::LimitReached;
                 }
                 ExecutionResult::DeferComplete => {
-                    let end =
-                        self.go_on(task_id, modules, current_module_idx, host, next_request_id);
+                    let end = self.go_on(
+                        task_id,
+                        modules,
+                        current_module_idx,
+                        dispatch_table,
+                        heap,
+                        host,
+                        next_request_id,
+                        reflection,
+                    );
                     if let Some(end) = end {
                         return end;
                     }
@@ -292,6 +325,7 @@ impl Scheduler {
         }
         // Wake any tasks waiting to JOIN this one
         self.wake_joiners(task_id, Some(value));
+        self.wake_parent(task_id);
         ExecutionResult::Completed(value)
     }
 
@@ -340,30 +374,67 @@ impl Scheduler {
         }
     }
 
-    /// The next step of a task that ends a frame. Gives how the task ends, if it does.
+    /// The next step of a task that ends a frame. Gives how the task ends, if it does, or
+    /// that it waits for its children to end.
+    #[allow(clippy::too_many_arguments)] // as above
     fn go_on(
         &mut self,
         task_id: TaskId,
         modules: &[LoadedModule],
         root_module_idx: usize,
+        dispatch_table: &DispatchTable,
+        heap: &mut dyn GcHeap,
         host: &mut dyn RuntimeHost,
         next_request_id: &mut u32,
+        reflection: &mut ReflectionIndex,
     ) -> Option<ExecutionResult> {
-        let task = self.tasks.get_mut(&task_id)?;
-        let mut around = Surroundings {
-            modules,
-            root_module_idx,
-            host: &mut *host,
-            next_request_id,
-            entity_registry: &mut self.entity_registry,
-            pool: &mut self.pool,
-        };
-        match unwind::go_on(task, 0, &mut around) {
-            Step::Run => return None,
-            Step::Returned(value) => return Some(self.complete(task_id, value)),
-            Step::Unwound => {}
+        loop {
+            let task = self.tasks.get_mut(&task_id)?;
+            task.waits_for_children = false;
+            let mut around = Surroundings {
+                modules,
+                root_module_idx,
+                host: &mut *host,
+                next_request_id: &mut *next_request_id,
+                entity_registry: &mut self.entity_registry,
+                pool: &mut self.pool,
+            };
+            match unwind::go_on(task, 0, &mut around) {
+                Step::Run => return None,
+                Step::Returned(value) => return Some(self.complete(task_id, value)),
+                Step::Unwound if task.scoped_children.is_empty() => break,
+                Step::Unwound | Step::HasChildren => {}
+            }
+
+            task.state = TaskState::Running;
+            for child_id in task.scoped_children.clone() {
+                self.cancel_task_tree(
+                    child_id,
+                    modules,
+                    root_module_idx,
+                    dispatch_table,
+                    heap,
+                    host,
+                    next_request_id,
+                    reflection,
+                );
+            }
+            let children = self.living_children(task_id);
+            let task = self.tasks.get_mut(&task_id)?;
+            if task.state != TaskState::Running {
+                // A handler of a child has cancelled this task, which has done the rest.
+                return Some(ExecutionResult::Suspended(RequestId(0)));
+            }
+            let waits = !children.is_empty();
+            task.scoped_children = children;
+            if waits {
+                task.state = TaskState::Suspended;
+                task.waits_for_children = true;
+                return Some(ExecutionResult::Suspended(RequestId(0)));
+            }
         }
 
+        let task = self.tasks.get_mut(&task_id)?;
         task.state = TaskState::Cancelled;
         if let Some(entity) = task.destroys.take() {
             self.entity_registry.end(entity);
@@ -379,7 +450,37 @@ impl Scheduler {
         }
         // Wake any tasks waiting to JOIN this one
         self.wake_joiners(task_id, None);
+        self.wake_parent(task_id);
         Some(ExecutionResult::Crash(message))
+    }
+
+    fn living_children(&self, task_id: TaskId) -> Vec<TaskId> {
+        let children = &self.tasks[&task_id].scoped_children;
+        let is_done = |child| {
+            matches!(
+                self.task_state(child),
+                None | Some(TaskState::Completed | TaskState::Cancelled)
+            )
+        };
+        children
+            .iter()
+            .copied()
+            .filter(|&child| !is_done(child))
+            .collect()
+    }
+
+    /// A task has ended. Its parent may wait for that to end itself.
+    fn wake_parent(&mut self, task_id: TaskId) {
+        let Some(parent_id) = self.tasks[&task_id].parent_id else {
+            return;
+        };
+        let waits = self.tasks.get(&parent_id);
+        if waits.is_some_and(|parent| parent.waits_for_children)
+            && self.living_children(parent_id).is_empty()
+        {
+            self.tasks.get_mut(&parent_id).unwrap().state = TaskState::Ready;
+            self.ready_queue.push_back(parent_id);
+        }
     }
 
     /// End a crashed or cancelled task now, as far as its handlers do not have to wait.
@@ -399,7 +500,16 @@ impl Scheduler {
         for waiters in self.join_waiters.values_mut() {
             waiters.retain(|(waiter, _)| *waiter != task_id);
         }
-        let end = self.go_on(task_id, modules, root_module_idx, host, next_request_id);
+        let end = self.go_on(
+            task_id,
+            modules,
+            root_module_idx,
+            dispatch_table,
+            heap,
+            host,
+            next_request_id,
+            reflection,
+        );
         if end.is_none() {
             self.run_task(
                 task_id,

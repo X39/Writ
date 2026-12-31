@@ -813,9 +813,10 @@ pub(super) fn exec_tail_call(
         return ExecutionResult::Crash(message);
     }
 
+    let ends_children = super::unwind::ends_children(ctx.task);
     let frame = ctx.task.call_stack.last_mut().unwrap();
     let args = frame.registers[r_base as usize..][..argc as usize].to_vec();
-    if !frame.defer_stack.is_empty() {
+    if ends_children || !frame.defer_stack.is_empty() {
         frame.ending = Some(Ending::TailCall {
             module_idx: target_module_idx,
             method_idx,

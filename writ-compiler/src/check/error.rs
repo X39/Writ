@@ -534,7 +534,7 @@ impl From<TypeError> for Diagnostic {
                 let message = format!("a `defer` cannot use `{name}`, which every round of the loop around it has anew");
                 Diagnostic::error(code::E0133, message)
                     .with_primary(file, span, "the block runs when the function ends, after all rounds")
-                    .with_help("move the body of the loop into a function of its own")
+                    .with_help("move the body of the loop into a function of its own, where `defer` runs at the end of each call")
                     .build()
             }
             TypeError::EntityTypeExpected {

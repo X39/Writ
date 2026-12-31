@@ -30,6 +30,9 @@ pub(crate) enum Step {
     Run,
     /// The outermost frame has returned.
     Returned(Value),
+    /// The outermost frame would return or make a transition, but the task has children,
+    /// which end first.
+    HasChildren,
     /// The crash has ended all frames down to the floor.
     Unwound,
 }
@@ -37,8 +40,9 @@ pub(crate) enum Step {
 /// RET and RET_VOID.
 #[inline]
 pub(super) fn exec_ret(ctx: &mut ExecContext<'_>, value: Value) -> ExecutionResult {
+    let ends_children = ends_children(ctx.task);
     let frame = ctx.task.call_stack.last_mut().unwrap();
-    if !frame.defer_stack.is_empty() {
+    if ends_children || !frame.defer_stack.is_empty() {
         frame.ending = Some(Ending::Return(value));
         return ExecutionResult::DeferComplete;
     }
@@ -46,6 +50,13 @@ pub(super) fn exec_ret(ctx: &mut ExecContext<'_>, value: Value) -> ExecutionResu
         Step::Returned(value) => ExecutionResult::Completed(value),
         _ => ExecutionResult::Continue,
     }
+}
+
+/// Whether the end of the current frame is an end of the task, which its children do not
+/// outlive.
+#[inline]
+pub(super) fn ends_children(task: &Task) -> bool {
+    task.call_stack.len() == 1 && !task.scoped_children.is_empty()
 }
 
 /// Remove a frame and give its value to the caller.
@@ -82,6 +93,7 @@ fn leave(
 /// floor are left alone.
 pub(crate) fn go_on(task: &mut Task, floor: usize, around: &mut Surroundings<'_>) -> Step {
     while task.call_stack.len() > floor {
+        let ends_children = ends_children(task);
         let frame = task.call_stack.last_mut().expect("there is a frame");
         // The entity that a crash kept from its end, now that the hook is gone.
         if let Some(entity) = frame.destroys.take() {
@@ -97,6 +109,9 @@ pub(crate) fn go_on(task: &mut Task, floor: usize, around: &mut Surroundings<'_>
             frame.initial.clear();
             frame.ending.get_or_insert(Ending::Unwind);
             return Step::Run;
+        }
+        if ends_children && !matches!(frame.ending, Some(Ending::Unwind) | None) {
+            return Step::HasChildren;
         }
         match frame.ending.take() {
             Some(Ending::Return(value)) => {
