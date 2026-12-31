@@ -140,6 +140,12 @@ Derived operators `!=`, `>`, `<=`, `>=` are compiler desugaring from `Eq` and `O
 | `Into<T>` | `fn into(self) -> T`         |
 | `Error`   | `fn message(self) -> string` |
 
+**Dialogue:**
+
+| Contract     | Method Signature                  |
+|--------------|-----------------------------------|
+| `ChoiceKind` | `fn run(mut self) -> Option<fn()>` |
+
 ## 2.18.4 Primitive Pseudo-Types
 
 Primitive types (`int`, `float`, `bool`, `string`) have fixed type tags (§2.15.2) and are not constructed via `NEW`.
@@ -406,4 +412,28 @@ For primitives, the runtime provides separate intrinsic dispatch:
 | `string`  | `StringGetType`  |
 
 These intrinsics are registered on the primitive pseudo-TypeDefs (section 2.18.4) as Reflectable implementations.
+
+## 2.18.10 Choice Types
+
+The types of the basic dialogue choice (§1.14.4). Other kinds of choices are ordinary types of user modules and need
+nothing from this module but `Text` and `ChoiceKind`.
+
+```
+struct Text {
+    key: string,
+    text: string,
+}
+
+struct ChoiceOpt {
+    label: Text,
+    body: fn() -> Option<fn()>,
+}
+
+struct Choice {
+    options: ChoiceOpt[],
+}
+```
+
+All fields are public and read-only. `Choice` implements `ChoiceKind`: `run` calls `choice(self)`, returns `null` if that
+gives `null`, and otherwise calls `body` of the selected option and returns what it gives.
 

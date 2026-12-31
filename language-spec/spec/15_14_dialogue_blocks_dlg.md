@@ -100,6 +100,105 @@ dlg shopkeeper {
 }
 ```
 
+### 1.14.4.1 Kinds of Choices
+
+A choice is a value that is made from its options. `$ choice<Kind> { ... }` makes a value of the type `Kind` and runs
+it. Another kind of choice is another type, with its own type of option. What stands in parentheses becomes fields of
+these two types.
+
+| In the dialogue                   | Means                                                            |
+|-----------------------------------|------------------------------------------------------------------|
+| `$ choice<Kind>(a: 1) {`          | `new Kind { a: 1, options: [`                                    |
+| `"Text" #key (b: 2) { ... }`      | `new Opt { label: "Text" with its key, b: 2, body: ... },`       |
+| `}`                               | `] }`, and then its method `run` is called                       |
+
+`$ choice { ... }` is the short form of `$ choice<Choice> { ... }`. `Choice` is the only kind that the language brings
+along; every other one is an ordinary type of a script or a library:
+
+```writ
+struct LockedOpt {
+    label: Text,
+    body: fn() -> Option<fn()>,
+    when: bool = true,
+    reason: Text = new Text { key: "", text: "" },
+}
+
+struct WithReasons { options: LockedOpt[] }
+
+impl ChoiceKind for WithReasons {
+    fn run(mut self) -> Option<fn()> {
+        let at = choice(self);
+        if at == null {
+            return null;
+        }
+        let body = self.options[at!].body;
+        body()
+    }
+}
+
+dlg door {
+    $ choice<WithReasons> {
+        "Open it." #open (when: has_key(), reason: "You need a key." #open_locked) {
+            It swings open.
+        }
+        "Leave it." #leave { }
+    }
+}
+```
+
+The host gets the value with the names of its types and all their fields (IL spec §2.14.2). It knows the kinds of its
+own game; here it can show the option in grey while `when` is `false`.
+
+### 1.14.4.2 What a Kind Needs
+
+A kind is a struct or a class that
+
+1. implements the contract `ChoiceKind`, and
+2. has a field `options`. Its type is an array of a struct or a class, the type of the option, which has the fields
+   `label: Text` and `body: fn() -> Option<fn()>`.
+
+The compiler checks both where the kind is used, because a contract can ask for methods but not for fields.
+
+```writ
+// Runs the choice and says where the dialogue goes next: null goes on after the choice,
+// otherwise it is the dialogue behind a "->".
+contract ChoiceKind {
+    fn run(mut self) -> Option<fn()>;
+}
+
+// A text for the player with its localization key.
+struct Text { key: string, text: string }
+
+// The basic choice.
+struct ChoiceOpt { label: Text, body: fn() -> Option<fn()> }
+struct Choice { options: ChoiceOpt[] }
+
+impl ChoiceKind for Choice {
+    fn run(mut self) -> Option<fn()> {
+        let at = choice(self);
+        if at == null {
+            return null;
+        }
+        let body = self.options[at!].body;
+        body()
+    }
+}
+```
+
+The compiler fills `options`, `label` and `body`. Naming one of them in parentheses is a compile error. For all other
+fields the rules of `new` hold: a name has to be a field, it can be given only once, its value has to fit, and a field
+without a default has to be given.
+
+A quoted text for a field of type `Text` is a text for the player. It becomes a `Text` with a localization key, like a
+label, and may be followed by `#key`. For a field of any other type, `#key` is a compile error.
+
+All values in parentheses are evaluated once, as with `new`, before the choice is run. A kind that shows its options
+several times and wants to look again takes a function, such as `(when: fn() { has_key() })`.
+
+`run` calls `choice(self)` to show the choice. It may do so several times, or never. A block of an option gives back the
+dialogue behind its `->`, or `null` if it came to its end (see [Section 1.14.6](#1146-dialogue-transitions)). A kind
+hands this on by returning it.
+
 ## 1.14.5 Conditional Dialogue
 
 `$ if` and `$ match` create dialogue-level conditionals. The condition or expression is code, but the branches remain in
@@ -186,6 +285,10 @@ dlg shopEntry(player: Entity) {
 }
 ```
 
+In the block of an option, `->` ends the whole dialogue, too: the block gives the next dialogue back, `run` of the kind
+returns it, and the dialogue goes there instead of continuing after the choice. The arguments are evaluated when it goes
+there. A block without `->` that comes to its end gives `null` back, and the dialogue continues after the choice.
+
 > **Note:** `->` is always terminal. For non-terminal dialogue invocation, call the lowered function directly via
 `$ questDetails();`
 
@@ -205,7 +308,8 @@ dlg greet(name: string) {
 Manual keys override the auto-generated content hash. This prevents translation breakage when the default-locale text is
 edited. Keys must be unique within a `dlg` block — duplicate `#key` values are a compile error.
 
-Lines without `#key` continue to use the auto-generated FNV-1a hash as before. Choice labels also support `#key`:
+Lines without `#key` continue to use the auto-generated FNV-1a hash as before. Choice labels, and texts for a field of
+type `Text` ([Section 1.14.4.2](#11442-what-a-kind-needs)), also support `#key`:
 
 ```writ
 $ choice {
@@ -254,9 +358,10 @@ The core dialogue functions are root-namespace inbuilt calls (§1.27.4) provided
 
 - `say(speaker, text)` — Display a line of dialogue. Suspends until the host signals the player has advanced.
 - `say_localized(speaker, key, fallback)` — Localized variant. Same suspension semantics.
-- `choice(options)` — Present choices to the player. Suspends until the host signals which option was selected.
+- `choice(kind)` — Present a choice to the player. Suspends until the host signals which option was selected, or that none
+  was. `run` of a kind calls it.
 
-The compiler lowers dialogue syntax (`@Speaker text`, `$ choice { ... }`) into calls to these functions
+The compiler lowers dialogue syntax (`@Speaker text`, `$ choice { ... }`) into calls to these functions and to `run`
 automatically — user code in `dlg` blocks does not call them directly. In `fn` bodies, `log` may be
 called freely without qualification. See §1.30.5 for the full lowering and §1.27.4 for the inbuilt call contract.
 

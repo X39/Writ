@@ -237,12 +237,17 @@ The Writ runtime provides a built-in virtual module that is available in every c
 - `Error` — error value contract
 - `Hashable` — hashing contract
 - `Reflectable` — runtime type reflection
+- `ChoiceKind` — what a kind of dialogue choice does
 
 **Built-in generic types**:
 
 - `Option<T>` — nullable wrapper (`T?` desugars to `Option<T>`)
 - `Result<T, E>` — fallible return value
-- `ChoiceOption` — dialogue choice item
+
+**Built-in dialogue types**:
+
+- `Text` — a text for the player with its localization key
+- `Choice`, `ChoiceOpt` — the basic dialogue choice and its option
 
 These types follow the same resolution mechanism as user library types. They are resolved through the same DefMap
 lookup used for dependency modules, so `using` declarations work uniformly across virtual module types and user library

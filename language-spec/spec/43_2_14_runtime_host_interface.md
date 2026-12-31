@@ -36,11 +36,17 @@ engine's logic loop — the host processes changes on its own tick, not asynchro
 | **Component field write** | entity handle, component type, field id, new value      | Update native state (e.g., `sprite.visible = false`). Confirm when applied.                   |
 | **Component field read**  | entity handle, component type, field id                 | Return current native value to the runtime.                                                   |
 | **Extern function call**  | extern index, arguments                                 | Execute native implementation, return result.                                                 |
-| **Say / choice / wait**   | speaker, text/options, duration                         | Display dialogue, present choices, wait for time/input.                                       |
+| **Say / wait**            | speaker, text, duration                                 | Display dialogue, wait for time/input.                                                        |
+| **Choice**                | the value given to `choice`: its type, its fields, and for each option its type and its fields | Present the choice. Answer with the index of the selected option, or that none was selected. |
 | **Save requested**        | —                                                       | Runtime is about to serialize. Host should prepare (flush buffers, etc.). Confirm when ready. |
 | **Find entities**         | entity type                                             | Answer with the handles of all live entities of this type. For `Entity`: of all live entities. |
 | **Entity alive**          | entity handle                                           | Answer whether the entity exists.                                                             |
 | **Type of entity**        | entity handle                                           | Answer with its entity type, or with `Entity` if it has no type of its own in Writ.           |
+
+In a choice, the host reads the label and every other `Text` (key and default text) and all other fields; `body` is for
+the script only. A host that does not know the type of the kind must fail the request with an error that names the type,
+which crashes the task. It must not present it like a basic choice: an option that the kind meant to lock could then be
+selected. An index that is no option crashes the task as well.
 
 The last three are questions. The host may answer them at once, without waiting for its own tick.
 

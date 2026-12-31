@@ -8,7 +8,7 @@ All higher-level constructs lower to simpler primitives before execution.
 |--------------------------|----------------------------------------------------|
 | `@speaker Text.`         | `say(speaker, "Text.");`                           |
 | `@speaker` (default set) | Subsequent lines use set speaker in `say()` calls  |
-| `$ choice { ... }`       | `choice([ ... ]);`                                 |
+| `$ choice<Kind> { ... }` | `new Kind { options: [ ... ] }`, then its `run()`  |
 | `$ if cond { ... }`      | `if cond { ... }` (branches contain `say()` calls) |
 | `$ match expr { ... }`   | `match expr { ... }` (arms contain `say()` calls)  |
 | `-> otherDialog`         | `return otherDialog();`                            |
@@ -48,17 +48,45 @@ fn greetPlayer(name: string) {
     let _player = Entity.getOrCreate<Player>();
     say(_narrator, "Hey, " + name.into<string>() + ".");
     say(_narrator, "How are you?");
-    choice([
-        ChoiceOption("Good!", "69244753", fn() {
-            reputation += 1;
-            say(_narrator, "Glad to hear it.");
-        }),
-        ChoiceOption("Not great", "b3b792b7", fn() {
-            say(_player, "Things are rough.");
-            say(_narrator, "Sorry to hear that.");
-        }),
-    ]);
+    let mut _kind = new Choice { options: [
+        new ChoiceOpt {
+            label: new Text { key: "69244753", text: "Good!" },
+            body: fn() -> Option<fn()> {
+                reputation += 1;
+                say(_narrator, "Glad to hear it.");
+                null
+            },
+        },
+        new ChoiceOpt {
+            label: new Text { key: "b3b792b7", text: "Not great" },
+            body: fn() -> Option<fn()> {
+                say(_player, "Things are rough.");
+                say(_narrator, "Sorry to hear that.");
+                null
+            },
+        },
+    ] };
+    if let Option::Some(_next) = _kind.run() {
+        return _next();
+    }
     return farewellDialog();
+}
+```
+
+A `->` in the block of an option returns the next dialogue instead of calling it:
+
+```
+// "Go down." #down { -> cellar(who) }
+body: fn() -> Option<fn()> {
+    Option::Some(fn() { cellar(who); })
+}
+```
+
+If a choice stands in the block of an option of another choice, the block hands on what the inner one gives:
+
+```
+if let Option::Some(_next) = _kind.run() {
+    return Option::Some(_next);
 }
 ```
 
@@ -117,8 +145,7 @@ The runtime must provide these core functions as root-namespace inbuilts (§1.27
 |----------------------|--------------------------------------------------------------------|-------------------------------------------------------------------------------|
 | `say`                | `fn say(speaker: Entity, text: string)`                            | Display text, **suspend** until player advances                               |
 | `say_localized`      | `fn say_localized(speaker: Entity, key: string, fallback: string)` | Localized display with string table lookup, **suspend** until player advances |
-| `choice`             | `fn choice(options: ChoiceOption[]) -> int`                        | Present choices, **suspend** until player selects, return selected index      |
-| `ChoiceOption`       | `fn ChoiceOption(label: string, key: string, body: fn() -> void) -> ChoiceOption` | Construct a choice descriptor with label, loc key, and callback  |
+| `choice`             | `fn choice(kind: ChoiceKind) -> int?`                              | Present a choice, **suspend** until the host answers, return selected index, or `null` if none was selected |
 | `Entity.getOrCreate` | `fn getOrCreate<T>() -> T`                                         | Get or create singleton entity instance                                       |
 | `Entity.findAll`     | `fn findAll<T>() -> T[]`                                           | Find all entities of a type                                                   |
 | `Entity.destroy`     | `fn destroy(entity: Entity)`                                       | Destroy entity, fire `on destroy`, mark dead                                  |

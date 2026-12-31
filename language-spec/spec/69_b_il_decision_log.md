@@ -60,6 +60,7 @@
 | Entity destroy/isAlive       | **Static methods in Entity namespace**             | `Entity.destroy(e)` / `Entity.isAlive(e)` — not instance methods; lower to DESTROY_ENTITY / ENTITY_IS_ALIVE       |
 | Tick execution               | **Run-to-suspension, cooperative**                 | Tasks run until suspend/complete/crash; execution limits recommended, not mandated                                |
 | Task states                  | **Ready/Running/Suspended/Completed/Cancelled**    | Minimum viable set; runtimes may extend (e.g., Draining for atomics)                                              |
+| Kinds of dialogue choices    | **Types that implement `ChoiceKind`**              | One contract with one method; the host reads the type and its fields, so new kinds need no change of the language |
 | Threading                    | **Recommended, not required**                      | Multi-thread dispatch supported; atomic exclusion must be guaranteed                                              |
 | Atomic sections              | **Hard guarantees, implementation free**           | No interleaving, no budget pause; drain-and-run / locking / single-thread all valid                               |
 | Transition in atomic         | **Compiler MUST warn**                             | Deadlock risk; future suppression mechanism (TODO A8)                                                             |

@@ -99,7 +99,10 @@ speaker_line   = '@' IDENT [ text_content [ '#' IDENT ] ] NEWLINE ;
 text_line      = text_content [ '#' IDENT ] NEWLINE ;
 dlg_escape     = '$' ( dlg_choice | dlg_if | dlg_match
                | block | statement ) ;
-dlg_choice     = 'choice' '{' { STRING [ '#' IDENT ] dlg_block } '}' ;
+dlg_choice     = 'choice' [ '<' type '>' [ '(' choice_args ')' ] ] '{' { dlg_option } '}' ;
+dlg_option     = STRING [ '#' IDENT ] [ '(' choice_args ')' ] dlg_block ;
+choice_args    = choice_arg { ',' choice_arg } ;
+choice_arg     = IDENT ':' ( STRING [ '#' IDENT ] | expr ) ;
 dlg_if         = 'if' expr dlg_block [ 'else' ( dlg_if | dlg_block ) ] ;
 dlg_match      = 'match' expr '{' { pattern '=>' dlg_block } '}' ;
 transition     = '->' IDENT [ '(' [ args ] ')' ] ;

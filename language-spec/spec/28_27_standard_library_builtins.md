@@ -20,6 +20,7 @@
 | `Index<K, V>`, `IndexSet<K, V>`   | Mapped from `operator []` (read) and `operator []=` (write) syntax.                                                                                                                           |
 | `BitAnd`, `BitOr`                 | Mapped from `operator &`, `\|`.                                                                                                                                                               |
 | `Iterable<T>`, `Iterator<T>`      | Enable `for` loop iteration. `T[]` and `Range<T>` have compiler-provided implementations. See Section 1.11.3.                                                                                   |
+| `ChoiceKind`                      | What a kind of choice does. `$ choice<Kind>` calls its `run(mut self) -> Option<fn()>`. See Section 1.14.4.2.                                                                                 |
 | `Speaker`                         | Display name override for entities used as dialogue speakers. Requires `speaker_name(self) -> string`. If implemented, `say()` uses the result instead of the entity type name. See Section 1.14. |
 
 ## 1.27.3 Standard Library Types
@@ -37,29 +38,29 @@ These types are provided by the standard library with no special compiler suppor
 The following functions and namespaces are always available from the root namespace without any
 qualifier. No `writ::`, `Runtime::`, or any other qualifier is needed or accepted.
 
-### say, choice, and ChoiceOption
+### say and choice
 
 | Function       | Signature                                                          | Purpose                                                          |
 |----------------|--------------------------------------------------------------------|------------------------------------------------------------------|
 | `say`          | `fn say(speaker: Entity, text: string)`                            | Display dialogue (transition point — suspends)                   |
 | `say_localized`| `fn say_localized(speaker: Entity, key: string, fallback: string)` | Localized display with string table lookup (transition point)    |
-| `choice`       | `fn choice(options: ChoiceOption[]) -> int`                        | Present choices (transition point — suspends), return selection   |
-| `ChoiceOption`  | `fn ChoiceOption(label: string, key: string, body: fn() -> void) -> ChoiceOption` | Construct a single choice option with label, loc key, and callback |
+| `choice`       | `fn choice(kind: ChoiceKind) -> int?`                              | Present a choice (transition point — suspends), return the index of the selected option, or `null` if none was |
 
 These are **inbuilt calls** — the compiler resolves them from the root namespace. They are callable as
-`say(speaker, text)`, `choice(options)`, etc.
+`say(speaker, text)`, `choice(kind)`, etc.
 
 The root-qualified forms `::say`, `::choice`, etc. (with a leading `::`) are also valid — `::` means
 "resolve from the root namespace" (see §1.24.9). They are equivalent to the unqualified names and
 produce identical IL. Both forms are accepted from any `fn` or `dlg` context.
 
 `say`, `say_localized`, and `choice` are dialogue transition points — the VM suspends until the host
-responds (§1.14.9). `ChoiceOption` is not a transition point — it constructs a choice descriptor that
-is collected into an array and passed to `choice`.
+responds (§1.14.9).
+
+The value for `choice` needs the fields that §1.14.4.2 asks of a kind. A value without them crashes the task.
 
 The compiler lowers `dlg` syntax (`@Speaker text`, `$ choice { ... }`) into calls to `say`,
-`say_localized`, `choice`, and `ChoiceOption` automatically — user code in `dlg` blocks does not call
-them directly. See §1.30.1–§1.30.5 for the full lowering rules.
+`say_localized`, and `run` of the kind of choice automatically — user code in `dlg` blocks does not call
+them directly. `run` calls `choice`. See §1.30.1–§1.30.5 for the full lowering rules.
 
 ### log:: namespace
 

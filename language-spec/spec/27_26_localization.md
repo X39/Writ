@@ -17,7 +17,9 @@ The localization system has two tiers:
 
 ## 1.26.2 String Extraction & the Localization Key
 
-Every dialogue line and choice label in a `dlg` block is assigned a **localization key**. By default, this key is a
+Every dialogue line and choice label in a `dlg` block is assigned a **localization key**. So is every quoted text that
+`$ choice` gives to a field of type `Text` (see [Section 1.14.4.2](#11442-what-a-kind-needs)); this chapter treats it like
+a choice label. By default, the key is a
 hex-encoded hash computed from a composite string that uniquely identifies the occurrence. Lines may also specify a
 manual key with `#key` (see [Section 1.14.7](#1147-localization-keys)), which overrides the computed hash.
 
@@ -34,9 +36,9 @@ Where:
 - `namespace` — the fully qualified namespace of the `dlg` (e.g., `dialogue`)
 - `method` — the `dlg` function name (e.g., `greetPlayer`)
 - `speaker` — the resolved speaker name for dialogue lines (e.g., `Narrator`, `OldTim`), or the empty string `""` for
-  choice labels
-- `content` — the raw text content of the line or choice label, with interpolation slots preserved literally (e.g.,
-  `Hey, {name}.`)
+  choice labels and other texts of a choice
+- `content` — the raw text content of the line, choice label or other text of a choice, with interpolation slots
+  preserved literally (e.g., `Hey, {name}.`)
 - `occurrence_index` — a zero-based index distinguishing duplicate occurrences of the same
   `(namespace, method, speaker, content)` tuple within a single `dlg`. For the first occurrence, this is `"0"`. For the
   second, `"1"`, etc.
@@ -114,8 +116,8 @@ The CSV has the following columns, in order:
 | `Key`            | The 8-character hex FNV-1a hash (localization key).                                                                                                             |
 | `Namespace`      | The namespace of the source `dlg`.                                                                                                                              |
 | `Method`         | The `dlg` function name.                                                                                                                                        |
-| `Speaker`        | The resolved speaker name, or empty for choice labels.                                                                                                          |
-| `Context`        | One of: `line` (dialogue line), `choice` (choice label).                                                                                                        |
+| `Speaker`        | The resolved speaker name, or empty for choice labels and other texts of a choice.                                                                              |
+| `Context`        | One of: `line` (dialogue line), `choice` (choice label or other text of a choice).                                                                               |
 | `Default`        | The default locale text, with interpolation slots preserved literally (e.g., `Hey, {name}.`).                                                                   |
 | *locale columns* | One column per locale listed in `writ.toml`'s `locale.supported` array, excluding the default locale. Column header is the BCP 47 tag (e.g., `de`, `fr`, `ja`). |
 
