@@ -1082,6 +1082,49 @@ pub(crate) fn execute_defer_handler(
     }
 }
 
+/// The instruction that a frame of a task is at: the one that crashed or waits, and in
+/// the callers the one that called.
+///
+/// The counter of a frame is moved on before its instruction runs, so it is one behind
+/// what it seems, except where the instruction is still to be run.
+pub(crate) fn instruction_of_frame(
+    task: &Task,
+    index: usize,
+    modules: &[LoadedModule],
+    root_module_idx: usize,
+    entities: &EntityRegistry,
+) -> usize {
+    let frame = &task.call_stack[index];
+    let is_innermost = index + 1 == task.call_stack.len();
+    let runs_next = if is_innermost {
+        task.state == TaskState::Suspended
+            && matches!(
+                task.suspend_reason,
+                Some(SuspendReason::Breakpoint { .. } | SuspendReason::DebugStep { .. })
+            )
+    } else {
+        // DESTROY_ENTITY runs a second time once the hook of the entity is done.
+        let module = &modules[frame.module_idx.unwrap_or(root_module_idx)];
+        let body = module.decoded_bodies.get(frame.method_idx);
+        match body.and_then(|body| body.get(frame.pc)) {
+            Some(Instruction::DestroyEntity { r_entity }) => {
+                match frame.registers.get(*r_entity as usize) {
+                    Some(Value::Entity(entity)) => {
+                        entities.get_state(*entity) == Some(crate::entity::EntityState::Destroying)
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    };
+    if runs_next {
+        frame.pc
+    } else {
+        frame.pc.saturating_sub(1)
+    }
+}
+
 /// Execute crash propagation: unwind the entire call stack, running defer handlers
 /// at each frame level in LIFO order. Secondary crashes are logged and swallowed.
 #[allow(clippy::too_many_arguments)] // crash propagation requires full runtime context for defer handlers
@@ -1108,8 +1151,11 @@ pub(crate) fn execute_crash(
         stack_trace: task
             .call_stack
             .iter()
+            .enumerate()
             .rev()
-            .map(|f| {
+            .map(|(index, f)| {
+                let pc =
+                    instruction_of_frame(task, index, modules, current_module_idx, entity_registry);
                 let frame_module_idx = f.module_idx.unwrap_or(current_module_idx);
                 let loaded = &modules[frame_module_idx];
 
@@ -1128,7 +1174,7 @@ pub(crate) fn execute_crash(
                 let byte_pc = loaded
                     .byte_offsets
                     .get(f.method_idx)
-                    .and_then(|offsets| offsets.get(f.pc))
+                    .and_then(|offsets| offsets.get(pc))
                     .copied()
                     .unwrap_or(0);
 
@@ -1150,7 +1196,7 @@ pub(crate) fn execute_crash(
                     module_idx: frame_module_idx,
                     method_idx: f.method_idx,
                     method_name,
-                    pc: f.pc,
+                    pc,
                     line,
                     column,
                     registers: f.registers.clone(),

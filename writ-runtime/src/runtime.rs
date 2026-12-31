@@ -752,6 +752,26 @@ impl<H: RuntimeHost> Runtime<H> {
         })
     }
 
+    /// Like `call_stack_frames`, but `pc` is the instruction that each frame is at: the
+    /// one that crashed, waits, or is run next, and in the callers the one that called.
+    pub fn call_stack_instructions(
+        &self,
+        task_id: TaskId,
+    ) -> Option<Vec<crate::frame::FrameLocation>> {
+        let task = self.scheduler.tasks.get(&task_id)?;
+        let mut frames = self.call_stack_frames(task_id)?;
+        for (index, frame) in frames.iter_mut().enumerate() {
+            frame.pc = crate::dispatch::instruction_of_frame(
+                task,
+                index,
+                &self.domain.modules,
+                self.user_module_idx,
+                &self.scheduler.entity_registry,
+            );
+        }
+        Some(frames)
+    }
+
     /// Get a clone of all registers for a specific call frame of a task.
     ///
     /// `frame_index` 0 is the bottom (oldest) frame; `frame_index N-1` is the top (innermost).

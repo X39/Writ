@@ -538,7 +538,7 @@ impl<I: Read, O: Write> DapServer<I, O> {
 
         // Determine which frames to display and whether they are already in
         // top-to-bottom order (crash frames) or bottom-to-top (call stack frames).
-        let (raw_frames, already_reversed) = match runtime.call_stack_frames(task_id) {
+        let (raw_frames, already_reversed) = match runtime.call_stack_instructions(task_id) {
             Some(f) if !f.is_empty() => (f, false),
             _ => {
                 // Call stack is empty (crashed task has unwound frames).

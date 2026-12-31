@@ -33,6 +33,7 @@ pub struct StackFrame {
     pub module_idx: usize,
     pub method_idx: usize,
     pub method_name: String,
+    /// The instruction that crashed, and in the callers the one that called.
     pub pc: usize,
     /// 1-based source line number (0 = unknown).
     pub line: u32,
