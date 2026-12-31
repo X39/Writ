@@ -1,4 +1,4 @@
-use crate::value::Value;
+use crate::value::{EntityId, Value};
 
 /// Domain-qualified location of a runtime call frame.
 ///
@@ -9,6 +9,20 @@ pub struct FrameLocation {
     pub module_idx: usize,
     pub method_idx: usize,
     pub pc: usize,
+}
+
+/// How a frame ends once its `defer` handlers have run.
+#[derive(Debug)]
+pub(crate) enum Ending {
+    Return(Value),
+    TailCall {
+        module_idx: usize,
+        method_idx: usize,
+        reg_count: usize,
+        args: Vec<Value>,
+    },
+    /// The task crashed or was cancelled, or a handler that called this function did.
+    Unwind,
 }
 
 /// A single call frame in a task's call stack.
@@ -29,6 +43,11 @@ pub struct CallFrame {
     pub defer_stack: Vec<usize>,
     /// The caller's register index where the return value should be delivered.
     pub return_register: u16,
+    /// Set while the `defer` handlers of the frame run.
+    pub(crate) ending: Option<Ending>,
+    /// The entity whose destruction a crash has interrupted here. It is destroyed all the
+    /// same.
+    pub(crate) destroys: Option<EntityId>,
 }
 
 impl CallFrame {
@@ -41,6 +60,8 @@ impl CallFrame {
             registers: vec![Value::Void; reg_count],
             defer_stack: Vec::new(),
             return_register,
+            ending: None,
+            destroys: None,
         }
     }
 
@@ -73,6 +94,8 @@ impl CallFrame {
             registers: pool.acquire(reg_count),
             defer_stack: Vec::new(),
             return_register,
+            ending: None,
+            destroys: None,
         }
     }
 

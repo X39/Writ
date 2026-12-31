@@ -99,6 +99,7 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
         }
 
         AstStmt::Return { value, span } => {
+            ctx.check_leaves_function("return", *span);
             let typed_value = value.as_ref().map(|v| check_expr(ctx, v));
             check_return_value(ctx, typed_value.as_ref(), *span);
 
@@ -109,6 +110,7 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
         }
 
         AstStmt::Transition { call, span } => {
+            ctx.check_leaves_function("->", *span);
             let typed_call = check_expr(ctx, call);
             if let Some(reason) = invalid_transition_reason(ctx, &typed_call) {
                 ctx.emit_error(TypeError::InvalidDialogueTransitionTarget {
@@ -201,14 +203,12 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
             };
 
             ctx.local_env.push_scope();
-            ctx.local_env.define(
-                binding.clone(),
-                elem_ty,
-                Mutability::Immutable,
-                *binding_span,
-            );
-
-            let typed_body: Vec<TypedStmt> = body.iter().map(|s| check_stmt(ctx, s)).collect();
+            let typed_body = ctx.in_loop(|ctx| {
+                let mutability = Mutability::Immutable;
+                ctx.local_env
+                    .define(binding.clone(), elem_ty, mutability, *binding_span);
+                body.iter().map(|s| check_stmt(ctx, s)).collect()
+            });
             ctx.local_env.pop_scope();
 
             TypedStmt::For {
@@ -233,7 +233,7 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
             span,
         } => {
             let typed_cond = check_expr(ctx, condition);
-            let typed_body: Vec<TypedStmt> = body.iter().map(|s| check_stmt(ctx, s)).collect();
+            let typed_body = ctx.in_loop(|ctx| body.iter().map(|s| check_stmt(ctx, s)).collect());
             TypedStmt::While {
                 condition: typed_cond,
                 body: typed_body,
@@ -242,6 +242,9 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
         }
 
         AstStmt::Break { value, span } => {
+            if ctx.flow.loops == 0 {
+                ctx.check_leaves_function("break", *span);
+            }
             let typed_value = value.as_ref().map(|v| check_expr(ctx, v));
             TypedStmt::Break {
                 value: typed_value,
@@ -249,7 +252,12 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
             }
         }
 
-        AstStmt::Continue { span } => TypedStmt::Continue { span: *span },
+        AstStmt::Continue { span } => {
+            if ctx.flow.loops == 0 {
+                ctx.check_leaves_function("continue", *span);
+            }
+            TypedStmt::Continue { span: *span }
+        }
 
         AstStmt::Atomic { body, span } => {
             let typed_body: Vec<TypedStmt> = body.iter().map(|s| check_stmt(ctx, s)).collect();

@@ -7,8 +7,7 @@
         .reg r2 string
         .reg r3 void
         .reg r4 string
-        DEFER_PUSH r0, 18  ; line:2 col:5
-        DEFER_POP
+        DEFER_PUSH r0, 16  ; line:2 col:5
         BR 30
         LOAD_STRING r2, 2451  ; line:3 col:9
         CALL_EXTERN r1, 268435457, r2, 1

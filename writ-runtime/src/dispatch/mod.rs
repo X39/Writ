@@ -6,7 +6,7 @@ use writ_module::signature::TypeSignature;
 use crate::entity::{EntityRegistry, EntityState};
 use crate::frame::{CallFrame, RegisterPool};
 use crate::gc::GcHeap;
-use crate::host::{DebugAction, HostRequest, LogLevel, RequestId, RuntimeHost};
+use crate::host::{DebugAction, LogLevel, RuntimeHost};
 use crate::loader::LoadedModule;
 use crate::reflection::ReflectionIndex;
 use crate::task::{SuspendReason, Task, TaskState};
@@ -19,6 +19,7 @@ mod entities;
 mod helpers;
 mod intrinsics;
 mod objects;
+pub(crate) mod unwind;
 
 // ──── Dispatch Table Types ────────────────────────────────────────────
 
@@ -339,7 +340,7 @@ pub(crate) enum ExecutionResult {
     Crash(String),
     /// Execution budget exhausted.
     LimitReached,
-    /// DeferEnd instruction encountered (used during defer handler execution).
+    /// A frame ends, and `defer` handlers of it have run or have to run: see `unwind`.
     DeferComplete,
     /// Task wants to spawn a scoped child task.
     SpawnChild {
@@ -595,35 +596,9 @@ pub(crate) fn execute_one(
 
         Instruction::Ret { r_src } => {
             let ret_val = ctx.task.call_stack.last().unwrap().registers[*r_src as usize];
-            execute_ret(
-                ctx.task,
-                ret_val,
-                ctx.modules,
-                ctx.current_module_idx,
-                ctx.dispatch_table,
-                ctx.heap,
-                ctx.host,
-                ctx.globals,
-                ctx.next_request_id,
-                ctx.entity_registry,
-                ctx.pool,
-                ctx.reflection,
-            )
+            unwind::exec_ret(&mut ctx, ret_val)
         }
-        Instruction::RetVoid => execute_ret(
-            ctx.task,
-            Value::Void,
-            ctx.modules,
-            ctx.current_module_idx,
-            ctx.dispatch_table,
-            ctx.heap,
-            ctx.host,
-            ctx.globals,
-            ctx.next_request_id,
-            ctx.entity_registry,
-            ctx.pool,
-            ctx.reflection,
-        ),
+        Instruction::RetVoid => unwind::exec_ret(&mut ctx, Value::Void),
 
         // ── Calls & Delegates ─────────────────────────────────
         Instruction::Call {
@@ -999,144 +974,6 @@ pub(crate) fn execute_batch(
 
 // ── Helper functions ──────────────────────────────────────────────
 
-/// Execute RET: run defer handlers in LIFO order, pop frame, deliver return value.
-#[inline]
-#[allow(clippy::too_many_arguments)] // mirrors execute_one parameter set for return with defer handler execution
-fn execute_ret(
-    task: &mut Task,
-    ret_val: Value,
-    modules: &[LoadedModule],
-    current_module_idx: usize,
-    dispatch_table: &DispatchTable,
-    heap: &mut dyn GcHeap,
-    host: &mut dyn RuntimeHost,
-    globals: &mut Vec<Vec<Value>>,
-    next_request_id: &mut u32,
-    entity_registry: &mut EntityRegistry,
-    pool: &mut RegisterPool,
-    reflection: &mut ReflectionIndex,
-) -> ExecutionResult {
-    // Step 1: Run defers in LIFO order
-    while let Some(handler_pc) = task.call_stack.last_mut().unwrap().defer_stack.pop() {
-        if let Err(secondary) = execute_defer_handler(
-            task,
-            handler_pc,
-            modules,
-            current_module_idx,
-            dispatch_table,
-            heap,
-            host,
-            globals,
-            next_request_id,
-            entity_registry,
-            pool,
-            reflection,
-        ) {
-            host.on_log(
-                LogLevel::Error,
-                &format!("secondary crash in defer: {}", secondary),
-            );
-        }
-    }
-
-    // Step 2: Fire on_function_exit hook before popping, then pop frame
-    if host.debug_enabled() {
-        let (exiting_module_idx, exiting_method_idx) = task
-            .call_stack
-            .last()
-            .map(|f| (f.module_idx.unwrap_or(current_module_idx), f.method_idx))
-            .unwrap_or((current_module_idx, 0));
-        host.on_function_exit(task.id, exiting_module_idx, exiting_method_idx as u32);
-    }
-    let popped = task.call_stack.pop().unwrap();
-    // Extract return_register (Copy u16) before moving registers into pool
-    let return_register = popped.return_register;
-    pool.release(popped.registers);
-
-    // Step 3: Deliver result
-    if task.call_stack.is_empty() {
-        task.state = TaskState::Completed;
-        task.return_value = Some(ret_val);
-        ExecutionResult::Completed(ret_val)
-    } else {
-        let caller = task.call_stack.last_mut().unwrap();
-        // HOOK_RETURN_SINK (u16::MAX) is used by lifecycle hook frames to discard
-        // the return value without writing to any caller register.
-        if return_register != u16::MAX {
-            caller.registers[return_register as usize] = ret_val;
-        }
-        ExecutionResult::Continue
-    }
-}
-
-/// Execute a defer handler starting at `handler_pc` within the current method.
-/// Runs instructions until DeferEnd is encountered.
-/// Returns Ok(()) on success, Err(message) on crash (secondary crash).
-#[allow(clippy::too_many_arguments)] // mirrors execute_one parameter set for defer handler execution
-pub(crate) fn execute_defer_handler(
-    task: &mut Task,
-    handler_pc: usize,
-    modules: &[LoadedModule],
-    current_module_idx: usize,
-    dispatch_table: &DispatchTable,
-    heap: &mut dyn GcHeap,
-    host: &mut dyn RuntimeHost,
-    globals: &mut Vec<Vec<Value>>,
-    next_request_id: &mut u32,
-    entity_registry: &mut EntityRegistry,
-    pool: &mut RegisterPool,
-    reflection: &mut ReflectionIndex,
-) -> Result<(), String> {
-    // Save current PC
-    let saved_pc = task.call_stack.last().unwrap().pc;
-
-    // Set PC to defer handler
-    task.call_stack.last_mut().unwrap().pc = handler_pc;
-
-    loop {
-        let result = execute_one(
-            task,
-            modules,
-            current_module_idx,
-            dispatch_table,
-            heap,
-            host,
-            globals,
-            next_request_id,
-            entity_registry,
-            pool,
-            reflection,
-        );
-        match result {
-            ExecutionResult::Continue => continue,
-            ExecutionResult::DeferComplete => {
-                // Restore PC
-                if let Some(frame) = task.call_stack.last_mut() {
-                    frame.pc = saved_pc;
-                }
-                return Ok(());
-            }
-            ExecutionResult::Crash(msg) => {
-                // Restore PC
-                if let Some(frame) = task.call_stack.last_mut() {
-                    frame.pc = saved_pc;
-                }
-                return Err(msg);
-            }
-            ExecutionResult::Completed(_) => {
-                return Ok(());
-            }
-            ExecutionResult::Suspended(_) if task.gives_up_question() => {
-                if let Some(frame) = task.call_stack.last_mut() {
-                    frame.pc = saved_pc;
-                }
-                return Err("a defer cannot wait for an answer of the host".into());
-            }
-            _ => continue,
-        }
-    }
-}
-
 /// The instruction that a frame of a task is at: the one that crashed or waits, and in
 /// the callers the one that called.
 ///
@@ -1186,15 +1023,15 @@ fn entity_in_destruction(
     (entities.state(*entity) == Some(EntityState::Destroying)).then_some(*entity)
 }
 
-/// Tell the host about a crash inside a lifecycle hook.
-pub(crate) fn log_hook_crash(
-    task: &Task,
+/// Tell the host about a crash inside a lifecycle hook, if one of these frames runs one.
+fn log_hook_crash(
+    frames: &[CallFrame],
     msg: &str,
     modules: &[LoadedModule],
     root_module_idx: usize,
     host: &mut dyn RuntimeHost,
 ) {
-    for frame in task.call_stack.iter().rev() {
+    for frame in frames.iter().rev() {
         let module = &modules[frame.module_idx.unwrap_or(root_module_idx)].module;
         let Some(method) = module.method_defs.get(frame.method_idx) else {
             continue;
@@ -1216,29 +1053,20 @@ pub(crate) fn log_hook_crash(
     }
 }
 
-/// Execute crash propagation: unwind the entire call stack, running defer handlers
-/// at each frame level in LIFO order. Secondary crashes are logged and swallowed.
-#[allow(clippy::too_many_arguments)] // crash propagation requires full runtime context for defer handlers
-pub(crate) fn execute_crash(
-    task: &mut Task,
+/// Where a task is, for its crash.
+pub(crate) fn crash_info(
+    task: &Task,
     msg: String,
     modules: &[LoadedModule],
     current_module_idx: usize,
-    dispatch_table: &DispatchTable,
-    heap: &mut dyn GcHeap,
-    host: &mut dyn RuntimeHost,
-    globals: &mut Vec<Vec<Value>>,
-    next_request_id: &mut u32,
-    entity_registry: &mut EntityRegistry,
-    pool: &mut RegisterPool,
-    reflection: &mut ReflectionIndex,
-) {
+    entity_registry: &EntityRegistry,
+) -> crate::error::CrashInfo {
     // Build crash info BEFORE unwinding — preserve register values so the DAP debugger
     // can inspect local variables at the crash point. Resolve method names and source
     // locations from the module's debug info so any consumer (LSP, DAP, CLI) gets rich
     // crash data without needing to repeat the resolution logic.
-    let crash_info = crate::error::CrashInfo {
-        message: msg.clone(),
+    crate::error::CrashInfo {
+        message: msg,
         stack_trace: task
             .call_stack
             .iter()
@@ -1294,72 +1122,5 @@ pub(crate) fn execute_crash(
                 }
             })
             .collect(),
-    };
-
-    let destroyed_by_host = match task.pending_request {
-        Some((_, HostRequest::DestroyEntity { entity, .. })) => Some(entity),
-        _ => None,
-    };
-    // An entity does not survive a crash of its `on destroy`.
-    let frames = task.call_stack.iter();
-    let dying: Vec<EntityId> = frames
-        .filter_map(|frame| {
-            entity_in_destruction(frame, modules, current_module_idx, entity_registry)
-        })
-        .collect();
-
-    // The host already knows that it has to destroy this one.
-    if task.gives_up_question()
-        && let Some(entity) = destroyed_by_host
-    {
-        entity_registry.end(entity);
     }
-
-    // Unwind all frames, executing defers at each level
-    while !task.call_stack.is_empty() {
-        while let Some(handler_pc) = task.call_stack.last_mut().unwrap().defer_stack.pop() {
-            if let Err(secondary) = execute_defer_handler(
-                task,
-                handler_pc,
-                modules,
-                current_module_idx,
-                dispatch_table,
-                heap,
-                host,
-                globals,
-                next_request_id,
-                entity_registry,
-                pool,
-                reflection,
-            ) {
-                host.on_log(
-                    LogLevel::Error,
-                    &format!(
-                        "secondary crash in defer during crash unwind: {}",
-                        secondary
-                    ),
-                );
-            }
-        }
-        let frame = task.call_stack.pop().unwrap();
-        pool.release(frame.registers);
-    }
-
-    for entity in dying {
-        entity_registry.end(entity);
-        let req_id = RequestId(*next_request_id);
-        *next_request_id += 1;
-        let task_id = task.id;
-        let _ = host.on_request(req_id, &HostRequest::DestroyEntity { task_id, entity });
-    }
-    if let Some(entity) = task.destroys.take() {
-        entity_registry.end(entity);
-    }
-
-    task.state = TaskState::Cancelled;
-    task.crash_info = Some(crash_info);
-    host.on_log(
-        LogLevel::Error,
-        &format!("task {} crashed: {}", task.id.index, msg),
-    );
 }

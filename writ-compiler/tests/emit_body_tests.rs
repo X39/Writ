@@ -2538,7 +2538,8 @@ fn test_cancel_emits_cancel_instruction() {
 
 #[test]
 fn test_defer_emits_defer_push_pop_end() {
-    // defer { ... } -> DeferPush + body + DeferPop + DeferEnd
+    // defer { ... } -> DeferPush + body + DeferEnd. A DeferPop would keep the handler from
+    // running when the function returns (spec 3.11).
     let builder = ModuleBuilder::new();
     let mut interner = make_interner();
     let ty_void = interner.void();
@@ -2574,8 +2575,8 @@ fn test_defer_emits_defer_push_pop_end() {
         emitter.instructions
     );
     assert!(
-        has_defer_pop,
-        "defer should emit DeferPop, got {:?}",
+        !has_defer_pop,
+        "defer should not emit DeferPop, got {:?}",
         emitter.instructions
     );
     assert!(
@@ -5565,7 +5566,7 @@ fn test_defer_emits_correct_handler_offset() {
     );
 }
 
-/// BF-03: DeferPush.method_idx points to the instruction AFTER DeferPop and Br.
+/// BF-03: DeferPush.method_idx points to the instruction AFTER Br.
 /// Verifies the exact sequence layout.
 #[test]
 fn test_defer_handler_offset_matches_handler_start() {
@@ -5591,15 +5592,14 @@ fn test_defer_handler_offset_matches_handler_start() {
     let instrs = &emitter.instructions;
 
     // Expected sequence:
-    // [0] DeferPush { method_idx: 3 }   (points to [3], instruction index of handler)
-    // [1] DeferPop
-    // [2] Br { offset: 0 }             (placeholder — patched by serialize.rs via label fixup)
-    // [3] LoadInt { value: 99 }        (handler body)
-    // [4] DeferEnd
-    // [5] (after_handler_label target — Br points here after byte-offset conversion)
+    // [0] DeferPush { method_idx: 2 }   (points to [2], instruction index of handler)
+    // [1] Br { offset: 0 }             (placeholder — patched by serialize.rs via label fixup)
+    // [2] LoadInt { value: 99 }        (handler body)
+    // [3] DeferEnd
+    // [4] (after_handler_label target — Br points here after byte-offset conversion)
     assert!(
-        instrs.len() >= 5,
-        "expected at least 5 instructions, got {:?}",
+        instrs.len() >= 4,
+        "expected at least 4 instructions, got {:?}",
         instrs.len()
     );
 
@@ -5608,12 +5608,8 @@ fn test_defer_handler_offset_matches_handler_start() {
         "instrs[0] should be DeferPush"
     );
     assert!(
-        matches!(instrs[1], Instruction::DeferPop),
-        "instrs[1] should be DeferPop"
-    );
-    assert!(
-        matches!(instrs[2], Instruction::Br { .. }),
-        "instrs[2] should be Br"
+        matches!(instrs[1], Instruction::Br { .. }),
+        "instrs[1] should be Br"
     );
 
     let method_idx = if let Instruction::DeferPush { method_idx, .. } = instrs[0] {
@@ -5622,22 +5618,22 @@ fn test_defer_handler_offset_matches_handler_start() {
         panic!()
     };
     assert_eq!(
-        method_idx, 3,
-        "DeferPush.method_idx should be 3 (handler starts at instruction index 3)"
+        method_idx, 2,
+        "DeferPush.method_idx should be 2 (handler starts at instruction index 2)"
     );
 
     assert!(
-        matches!(instrs[3], Instruction::LoadInt { value: 99, .. }),
-        "instrs[3] should be LoadInt(99)"
+        matches!(instrs[2], Instruction::LoadInt { value: 99, .. }),
+        "instrs[2] should be LoadInt(99)"
     );
     assert!(
-        matches!(instrs[4], Instruction::DeferEnd),
-        "instrs[4] should be DeferEnd"
+        matches!(instrs[3], Instruction::DeferEnd),
+        "instrs[3] should be DeferEnd"
     );
 
     // Verify the Br uses the label fixup pipeline (offset=0 placeholder in emitter.instructions).
     // The actual byte-offset will be patched by serialize.rs Pass 3 via the label allocator.
-    let br_offset = if let Instruction::Br { offset } = instrs[2] {
+    let br_offset = if let Instruction::Br { offset } = instrs[1] {
         offset
     } else {
         panic!()

@@ -335,13 +335,13 @@
     }
     .method "main" () -> void static {
         .locals {
-            r3: Narrator "speaker" [48, 784)
-            r4: array<QuestStatus> "statuses" [116, 784)
-            r9: array<QuestType> "types" [170, 784)
-            r21: writ::Option<int> "maybe_active" [276, 784)
-            r38: QuestStatus "new_status" [480, 784)
-            r52: int "num_completed" [670, 784)
-            r63: int "snapshot_xp" [780, 784)
+            r3: Narrator "speaker" [46, 782)
+            r4: array<QuestStatus> "statuses" [114, 782)
+            r9: array<QuestType> "types" [168, 782)
+            r21: writ::Option<int> "maybe_active" [274, 782)
+            r38: QuestStatus "new_status" [478, 782)
+            r52: int "num_completed" [668, 782)
+            r63: int "snapshot_xp" [778, 782)
         }
         .reg r0 void
         .reg r1 void
@@ -407,8 +407,7 @@
         .reg r61 Narrator
         .reg r62 string
         .reg r63 int
-        DEFER_PUSH r0, 18  ; line:113 col:5
-        DEFER_POP
+        DEFER_PUSH r0, 16  ; line:113 col:5
         BR 30
         LOAD_STRING r2, 2947  ; line:114 col:9
         CALL_EXTERN r1, 268435457, r2, 1

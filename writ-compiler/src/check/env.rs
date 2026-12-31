@@ -788,6 +788,22 @@ impl LocalEnv {
         }
     }
 
+    /// The place of the next definition. Places grow, so everything that is defined later
+    /// and still visible has a greater one.
+    pub fn next_place(&self) -> (usize, usize) {
+        let scope = self.scopes.last();
+        (self.scopes.len(), scope.map_or(0, Vec::len))
+    }
+
+    /// The place of the definition that `lookup` finds.
+    pub fn place_of(&self, name: &str) -> Option<(usize, usize)> {
+        let mut scopes = self.scopes.iter().enumerate().rev();
+        scopes.find_map(|(depth, scope)| {
+            let at = scope.iter().rposition(|(own, ..)| own == name)?;
+            Some((depth + 1, at))
+        })
+    }
+
     pub fn lookup(&self, name: &str) -> Option<(Ty, Mutability, SimpleSpan)> {
         for scope in self.scopes.iter().rev() {
             for (n, ty, m, sp) in scope.iter().rev() {

@@ -113,16 +113,15 @@ pub(super) fn emit_spawn(emitter: &mut BodyEmitter<'_>, ty: Ty, inner: &TypedExp
 ///
 /// ```text
 /// [0] DeferPush { r_dst, method_idx: handler_start_idx }  // registers handler
-/// [1] DeferPop                                              // disarms on normal exit
-/// [2] Br { offset: N }                                     // skip handler on normal path
-/// [3] <handler body instructions>                          // handler code (reached by runtime)
+/// [1] Br { offset: N }                                     // skip the handler
+/// [2] <handler body instructions>                          // handler code (reached by runtime)
 /// [N] DeferEnd                                             // end of handler
 /// [N+1] (next instruction — Br target after_handler_label)
 /// ```
 ///
 /// The DeferPush.method_idx holds the instruction index of the handler body start
-/// (index [3] in the example). On normal exit, DeferPop disarms the defer and
-/// Br jumps past the handler. The runtime jumps to method_idx when the defer fires.
+/// (index [2] in the example). The runtime jumps there when the function ends. A handler
+/// belongs to the function, also in an inner block, so nothing disarms it.
 ///
 /// Both the Br skip and DeferPush.method_idx use the label/fixup pipeline so that
 /// serialize.rs can convert instruction indices to byte offsets correctly.
@@ -140,9 +139,6 @@ pub(super) fn emit_defer(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16
         r_dst,
         method_idx: 0,
     }); // placeholder
-
-    // DeferPop: disarm the defer on normal exit path
-    emitter.emit(Instruction::DeferPop);
 
     // Branch past the handler on normal execution path — use label fixup pipeline
     let br_skip_idx = emitter.instructions.len();

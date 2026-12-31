@@ -50,6 +50,16 @@ use lambda::check_lambda;
 use match_::{check_match, check_pattern};
 use path::check_path;
 
+/// The loops and handlers around the code that is being checked, inside of one function.
+#[derive(Default)]
+pub struct Flow {
+    /// Where the outermost loop begins, as a place of `LocalEnv`.
+    pub first_loop: Option<(usize, usize)>,
+    /// How many loops could be left from here: those inside of the innermost `defer`.
+    pub loops: usize,
+    pub in_defer: bool,
+}
+
 /// Central checking context threaded through all checking functions.
 pub struct CheckCtx<'def> {
     pub interner: TyInterner,
@@ -72,9 +82,37 @@ pub struct CheckCtx<'def> {
     pub current_namespace: String,
     /// Whether the body of a `dlg` is being checked.
     pub in_dialogue: bool,
+    pub flow: Flow,
+    /// For every `defer` in a loop around the code: the variables from the first place to
+    /// the second belong to a round of the loop.
+    pub rounds: Vec<((usize, usize), (usize, usize))>,
 }
 
 impl CheckCtx<'_> {
+    /// Check the body of a loop.
+    pub fn in_loop<T>(&mut self, check: impl FnOnce(&mut Self) -> T) -> T {
+        let around = self.flow.first_loop;
+        let here = self.local_env.next_place();
+        self.flow.first_loop = around.or(Some(here));
+        self.flow.loops += 1;
+        let checked = check(self);
+        self.flow.loops -= 1;
+        self.flow.first_loop = around;
+        checked
+    }
+
+    /// Something ends the function. A handler of a `defer` cannot do that, since the
+    /// function is ending already.
+    pub fn check_leaves_function(&mut self, what: &str, span: SimpleSpan) {
+        if self.flow.in_defer {
+            self.emit_error(TypeError::LeavesDefer {
+                what: what.to_string(),
+                span,
+                file: self.current_file,
+            });
+        }
+    }
+
     /// Check if a type is the poison/error type.
     pub fn is_error(&self, ty: Ty) -> bool {
         matches!(self.interner.kind(ty), TyKind::Error)
@@ -468,7 +506,18 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
             }
         }
         AstExpr::Defer { expr: inner, span } => {
+            let here = ctx.local_env.next_place();
+            let round = ctx.flow.first_loop.map(|start| (start, here));
+            let around = ctx.rounds.len();
+            ctx.rounds.extend(round);
+            let flow = Flow {
+                in_defer: true,
+                ..Flow::default()
+            };
+            let flow = std::mem::replace(&mut ctx.flow, flow);
             let typed_inner = check_expr(ctx, inner);
+            ctx.flow = flow;
+            ctx.rounds.truncate(around);
             TypedExpr::Defer {
                 ty: ctx.interner.void(),
                 span: *span,

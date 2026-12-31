@@ -42,6 +42,7 @@ pub(super) fn check_lambda(
     // Set up context for body checking
     let old_ret = ctx.current_fn_ret;
     ctx.current_fn_ret = Some(ret_ty);
+    let old_flow = std::mem::take(&mut ctx.flow);
     ctx.local_env.push_scope();
 
     // Define params in scope
@@ -63,6 +64,7 @@ pub(super) fn check_lambda(
     // The enclosing function's scope is still visible.
     ctx.local_env.pop_scope();
     ctx.current_fn_ret = old_ret;
+    ctx.flow = old_flow;
 
     // Build captures list by walking the typed body.
     // After pop_scope(), lambda params are gone from local_env, so any name found

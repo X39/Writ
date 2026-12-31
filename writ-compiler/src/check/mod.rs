@@ -93,6 +93,8 @@ pub fn typecheck(
         current_bounds: Vec::new(),
         current_namespace: String::new(),
         in_dialogue: false,
+        flow: Default::default(),
+        rounds: Vec::new(),
     };
 
     // 4. Check each declaration

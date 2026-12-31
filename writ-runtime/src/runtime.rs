@@ -2,6 +2,7 @@ use crate::dispatch::{DispatchTable, component_result, type_of_answer};
 use crate::domain::Domain;
 use crate::entity::{EntityRegistry, EntityState, EntityType};
 use crate::error::{CrashInfo, RuntimeError};
+use crate::frame::Ending;
 use crate::gc::{GcHeap, GcStats, MarkSweepHeap};
 use crate::heap::{BumpHeap, HeapObject};
 use crate::host::{HostRequest, HostResponse, NullHost, RequestId, RuntimeHost};
@@ -375,65 +376,17 @@ impl<H: RuntimeHost> Runtime<H> {
         // Check if this is a deferred crash — if so, execute the crash unwind now
         // instead of resuming normal execution.
         if let Some(SuspendReason::CrashPending { message }) = task.suspend_reason.take() {
-            // Perform the full crash unwind (defers, cancellation, CrashInfo).
-            crate::dispatch::log_hook_crash(
-                task,
-                &message,
-                &self.domain.modules,
-                self.user_module_idx,
-                &mut self.host,
-            );
-            crate::dispatch::execute_crash(
-                task,
+            self.scheduler.crash_now(
+                task_id,
                 message,
                 &self.domain.modules,
                 self.user_module_idx,
                 &self.dispatch_table,
                 self.heap.as_mut(),
                 &mut self.host,
-                &mut self.scheduler.globals,
                 &mut self.next_request_id,
-                &mut self.scheduler.entity_registry,
-                &mut self.scheduler.pool,
                 &mut self.reflection,
             );
-
-            // Cancel scoped children, mirrors the non-debug crash path in scheduler.rs.
-            let children = self
-                .scheduler
-                .tasks
-                .get(&task_id)
-                .map(|t| t.scoped_children.clone())
-                .unwrap_or_default();
-            for child_id in children {
-                self.scheduler.cancel_task_tree(
-                    child_id,
-                    &self.domain.modules,
-                    self.user_module_idx,
-                    &self.dispatch_table,
-                    self.heap.as_mut(),
-                    &mut self.host,
-                    &mut self.next_request_id,
-                    &mut self.reflection,
-                );
-            }
-
-            // Release any global locks held by this task.
-            let locks: Vec<u32> = self
-                .scheduler
-                .tasks
-                .get(&task_id)
-                .map(|t| t.atomic_locks.clone())
-                .unwrap_or_default();
-            for global_idx in locks {
-                self.scheduler.global_locks.remove(&global_idx);
-            }
-            if let Some(t) = self.scheduler.tasks.get_mut(&task_id) {
-                t.atomic_locks.clear();
-            }
-
-            // Wake any tasks waiting to JOIN this one.
-            self.scheduler.wake_joiners(task_id, None);
             return Ok(());
         }
 
@@ -764,6 +717,14 @@ impl<H: RuntimeHost> Runtime<H> {
             for frame in &task.call_stack {
                 for reg in &frame.registers {
                     collect_value_refs(reg, &mut roots);
+                }
+                match &frame.ending {
+                    Some(Ending::Return(value)) => collect_value_refs(value, &mut roots),
+                    Some(Ending::TailCall { args, .. }) => {
+                        args.iter()
+                            .for_each(|value| collect_value_refs(value, &mut roots));
+                    }
+                    Some(Ending::Unwind) | None => {}
                 }
             }
             // Also check return_value for completed tasks

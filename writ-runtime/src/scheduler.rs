@@ -1,13 +1,12 @@
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 
-use crate::dispatch::{
-    DispatchTable, ExecutionResult, execute_batch, execute_crash, log_hook_crash,
-};
+use crate::dispatch::unwind::{self, Step, Surroundings};
+use crate::dispatch::{DispatchTable, ExecutionResult, crash_info, execute_batch};
 use crate::entity::EntityRegistry;
 use crate::frame::{CallFrame, RegisterPool};
 use crate::gc::GcHeap;
-use crate::host::RuntimeHost;
+use crate::host::{LogLevel, RuntimeHost};
 use crate::loader::LoadedModule;
 use crate::reflection::ReflectionIndex;
 use crate::task::{SuspendReason, Task, TaskState};
@@ -89,11 +88,38 @@ impl Scheduler {
         reflection: &mut ReflectionIndex,
     ) -> Option<(TaskId, ExecutionResult)> {
         let task_id = self.ready_queue.pop_front()?;
-
-        {
-            let task = self.tasks.get_mut(&task_id)?;
-            task.state = TaskState::Running;
+        if !self.tasks.contains_key(&task_id) {
+            return None;
         }
+        let result = self.run_task(
+            task_id,
+            modules,
+            current_module_idx,
+            dispatch_table,
+            heap,
+            host,
+            limit,
+            next_request_id,
+            reflection,
+        );
+        Some((task_id, result))
+    }
+
+    /// Run a task until it completes, suspends, crashes, or hits the limit.
+    #[allow(clippy::too_many_arguments)] // as above
+    fn run_task(
+        &mut self,
+        task_id: TaskId,
+        modules: &[LoadedModule],
+        current_module_idx: usize,
+        dispatch_table: &DispatchTable,
+        heap: &mut dyn GcHeap,
+        host: &mut dyn RuntimeHost,
+        limit: u64,
+        next_request_id: &mut u32,
+        reflection: &mut ReflectionIndex,
+    ) -> ExecutionResult {
+        self.tasks.get_mut(&task_id).unwrap().state = TaskState::Running;
 
         loop {
             let result = {
@@ -117,26 +143,18 @@ impl Scheduler {
             match result {
                 ExecutionResult::Continue => continue,
                 ExecutionResult::Completed(val) => {
-                    let task = self.tasks.get_mut(&task_id).unwrap();
-                    task.state = TaskState::Completed;
-                    task.return_value = Some(val.clone());
-                    if let Some(entity) = task.destroys.take() {
-                        self.entity_registry.end(entity);
-                    }
-                    // Wake any tasks waiting to JOIN this one
-                    self.wake_joiners(task_id, Some(val.clone()));
-                    return Some((task_id, ExecutionResult::Completed(val)));
+                    return self.complete(task_id, val);
                 }
                 ExecutionResult::Suspended(req_id) => {
                     let task = self.tasks.get_mut(&task_id).unwrap();
                     task.state = TaskState::Suspended;
                     task.suspend_reason = Some(SuspendReason::HostRequest(req_id));
-                    return Some((task_id, ExecutionResult::Suspended(req_id)));
+                    return ExecutionResult::Suspended(req_id);
                 }
                 ExecutionResult::DebugSuspend => {
                     // Task already has state=Suspended and suspend_reason set by dispatch.
                     // Stop executing this task — the DAP server will call resume_debug() to resume it.
-                    return Some((task_id, ExecutionResult::DebugSuspend));
+                    return ExecutionResult::DebugSuspend;
                 }
                 ExecutionResult::Crash(msg) => {
                     // In debug mode, suspend BEFORE unwinding so the debugger can
@@ -147,72 +165,38 @@ impl Scheduler {
                         task.suspend_reason = Some(SuspendReason::CrashPending {
                             message: msg.clone(),
                         });
-                        return Some((task_id, ExecutionResult::DebugSuspend));
+                        return ExecutionResult::DebugSuspend;
                     }
 
-                    // Non-debug mode: immediate crash unwind (unchanged behavior).
-                    // Use the full crash unwinding engine with defer execution
-                    {
-                        let task = self.tasks.get_mut(&task_id).unwrap();
-                        log_hook_crash(task, &msg, modules, current_module_idx, host);
-                        execute_crash(
-                            task,
-                            msg.clone(),
-                            modules,
-                            current_module_idx,
-                            dispatch_table,
-                            heap,
-                            host,
-                            &mut self.globals,
-                            next_request_id,
-                            &mut self.entity_registry,
-                            &mut self.pool,
-                            reflection,
-                        );
+                    self.crash(
+                        task_id,
+                        msg,
+                        modules,
+                        current_module_idx,
+                        dispatch_table,
+                        heap,
+                        host,
+                        next_request_id,
+                        reflection,
+                    );
+                    let end =
+                        self.go_on(task_id, modules, current_module_idx, host, next_request_id);
+                    if let Some(end) = end {
+                        return end;
                     }
-                    // Cancel scoped children
-                    let children = self
-                        .tasks
-                        .get(&task_id)
-                        .map(|t| t.scoped_children.clone())
-                        .unwrap_or_default();
-                    for child_id in children {
-                        self.cancel_task_tree(
-                            child_id,
-                            modules,
-                            current_module_idx,
-                            dispatch_table,
-                            heap,
-                            host,
-                            next_request_id,
-                            reflection,
-                        );
-                    }
-                    // Release any global locks held by this task
-                    let locks: Vec<u32> = self
-                        .tasks
-                        .get(&task_id)
-                        .map(|t| t.atomic_locks.clone())
-                        .unwrap_or_default();
-                    for global_idx in locks {
-                        self.global_locks.remove(&global_idx);
-                    }
-                    if let Some(t) = self.tasks.get_mut(&task_id) {
-                        t.atomic_locks.clear();
-                    }
-                    // Wake any tasks waiting to JOIN this one
-                    self.wake_joiners(task_id, None);
-                    return Some((task_id, ExecutionResult::Crash(msg)));
                 }
                 ExecutionResult::LimitReached => {
                     let task = self.tasks.get_mut(&task_id).unwrap();
                     task.state = TaskState::Ready;
                     self.ready_queue.push_back(task_id);
-                    return Some((task_id, ExecutionResult::LimitReached));
+                    return ExecutionResult::LimitReached;
                 }
                 ExecutionResult::DeferComplete => {
-                    // Should not happen during normal execution
-                    continue;
+                    let end =
+                        self.go_on(task_id, modules, current_module_idx, host, next_request_id);
+                    if let Some(end) = end {
+                        return end;
+                    }
                 }
 
                 // ── Concurrency results handled by scheduler ──
@@ -261,10 +245,7 @@ impl Scheduler {
                                 .entry(target)
                                 .or_default()
                                 .push((task_id, r_dst));
-                            return Some((
-                                task_id,
-                                ExecutionResult::Suspended(crate::host::RequestId(0)),
-                            ));
+                            return ExecutionResult::Suspended(crate::host::RequestId(0));
                         }
                         None => {
                             // Target doesn't exist — just return Void
@@ -287,10 +268,188 @@ impl Scheduler {
                         next_request_id,
                         reflection,
                     );
-                    continue;
+                    // The task may have cancelled itself, or a task that it belongs to.
+                    let task = &self.tasks[&task_id];
+                    match (task.state, &task.pending_request) {
+                        (TaskState::Running, _) => continue,
+                        (TaskState::Suspended, Some((id, _))) => {
+                            return ExecutionResult::Suspended(*id);
+                        }
+                        _ => return ExecutionResult::Crash("task cancelled".into()),
+                    }
                 }
             }
         }
+    }
+
+    /// A task has returned.
+    fn complete(&mut self, task_id: TaskId, value: Value) -> ExecutionResult {
+        let task = self.tasks.get_mut(&task_id).unwrap();
+        task.state = TaskState::Completed;
+        task.return_value = Some(value);
+        if let Some(entity) = task.destroys.take() {
+            self.entity_registry.end(entity);
+        }
+        // Wake any tasks waiting to JOIN this one
+        self.wake_joiners(task_id, Some(value));
+        ExecutionResult::Completed(value)
+    }
+
+    /// Something in a task crashed. If the crash is the end of the task, its children end
+    /// first. `go_on` does the rest.
+    #[allow(clippy::too_many_arguments)] // as above
+    fn crash(
+        &mut self,
+        task_id: TaskId,
+        message: String,
+        modules: &[LoadedModule],
+        root_module_idx: usize,
+        dispatch_table: &DispatchTable,
+        heap: &mut dyn GcHeap,
+        host: &mut dyn RuntimeHost,
+        next_request_id: &mut u32,
+        reflection: &mut ReflectionIndex,
+    ) {
+        let task = self.tasks.get_mut(&task_id).unwrap();
+        // Before anything is unwound, so that it shows where the task was.
+        let registry = &self.entity_registry;
+        let info = crash_info(task, message.clone(), modules, root_module_idx, registry);
+        let mut around = Surroundings {
+            modules,
+            root_module_idx,
+            host: &mut *host,
+            next_request_id: &mut *next_request_id,
+            entity_registry: &mut self.entity_registry,
+            pool: &mut self.pool,
+        };
+        if !unwind::crash(task, &message, 0, &mut around) {
+            return;
+        }
+        task.crash_info = Some(info);
+        for child_id in task.scoped_children.clone() {
+            self.cancel_task_tree(
+                child_id,
+                modules,
+                root_module_idx,
+                dispatch_table,
+                heap,
+                host,
+                next_request_id,
+                reflection,
+            );
+        }
+    }
+
+    /// The next step of a task that ends a frame. Gives how the task ends, if it does.
+    fn go_on(
+        &mut self,
+        task_id: TaskId,
+        modules: &[LoadedModule],
+        root_module_idx: usize,
+        host: &mut dyn RuntimeHost,
+        next_request_id: &mut u32,
+    ) -> Option<ExecutionResult> {
+        let task = self.tasks.get_mut(&task_id)?;
+        let mut around = Surroundings {
+            modules,
+            root_module_idx,
+            host: &mut *host,
+            next_request_id,
+            entity_registry: &mut self.entity_registry,
+            pool: &mut self.pool,
+        };
+        match unwind::go_on(task, 0, &mut around) {
+            Step::Run => return None,
+            Step::Returned(value) => return Some(self.complete(task_id, value)),
+            Step::Unwound => {}
+        }
+
+        task.state = TaskState::Cancelled;
+        if let Some(entity) = task.destroys.take() {
+            self.entity_registry.end(entity);
+        }
+        let message = task.crash_info.as_ref().map(|info| info.message.clone());
+        let message = message.unwrap_or_default();
+        host.on_log(
+            LogLevel::Error,
+            &format!("task {} crashed: {message}", task.id.index),
+        );
+        for global_idx in std::mem::take(&mut task.atomic_locks) {
+            self.global_locks.remove(&global_idx);
+        }
+        // Wake any tasks waiting to JOIN this one
+        self.wake_joiners(task_id, None);
+        Some(ExecutionResult::Crash(message))
+    }
+
+    /// End a crashed or cancelled task now, as far as its handlers do not have to wait.
+    #[allow(clippy::too_many_arguments)] // as above
+    fn unwind_now(
+        &mut self,
+        task_id: TaskId,
+        modules: &[LoadedModule],
+        root_module_idx: usize,
+        dispatch_table: &DispatchTable,
+        heap: &mut dyn GcHeap,
+        host: &mut dyn RuntimeHost,
+        next_request_id: &mut u32,
+        reflection: &mut ReflectionIndex,
+    ) {
+        self.ready_queue.retain(|id| *id != task_id);
+        for waiters in self.join_waiters.values_mut() {
+            waiters.retain(|(waiter, _)| *waiter != task_id);
+        }
+        let end = self.go_on(task_id, modules, root_module_idx, host, next_request_id);
+        if end.is_none() {
+            self.run_task(
+                task_id,
+                modules,
+                root_module_idx,
+                dispatch_table,
+                heap,
+                host,
+                0,
+                next_request_id,
+                reflection,
+            );
+        }
+    }
+
+    /// The debugger has shown a crash, and the task ends.
+    #[allow(clippy::too_many_arguments)] // as above
+    pub(crate) fn crash_now(
+        &mut self,
+        task_id: TaskId,
+        message: String,
+        modules: &[LoadedModule],
+        root_module_idx: usize,
+        dispatch_table: &DispatchTable,
+        heap: &mut dyn GcHeap,
+        host: &mut dyn RuntimeHost,
+        next_request_id: &mut u32,
+        reflection: &mut ReflectionIndex,
+    ) {
+        self.crash(
+            task_id,
+            message,
+            modules,
+            root_module_idx,
+            dispatch_table,
+            heap,
+            host,
+            next_request_id,
+            reflection,
+        );
+        self.unwind_now(
+            task_id,
+            modules,
+            root_module_idx,
+            dispatch_table,
+            heap,
+            host,
+            next_request_id,
+            reflection,
+        );
     }
 
     /// Cancel a task and all its scoped children recursively.
@@ -339,41 +498,35 @@ impl Scheduler {
                 return; // Already terminal
             }
 
-            // Full crash unwind with defers
-            execute_crash(
-                task,
-                "task cancelled".into(),
+            if task.crash_info.is_some() {
+                return; // It ends already, and one of its handlers waits
+            }
+
+            let registry = &self.entity_registry;
+            let message = "task cancelled".to_string();
+            let info = crash_info(task, message, modules, current_module_idx, registry);
+            task.crash_info = Some(info);
+            let mut around = Surroundings {
                 modules,
-                current_module_idx,
-                dispatch_table,
-                heap,
-                host,
-                &mut self.globals,
-                next_request_id,
-                &mut self.entity_registry,
-                &mut self.pool,
-                reflection,
-            );
+                root_module_idx: current_module_idx,
+                host: &mut *host,
+                next_request_id: &mut *next_request_id,
+                entity_registry: &mut self.entity_registry,
+                pool: &mut self.pool,
+            };
+            unwind::cancel(task, &mut around);
         }
 
-        // Release global locks
-        let locks: Vec<u32> = self
-            .tasks
-            .get(&task_id)
-            .map(|t| t.atomic_locks.clone())
-            .unwrap_or_default();
-        for global_idx in locks {
-            self.global_locks.remove(&global_idx);
-        }
-        if let Some(t) = self.tasks.get_mut(&task_id) {
-            t.atomic_locks.clear();
-        }
-
-        // Remove from ready queue
-        self.ready_queue.retain(|id| *id != task_id);
-
-        // Wake any tasks waiting to JOIN this one
-        self.wake_joiners(task_id, None);
+        self.unwind_now(
+            task_id,
+            modules,
+            current_module_idx,
+            dispatch_table,
+            heap,
+            host,
+            next_request_id,
+            reflection,
+        );
     }
 
     /// Wake all tasks waiting to JOIN the given task.

@@ -13,6 +13,15 @@ use writ_diagnostics::{Diagnostic, code};
 pub(super) fn check_ident(ctx: &mut CheckCtx, name: &str, span: SimpleSpan) -> TypedExpr {
     // First check local environment
     if let Some((ty, _mutability, _binding_span)) = ctx.local_env.lookup(name) {
+        let place = ctx.local_env.place_of(name);
+        let mut rounds = ctx.rounds.iter();
+        if rounds.any(|(start, end)| place >= Some(*start) && place < Some(*end)) {
+            ctx.emit_error(TypeError::LoopVariableInDefer {
+                name: name.to_string(),
+                span,
+                file: ctx.current_file,
+            });
+        }
         return TypedExpr::Var {
             ty,
             span,

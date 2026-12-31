@@ -145,6 +145,18 @@ pub enum TypeError {
         span: SimpleSpan,
         file: FileId,
     },
+    /// Something in the handler of a `defer` would end the function or a loop around it.
+    LeavesDefer {
+        what: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    /// The handler of a `defer` in a loop uses a variable that every round has anew.
+    LoopVariableInDefer {
+        name: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
     /// `Entity.findAll` or `Entity.getOrCreate` without a type that it can be asked for.
     EntityTypeExpected {
         method: String,
@@ -511,6 +523,20 @@ impl From<TypeError> for Diagnostic {
             .with_primary(file, duplicate_span, "duplicate initializer")
             .with_secondary(file, first_span, "first initialized here")
             .build(),
+            TypeError::LeavesDefer { what, span, file } => {
+                let message = format!("`{what}` cannot leave the block of a `defer`");
+                Diagnostic::error(code::E0132, message)
+                    .with_primary(file, span, "the function is ending already")
+                    .with_help("handle this case inside of the block, or in a function of its own")
+                    .build()
+            }
+            TypeError::LoopVariableInDefer { name, span, file } => {
+                let message = format!("a `defer` cannot use `{name}`, which every round of the loop around it has anew");
+                Diagnostic::error(code::E0133, message)
+                    .with_primary(file, span, "the block runs when the function ends, after all rounds")
+                    .with_help("move the body of the loop into a function of its own")
+                    .build()
+            }
             TypeError::EntityTypeExpected {
                 method,
                 found,

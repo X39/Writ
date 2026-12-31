@@ -18,6 +18,7 @@ use crate::ast::expr::AstExpr;
 ///
 /// Produces: `match expr { Some(val) => val, None => return None }`
 pub fn desugar_question(ctx: &mut CheckCtx, inner_expr: &AstExpr, span: SimpleSpan) -> TypedExpr {
+    ctx.check_leaves_function("?", span);
     let typed_inner = check_expr(ctx, inner_expr);
     let inner_ty = typed_inner.ty();
 
@@ -106,6 +107,7 @@ pub fn desugar_unwrap(ctx: &mut CheckCtx, inner_expr: &AstExpr, span: SimpleSpan
 ///
 /// Produces: `match expr { Ok(val) => val, Err(e) => return Err(e) }`
 pub fn desugar_try(ctx: &mut CheckCtx, inner_expr: &AstExpr, span: SimpleSpan) -> TypedExpr {
+    ctx.check_leaves_function("try", span);
     let typed_inner = check_expr(ctx, inner_expr);
     let inner_ty = typed_inner.ty();
 

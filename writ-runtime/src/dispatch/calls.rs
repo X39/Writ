@@ -1,9 +1,11 @@
+use crate::frame::Ending;
 use crate::heap::HeapObject;
-use crate::host::{LogLevel, RequestId};
+use crate::host::RequestId;
 use crate::type_specs::entity_type_key;
 use crate::value::Value;
 
 use super::entities::{entity_type, or_end};
+use super::unwind::{self, Step, Surroundings};
 use super::{DispatchTarget, ExecContext, ExecutionResult, IntrinsicId, helpers, intrinsics};
 
 #[inline]
@@ -811,66 +813,18 @@ pub(super) fn exec_tail_call(
         return ExecutionResult::Crash(message);
     }
 
-    // Collect args into stack-resident buffer (no heap allocation for argc <= 32)
-    const MAX_INLINE_ARGC: usize = 32;
-    let argc_usize = argc as usize;
-    let mut arg_buf: [Value; MAX_INLINE_ARGC] = std::array::from_fn(|_| Value::Void);
-    let mut heap_args: Option<Vec<Value>> = None;
-    {
-        let frame = ctx.task.call_stack.last().unwrap();
-        if argc_usize > MAX_INLINE_ARGC {
-            let mut hv = Vec::with_capacity(argc_usize);
-            for i in 0..argc_usize {
-                hv.push(frame.registers[r_base as usize + i]);
-            }
-            heap_args = Some(hv);
-        } else {
-            for i in 0..argc_usize {
-                arg_buf[i] = frame.registers[r_base as usize + i];
-            }
-        }
+    let frame = ctx.task.call_stack.last_mut().unwrap();
+    let args = frame.registers[r_base as usize..][..argc as usize].to_vec();
+    if !frame.defer_stack.is_empty() {
+        frame.ending = Some(Ending::TailCall {
+            module_idx: target_module_idx,
+            method_idx,
+            reg_count,
+            args,
+        });
+        return ExecutionResult::DeferComplete;
     }
-
-    // Execute defers before replacing frame (LIFO order)
-    while let Some(handler_pc) = ctx.task.call_stack.last_mut().unwrap().defer_stack.pop() {
-        if let Err(secondary) = super::execute_defer_handler(
-            ctx.task,
-            handler_pc,
-            ctx.modules,
-            ctx.current_module_idx,
-            ctx.dispatch_table,
-            ctx.heap,
-            ctx.host,
-            ctx.globals,
-            ctx.next_request_id,
-            ctx.entity_registry,
-            ctx.pool,
-            ctx.reflection,
-        ) {
-            ctx.host.on_log(
-                LogLevel::Error,
-                &format!("secondary crash in defer during tail call: {}", secondary),
-            );
-        }
-    }
-
-    // Replace current frame in-place (reuse existing Vec allocation via clear+resize)
-    let current = ctx.task.call_stack.last_mut().unwrap();
-    current.module_idx = Some(target_module_idx);
-    current.method_idx = method_idx;
-    current.pc = 0;
-    current.registers.clear();
-    current.registers.resize(reg_count, Value::Void);
-    if let Some(hv) = heap_args {
-        for (i, v) in hv.into_iter().enumerate() {
-            current.registers[i] = v;
-        }
-    } else {
-        for i in 0..argc_usize {
-            current.registers[i] = arg_buf[i];
-        }
-    }
-
+    super::unwind::replace(frame, target_module_idx, method_idx, reg_count, &args);
     ExecutionResult::Continue
 }
 
@@ -1068,11 +1022,7 @@ fn try_speaker_dispatch(
     }
 
     // Run VM loop until the speaker_name frame returns
-    loop {
-        if task.call_stack.len() <= saved_depth {
-            // Frame was popped by RET — result written to caller's r_dst
-            break;
-        }
+    while task.call_stack.len() > saved_depth {
         let result = super::execute_one(
             task,
             modules,
@@ -1086,24 +1036,27 @@ fn try_speaker_dispatch(
             pool,
             reflection,
         );
+        let mut around = Surroundings {
+            modules,
+            root_module_idx: target_module_idx,
+            host: &mut *host,
+            next_request_id: &mut *next_request_id,
+            entity_registry: &mut *entity_registry,
+            pool: &mut *pool,
+        };
         match result {
-            super::ExecutionResult::Continue => continue,
-            super::ExecutionResult::Crash(_) => {
-                // Clean up: pop any extra frames pushed during the sub-call
-                while task.call_stack.len() > saved_depth {
-                    let f = task.call_stack.pop().unwrap();
-                    pool.release(f.registers);
-                }
-                return None;
+            super::ExecutionResult::DeferComplete => {}
+            super::ExecutionResult::Crash(message) => {
+                unwind::crash(task, &message, saved_depth, &mut around);
             }
             super::ExecutionResult::Suspended(_) if task.gives_up_question() => {
-                while task.call_stack.len() > saved_depth {
-                    let f = task.call_stack.pop().unwrap();
-                    pool.release(f.registers);
-                }
-                return None;
+                let message = "a speaker name cannot wait for an answer of the host";
+                unwind::crash(task, message, saved_depth, &mut around);
             }
             _ => continue,
+        }
+        if let Step::Unwound = unwind::go_on(task, saved_depth, &mut around) {
+            return None;
         }
     }
 
