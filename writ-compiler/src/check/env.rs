@@ -76,8 +76,8 @@ pub struct FieldSig {
     pub is_mutable: bool,
     /// Whether construction may omit this field.
     pub has_default: bool,
-    /// Source default expression. Library metadata currently records only
-    /// `has_default`, so imported fields have no expression here.
+    /// The default as written. A field of another module has none here: its default is a
+    /// method there.
     pub default: Option<AstExpr>,
     /// Declaration context used when checking a source default. Defaults are
     /// not permitted to capture locals from a construction site.

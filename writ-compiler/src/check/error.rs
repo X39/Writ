@@ -139,12 +139,6 @@ pub enum TypeError {
         duplicate_span: SimpleSpan,
         file: FileId,
     },
-    UnavailableImportedFieldDefault {
-        type_name: String,
-        field_name: String,
-        span: SimpleSpan,
-        file: FileId,
-    },
     GetOrCreateEntityHasFields {
         type_name: String,
         field_count: usize,
@@ -508,24 +502,6 @@ impl From<TypeError> for Diagnostic {
             )
             .with_primary(file, duplicate_span, "duplicate initializer")
             .with_secondary(file, first_span, "first initialized here")
-            .build(),
-            TypeError::UnavailableImportedFieldDefault {
-                type_name,
-                field_name,
-                span,
-                file,
-            } => Diagnostic::error(
-                code::E0129,
-                format!(
-                    "cannot materialize default for imported field `{}` on `{}`",
-                    field_name, type_name
-                ),
-            )
-            .with_primary(file, span, "provide this field explicitly")
-            .with_help(
-                "the current dependency format records that a default exists, but not its expression"
-                    .to_string(),
-            )
             .build(),
             TypeError::GetOrCreateEntityHasFields {
                 type_name,

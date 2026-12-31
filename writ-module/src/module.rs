@@ -162,6 +162,22 @@ impl Module {
         self.method_indices_owned_by(owner)
     }
 
+    /// Return the FieldDef indices of the 0-based TypeDef row.
+    pub fn type_field_range(&self, type_idx: usize) -> std::ops::Range<usize> {
+        // A list index of zero means that the type has no fields.
+        let first = |row: &crate::tables::TypeDefRow| (row.field_list as usize).checked_sub(1);
+        let end = self.field_defs.len();
+        let Some(from) = self.type_defs.get(type_idx).and_then(first) else {
+            return 0..0;
+        };
+        let to = self
+            .type_defs
+            .get(type_idx + 1)
+            .and_then(first)
+            .unwrap_or(end);
+        from.min(end)..to.clamp(from.min(end), end)
+    }
+
     /// Return the MethodDef index of a lifecycle hook of the 0-based TypeDef row.
     pub fn type_hook_index(&self, type_idx: usize, kind: crate::HookKind) -> Option<usize> {
         let mut methods = self.type_method_indices(type_idx).into_iter();

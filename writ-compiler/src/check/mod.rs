@@ -100,6 +100,10 @@ pub fn typecheck(
         let typed = check_decl::check_decl(&mut ctx, decl, asts);
         typed_decls.push(typed);
     }
+    for decl in &resolved.decls {
+        let defaults = check_decl::check_field_defaults(&mut ctx, decl);
+        typed_decls.extend(defaults);
+    }
 
     // 4b. Post-type-check pass: detect recursive value-type structs.
     //     Must run after all declarations are checked so that struct_fields is fully populated.

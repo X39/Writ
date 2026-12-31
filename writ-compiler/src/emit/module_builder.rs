@@ -213,6 +213,8 @@ pub struct ModuleBuilder {
     pub def_token_map: FxHashMap<DefId, MetadataToken>,
     /// The `on create` hooks of the classes of other modules.
     pub library_create_hooks: FxHashMap<DefId, MetadataToken>,
+    /// The methods that return the default of a field, by the type and the name of it.
+    pub field_defaults: FxHashMap<(DefId, String), MetadataToken>,
     /// What `==` does with the values of a type.
     pub equality: FxHashMap<DefId, crate::check::ir::Equality>,
     /// The impls that have their methods in another order than the contract.
@@ -289,6 +291,7 @@ impl ModuleBuilder {
             attribute_defs: Vec::new(),
             def_token_map: FxHashMap::default(),
             library_create_hooks: FxHashMap::default(),
+            field_defaults: FxHashMap::default(),
             equality: FxHashMap::default(),
             method_order: FxHashMap::default(),
             fn_param_map: FxHashMap::default(),
@@ -485,6 +488,22 @@ impl ModuleBuilder {
             },
         });
         self.field_defs.len() - 1
+    }
+
+    /// Name the method that returns the default of a field.
+    pub fn set_field_default(
+        &mut self,
+        parent: TypeDefHandle,
+        field: &str,
+        method: MethodDefHandle,
+    ) {
+        let names = &self.string_heap;
+        let entry = self
+            .field_defs
+            .iter_mut()
+            .find(|entry| entry.parent == parent && names.get_str(entry.row.name) == field)
+            .expect("a default belongs to a field");
+        entry.row.init = MetadataToken::new(TableId::MethodDef, (method.0 + 1) as u32);
     }
 
     /// Add or reuse an imported FieldRef and bind it to its source-level owner.

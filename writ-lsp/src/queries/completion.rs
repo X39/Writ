@@ -865,7 +865,9 @@ fn find_enclosing_call(ast: &TypedAst, offset: usize) -> Option<&TypedExpr> {
                     }
                 }
             }
-            TypedDecl::Const { value, .. } | TypedDecl::Global { value, .. } => {
+            TypedDecl::Const { value, .. }
+            | TypedDecl::Global { value, .. }
+            | TypedDecl::FieldDefault { value, .. } => {
                 if let Some(call) = find_call_in_expr(value, offset) {
                     return Some(call);
                 }

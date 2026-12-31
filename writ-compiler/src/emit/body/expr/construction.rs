@@ -69,6 +69,28 @@ pub(super) fn emit_range(
     r_range
 }
 
+/// Emit a call of the method that returns the default of a field.
+pub(super) fn emit_field_default(
+    emitter: &mut BodyEmitter<'_>,
+    ty: Ty,
+    owner: DefId,
+    field: &str,
+) -> u16 {
+    let method = emitter
+        .builder
+        .field_defaults
+        .get(&(owner, field.to_string()));
+    let method_idx = method.expect("a checked default has a method").0;
+    let r_dst = emitter.alloc_reg(ty);
+    emitter.emit(Instruction::Call {
+        r_dst,
+        method_idx,
+        r_base: r_dst,
+        argc: 0,
+    });
+    r_dst
+}
+
 /// Emit a value of an enum.
 pub(super) fn emit_new_enum(
     emitter: &mut BodyEmitter<'_>,

@@ -133,7 +133,7 @@ pub(super) fn collect_attributes(
             | TypedDecl::Global { def_id, .. } => *def_id,
             TypedDecl::Impl { .. } => continue,
             // Attribute declarations do not produce attribute rows themselves.
-            TypedDecl::AttributeDef { .. } => continue,
+            TypedDecl::AttributeDef { .. } | TypedDecl::FieldDefault { .. } => continue,
         };
 
         let entry = def_map.get_entry(def_id);

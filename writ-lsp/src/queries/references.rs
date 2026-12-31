@@ -32,7 +32,9 @@ pub fn collect_references(
                     collect_refs_in_expr(body, target_def_id, def_map, &mut refs);
                 }
             }
-            TypedDecl::Const { value, .. } | TypedDecl::Global { value, .. } => {
+            TypedDecl::Const { value, .. }
+            | TypedDecl::Global { value, .. }
+            | TypedDecl::FieldDefault { value, .. } => {
                 collect_refs_in_expr(value, target_def_id, def_map, &mut refs);
             }
             _ => {}

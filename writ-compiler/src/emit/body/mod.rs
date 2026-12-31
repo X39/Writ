@@ -234,7 +234,9 @@ pub fn has_error_nodes(typed_ast: &TypedAst) -> bool {
                     }
                 }
             }
-            TypedDecl::Const { value, .. } | TypedDecl::Global { value, .. } => {
+            TypedDecl::Const { value, .. }
+            | TypedDecl::Global { value, .. }
+            | TypedDecl::FieldDefault { value, .. } => {
                 if expr_has_error(value) {
                     return true;
                 }
@@ -376,6 +378,7 @@ fn expr_has_error(expr: &TypedExpr) -> bool {
         | TypedExpr::Var { .. }
         | TypedExpr::GlobalRef { .. }
         | TypedExpr::SelfRef { .. }
+        | TypedExpr::FieldDefault { .. }
         | TypedExpr::Path { .. }
         | TypedExpr::Crash { .. }
         | TypedExpr::TypeOf { .. } => {} // Crash is intentional runtime panic, not a compile error
@@ -454,6 +457,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
 ) -> (Vec<EmittedBody>, Vec<writ_diagnostics::Diagnostic>) {
     let mut diags = Vec::new();
     let mut bodies = Vec::new();
+    let mut default_bodies = Vec::new();
     let file_of = |def_id: DefId| Some(typed_ast.def_map.arena.get(def_id)?.file_id);
     let mut lambda_exprs: Vec<(DefId, &TypedExpr)> = Vec::new();
     collect_lambda_exprs_from_ast(typed_ast, skipped_def_ids, &mut lambda_exprs);
@@ -717,6 +721,39 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                     label_allocator: emitter.labels,
                 });
             }
+            TypedDecl::FieldDefault {
+                owner,
+                field,
+                ty,
+                value,
+            } => {
+                let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
+                emitter.lambda_ordinals = Some(&lambda_ordinals);
+                emitter.returns_option = matches!(
+                    interner.kind(interner.resolve_infer(*ty)),
+                    TyKind::Option(_)
+                );
+                if expr_has_error(value) {
+                    let message = format!("Skipping the default of '{field}' due to errors in it");
+                    diags.push(writ_diagnostics::Diagnostic::error("E9001", message).build());
+                    emitter.emit(Instruction::RetVoid);
+                } else {
+                    let r = expr::emit_expr(&mut emitter, value);
+                    let r_src = stmt::coerce_option_return(&mut emitter, value.ty(), r);
+                    emitter.emit(Instruction::Ret { r_src });
+                }
+                default_bodies.push(EmittedBody {
+                    method_def_id: None,
+                    file: file_of(*owner),
+                    reg_count: emitter.regs.reg_count(),
+                    reg_types: emitter.regs.types().to_vec(),
+                    instructions: emitter.instructions,
+                    source_spans: emitter.source_spans,
+                    debug_locals: emitter.debug_locals,
+                    pending_strings: emitter.pending_strings,
+                    label_allocator: emitter.labels,
+                });
+            }
             _ => {}
         }
     }
@@ -774,6 +811,9 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
             });
         }
     }
+
+    // The rows of the defaults follow those of the types.
+    bodies.append(&mut default_bodies);
 
     // Emit lambda bodies as separate EmittedBody entries.
     // lambda_infos[i] corresponds to the i-th Lambda node discovered by pre_scan_lambdas.
@@ -890,6 +930,7 @@ fn collect_lambda_exprs_from_ast<'a>(
             TypedDecl::Const { def_id, value } | TypedDecl::Global { def_id, value } => {
                 collect(*def_id, value);
             }
+            TypedDecl::FieldDefault { owner, value, .. } => collect(*owner, value),
             _ => {}
         }
     }
@@ -993,6 +1034,7 @@ fn collect_lambda_exprs_from_expr<'a>(expr: &'a TypedExpr, out: &mut Vec<&'a Typ
         | TypedExpr::Var { .. }
         | TypedExpr::GlobalRef { .. }
         | TypedExpr::SelfRef { .. }
+        | TypedExpr::FieldDefault { .. }
         | TypedExpr::Path { .. }
         | TypedExpr::Error { .. }
         | TypedExpr::Crash { .. }

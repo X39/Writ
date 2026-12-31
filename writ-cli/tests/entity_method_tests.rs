@@ -56,7 +56,9 @@ fn methods_of_an_entity_belong_to_its_type() {
     let names = module.type_method_indices(0).into_iter().map(|index| {
         writ_module::heap::read_string(&module.string_heap, module.method_defs[index].name).unwrap()
     });
-    assert_eq!(names.collect::<Vec<_>>(), ["hurt", "hurt_twice"]);
+    // The default of its field is a method, too.
+    let wanted = ["hurt", "hurt_twice", "default health"];
+    assert_eq!(names.collect::<Vec<_>>(), wanted);
 }
 
 #[test]

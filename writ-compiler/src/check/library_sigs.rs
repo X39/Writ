@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use writ_diagnostics::FileId;
 use writ_module::Module;
 use writ_module::signature::TypeSignature;
-use writ_module::tables::{FIELD_FLAG_HAS_DEFAULT, FIELD_FLAG_READONLY, HookKind, TypeDefKind};
+use writ_module::tables::{FIELD_FLAG_READONLY, HookKind, TypeDefKind};
 
 use crate::resolve::def_map::{DefEntry, DefId, DefKind, DefMap, DefVis};
 
@@ -684,25 +684,8 @@ pub fn inject_library_sigs(
             }
 
             // Compute field range for this type
-            let field_start = if type_def.field_list == 0 {
-                continue; // no fields
-            } else {
-                (type_def.field_list - 1) as usize // 1-based to 0-based
-            };
-            let field_end = if type_idx + 1 < module.type_defs.len() {
-                let next_fl = module.type_defs[type_idx + 1].field_list;
-                if next_fl == 0 {
-                    module.field_defs.len()
-                } else {
-                    (next_fl - 1) as usize
-                }
-            } else {
-                module.field_defs.len()
-            };
-
             let mut fields: Vec<FieldSig> = Vec::new();
-            for field_def in &module.field_defs[field_start..field_end.min(module.field_defs.len())]
-            {
+            for field_def in &module.field_defs[module.type_field_range(type_idx)] {
                 let field_name =
                     writ_module::heap::read_string(&module.string_heap, field_def.name)
                         .unwrap_or("_")
@@ -728,7 +711,7 @@ pub fn inject_library_sigs(
                     ty: field_ty,
                     span: synthetic_span,
                     is_mutable: field_def.flags & FIELD_FLAG_READONLY == 0,
-                    has_default: field_def.flags & FIELD_FLAG_HAS_DEFAULT != 0,
+                    has_default: !field_def.init.is_null(),
                     default: None,
                     decl_file,
                     decl_namespace: decl_namespace.clone(),
@@ -761,7 +744,9 @@ pub fn inject_library_sigs(
             let token = writ_module::MetadataToken::new(2, (index + 1) as u32);
             let mut methods = module.type_method_indices(index);
             methods.retain(|&method| {
+                let token = writ_module::MetadataToken::new(7, (method + 1) as u32);
                 HookKind::from_flags(module.method_defs[method].flags) == HookKind::None
+                    && !module.field_defs.iter().any(|field| field.init == token)
             });
             (token, writ_module::MetadataToken::NULL, methods)
         });

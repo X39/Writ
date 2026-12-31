@@ -64,6 +64,7 @@ pub(super) fn decl_file_id(decl: &TypedDecl, def_map: &DefMap) -> FileId {
         | TypedDecl::ExternFn { def_id, .. }
         | TypedDecl::ExternComponent { def_id, .. }
         | TypedDecl::AttributeDef { def_id, .. } => *def_id,
+        TypedDecl::FieldDefault { owner, .. } => *owner,
     };
     def_map.get_entry(def_id).file_id
 }
@@ -102,7 +103,7 @@ pub fn expr_at_offset(ast: &TypedAst, offset: usize, file_id: FileId) -> Option<
                     update_best(&mut best, e);
                 }
             }
-            TypedDecl::Global { value, .. } => {
+            TypedDecl::Global { value, .. } | TypedDecl::FieldDefault { value, .. } => {
                 if let Some(e) = find_in_expr(value, offset) {
                     update_best(&mut best, e);
                 }

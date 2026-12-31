@@ -12,7 +12,7 @@ use crate::check::ir::{TypedAst, TypedDecl};
 use crate::check::ty::{Ty, TyInterner};
 use crate::resolve::def_map::{DefId, DefMap};
 
-use super::metadata::{HookKind, MetadataToken, TableId, TypeDefKind};
+use super::metadata::{HookKind, MetadataToken, TableId, TypeDefKind, method_flags};
 use super::module_builder::{ContractDefHandle, MethodDefHandle, ModuleBuilder, TypeDefHandle};
 
 mod builtins;
@@ -294,6 +294,18 @@ pub fn collect_defs(
             TypedDecl::Global { def_id, .. } => {
                 collect_global(*def_id, def_map, asts, interner, builder, diags);
             }
+            TypedDecl::FieldDefault {
+                owner, field, ty, ..
+            } => {
+                collect_field_default(
+                    typedef_handles[owner],
+                    *owner,
+                    field,
+                    *ty,
+                    interner,
+                    builder,
+                );
+            }
             TypedDecl::AttributeDef { .. } => {
                 // No IL emission for attribute declarations in this phase.
                 // Plan 02 will add AttributeDef table rows here.
@@ -317,6 +329,39 @@ pub fn collect_defs(
     inject_dialogue_extern_defs(def_map, builder, &called_ids);
 
     (reflectable_infos, skipped_def_ids)
+}
+
+/// The method that returns the default of a field. Its name is no name in the language, so
+/// no script can call it.
+pub(crate) fn field_default_name(field: &str) -> String {
+    format!("default {field}")
+}
+
+fn collect_field_default(
+    handle: TypeDefHandle,
+    owner: DefId,
+    field: &str,
+    ty: Ty,
+    interner: &TyInterner,
+    builder: &mut ModuleBuilder,
+) {
+    let def_tokens = builder.def_token_map.clone();
+    let token_for = |id| def_tokens.get(&id).copied().unwrap_or(MetadataToken::NULL);
+    let signature = crate::emit::type_sig::encode_method_sig(
+        &[],
+        ty,
+        interner,
+        &token_for,
+        &mut builder.blob_heap,
+    );
+    let flags = method_flags(false, true, false, HookKind::None);
+    let name = field_default_name(field);
+    let method = builder.add_methoddef(Some(handle), &name, signature, flags, None, 0);
+    builder.set_field_default(handle, field, method);
+    let token = MetadataToken::new(TableId::MethodDef, (method.0 + 1) as u32);
+    builder
+        .field_defaults
+        .insert((owner, field.to_string()), token);
 }
 
 /// Redirect calls resolved to a suppressed fallback to the active conditional body.
@@ -530,6 +575,16 @@ fn register_library_method_refs(
                 def_map,
                 builder,
             );
+            // `new` calls the default of a field that it leaves out.
+            for field in &module.field_defs[module.type_field_range(type_index)] {
+                let field = writ_module::heap::read_string(&module.string_heap, field.name);
+                let field = field.unwrap_or("").to_string();
+                let name = field_default_name(&field);
+                if let Some(token) = builder.methodref_token_by_type_and_name(def_id, &name) {
+                    let token = MetadataToken(token);
+                    builder.field_defaults.insert((def_id, field), token);
+                }
+            }
             // `new` calls the hook that runs once a class is made.
             let is_class = TypeDefKind::from_u8(type_def.kind) == Some(TypeDefKind::Class);
             if is_class && let Some(hook) = module.type_hook_index(type_index, HookKind::Create) {
@@ -636,18 +691,7 @@ fn register_library_field_refs(
                 );
             }
 
-            let field_start = type_def.field_list.saturating_sub(1) as usize;
-            let field_end = module
-                .type_defs
-                .get(type_index + 1)
-                .map(|next| next.field_list.saturating_sub(1) as usize)
-                .unwrap_or(module.field_defs.len())
-                .min(module.field_defs.len());
-            if field_start > field_end {
-                continue;
-            }
-
-            for field in &module.field_defs[field_start..field_end] {
+            for field in &module.field_defs[module.type_field_range(type_index)] {
                 let field_name =
                     writ_module::heap::read_string(&module.string_heap, field.name).unwrap_or("");
                 if field_name.is_empty() {

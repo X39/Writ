@@ -171,6 +171,14 @@ pub enum TypedExpr {
         span: SimpleSpan,
         elements: Vec<TypedExpr>,
     },
+    /// The default of a field that a construction leaves out.
+    FieldDefault {
+        ty: Ty,
+        /// The construction.
+        span: SimpleSpan,
+        owner: DefId,
+        field: String,
+    },
     /// A value of an enum: the variant with this tag, and its data.
     NewEnum {
         ty: Ty,
@@ -257,6 +265,7 @@ impl TypedExpr {
             | TypedExpr::New { ty, .. }
             | TypedExpr::ArrayLit { ty, .. }
             | TypedExpr::NewEnum { ty, .. }
+            | TypedExpr::FieldDefault { ty, .. }
             | TypedExpr::Range { ty, .. }
             | TypedExpr::Spawn { ty, .. }
             | TypedExpr::Join { ty, .. }
@@ -291,6 +300,7 @@ impl TypedExpr {
             | TypedExpr::New { ty, .. }
             | TypedExpr::ArrayLit { ty, .. }
             | TypedExpr::NewEnum { ty, .. }
+            | TypedExpr::FieldDefault { ty, .. }
             | TypedExpr::Range { ty, .. }
             | TypedExpr::Spawn { ty, .. }
             | TypedExpr::Join { ty, .. }
@@ -324,6 +334,7 @@ impl TypedExpr {
             | TypedExpr::New { span, .. }
             | TypedExpr::ArrayLit { span, .. }
             | TypedExpr::NewEnum { span, .. }
+            | TypedExpr::FieldDefault { span, .. }
             | TypedExpr::Range { span, .. }
             | TypedExpr::Spawn { span, .. }
             | TypedExpr::Join { span, .. }
@@ -450,6 +461,14 @@ pub enum TypedDecl {
     },
     ExternComponent {
         def_id: DefId,
+    },
+    /// The default of a field. It is a function of its own, without parameters.
+    FieldDefault {
+        /// The type that has the field.
+        owner: DefId,
+        field: String,
+        ty: Ty,
+        value: TypedExpr,
     },
     /// A user-defined attribute declaration (type-checking is a passthrough).
     AttributeDef {

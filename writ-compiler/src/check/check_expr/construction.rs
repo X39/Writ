@@ -4,12 +4,13 @@ use chumsky::span::SimpleSpan;
 
 use super::super::env::{FieldSig, LocalEnv};
 use super::super::error::TypeError;
-use super::super::ir::TypedExpr;
+use super::super::ir::{TypedDecl, TypedExpr};
 use super::super::ty::TyKind;
 use super::CheckCtx;
 use super::check_expr;
 use crate::ast::expr::{AstExpr, AstNewField};
 use crate::ast::types::AstType;
+use crate::resolve::def_map::DefId;
 use writ_diagnostics::{Diagnostic, code};
 
 pub(super) fn check_new_construction(
@@ -168,26 +169,14 @@ pub(super) fn check_new_construction(
             continue;
         }
 
-        if let Some(default) = &field.default {
-            let typed_default = check_default_in_declaration_scope(ctx, field, default);
-            ctx.check_assignable(
-                field.ty,
-                typed_default.ty(),
-                field.span,
-                typed_default.span(),
-                Some(format!("in default for field `{}`", field.name)),
-            );
-            typed_fields.push((field.name.clone(), typed_default));
-        } else if field.has_default {
-            ctx.diags.push(
-                TypeError::UnavailableImportedFieldDefault {
-                    type_name: ctx.display_ty(resolved_ty),
-                    field_name: field.name.clone(),
-                    span,
-                    file: ctx.current_file,
-                }
-                .into(),
-            );
+        if field.has_default {
+            let default = TypedExpr::FieldDefault {
+                ty: field.ty,
+                span,
+                owner: def_id,
+                field: field.name.clone(),
+            };
+            typed_fields.push((field.name.clone(), default));
         } else {
             ctx.diags.push(
                 TypeError::MissingConstructionField {
@@ -209,6 +198,29 @@ pub(super) fn check_new_construction(
     }
 }
 
+/// Check the defaults of all fields of a type.
+pub(in crate::check) fn check_field_defaults(ctx: &mut CheckCtx, owner: DefId) -> Vec<TypedDecl> {
+    let types = ctx.type_env;
+    let fields = types.struct_fields.get(&owner);
+    let fields = fields
+        .or_else(|| types.entity_fields.get(&owner))
+        .or_else(|| types.component_fields.get(&owner));
+    let mut defaults = Vec::new();
+    for field in fields.into_iter().flatten() {
+        let Some(default) = &field.default else {
+            continue;
+        };
+        let value = check_default_in_declaration_scope(ctx, field, default);
+        defaults.push(TypedDecl::FieldDefault {
+            owner,
+            field: field.name.clone(),
+            ty: field.ty,
+            value,
+        });
+    }
+    defaults
+}
+
 fn check_default_in_declaration_scope(
     ctx: &mut CheckCtx<'_>,
     field: &FieldSig,
@@ -224,6 +236,30 @@ fn check_default_in_declaration_scope(
     let caller_bounds = std::mem::take(&mut ctx.current_bounds);
 
     let typed = check_expr(ctx, default);
+    ctx.check_assignable(
+        field.ty,
+        typed.ty(),
+        field.span,
+        typed.span(),
+        Some(format!("in default for field `{}`", field.name)),
+    );
+    // One value cannot fit every type that `T` may be.
+    let found = ctx.unify.resolve_ty_deep(typed.ty(), &mut ctx.interner);
+    let types = super::super::infer::match_type_pattern(field.ty, found, &ctx.interner);
+    let fits = |(ordinal, ty): &(u32, _)| {
+        matches!(ctx.interner.kind(*ty), TyKind::GenericParam(own) if own == ordinal)
+            || ctx.is_error(*ty)
+    };
+    if !types.unwrap_or_default().iter().all(fits) {
+        ctx.emit_error(TypeError::TypeMismatch {
+            expected: ctx.display_ty(field.ty),
+            found: ctx.display_ty(found),
+            expected_span: field.span,
+            found_span: typed.span(),
+            file: ctx.current_file,
+            help: Some(format!("in default for field `{}`", field.name)),
+        });
+    }
 
     ctx.local_env = caller_local_env;
     ctx.self_type = caller_self_type;

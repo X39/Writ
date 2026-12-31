@@ -1375,11 +1375,19 @@ fn new_struct_omitted_default_is_materialized() {
     assert_eq!(fields.len(), 2);
     assert_eq!(fields[0].0, "first");
     assert!(matches!(
-        fields[0].1,
-        TypedExpr::Literal {
+        &fields[0].1,
+        TypedExpr::FieldDefault { field, .. } if field == "first"
+    ));
+    let defaults = typed.decls.iter().filter_map(|decl| match decl {
+        TypedDecl::FieldDefault { value, .. } => Some(value),
+        _ => None,
+    });
+    assert!(matches!(
+        defaults.collect::<Vec<_>>()[..],
+        [TypedExpr::Literal {
             value: writ_compiler::check::ir::TypedLiteral::Int(1),
             ..
-        }
+        }]
     ));
 }
 

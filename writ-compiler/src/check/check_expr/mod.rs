@@ -38,6 +38,8 @@ mod match_;
 mod operators;
 mod path;
 
+pub(super) use construction::check_field_defaults;
+
 use access::{check_bracket_access, check_member_access};
 use binary::{check_binary, check_unary_prefix};
 use call::{check_call, check_generic_call};

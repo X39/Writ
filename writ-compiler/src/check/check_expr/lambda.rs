@@ -220,6 +220,7 @@ fn collect_var_refs(
         TypedExpr::Literal { .. }
         | TypedExpr::GlobalRef { .. }
         | TypedExpr::SelfRef { .. }
+        | TypedExpr::FieldDefault { .. }
         | TypedExpr::Path { .. }
         | TypedExpr::Crash { .. }
         | TypedExpr::Error { .. }

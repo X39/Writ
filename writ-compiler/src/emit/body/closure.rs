@@ -65,7 +65,9 @@ pub(in crate::emit) fn pre_scan_lambdas_excluding(
                     scan_expr_for_lambdas(body, interner, builder, &mut counter, &mut infos);
                 }
             }
-            TypedDecl::Const { value, .. } | TypedDecl::Global { value, .. } => {
+            TypedDecl::Const { value, .. }
+            | TypedDecl::Global { value, .. }
+            | TypedDecl::FieldDefault { value, .. } => {
                 scan_expr_for_lambdas(value, interner, builder, &mut counter, &mut infos);
             }
             _ => {}
@@ -265,6 +267,7 @@ fn scan_expr_for_lambdas(
         | TypedExpr::Var { .. }
         | TypedExpr::GlobalRef { .. }
         | TypedExpr::SelfRef { .. }
+        | TypedExpr::FieldDefault { .. }
         | TypedExpr::Path { .. }
         | TypedExpr::Error { .. }
         | TypedExpr::Crash { .. }

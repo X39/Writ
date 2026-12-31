@@ -711,6 +711,9 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             fields,
             ..
         } => emit_new(emitter, *ty, *target_def_id, fields),
+        TypedExpr::FieldDefault {
+            ty, owner, field, ..
+        } => construction::emit_field_default(emitter, *ty, *owner, field),
         TypedExpr::ArrayLit { ty, elements, .. } => emit_array_lit(emitter, *ty, elements),
         TypedExpr::NewEnum {
             ty, tag, elements, ..

@@ -1,7 +1,12 @@
 .module "main" "0.1.0" {
     .extern "writ-runtime" "1.0.0"
     .type "Goblin" entity {
-        .field "health" int has_default readonly
+        .field "health" int has_default readonly init 117440515
+        .method "default health" () -> int static {
+            .reg r0 int
+            LOAD_INT r0, 50
+            RET r0
+        }
     }
     .impl Goblin : contract_50331684 {
         .method "get_type" () -> Type pub {

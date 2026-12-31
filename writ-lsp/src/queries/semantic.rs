@@ -115,6 +115,11 @@ pub fn collect_semantic_tokens(
                 }
                 collect_tokens_in_expr(value, interner, source, &mut tokens);
             }
+            TypedDecl::FieldDefault { owner, value, .. } => {
+                if ast.def_map.get_entry(*owner).file_id == file_id {
+                    collect_tokens_in_expr(value, interner, source, &mut tokens);
+                }
+            }
             // ExternFn has no body
             _ => {}
         }

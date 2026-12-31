@@ -141,36 +141,33 @@ fn field_default_loads_declaration_global_despite_caller_shadowing() {
         "#,
     );
 
-    let instructions = method_instructions(&module, "main");
-    let (load_index, loaded_register) = instructions
-        .iter()
-        .enumerate()
-        .find_map(|(index, instruction)| match instruction {
-            Instruction::LoadGlobal {
-                r_dst,
-                global_idx: 0,
-            } => Some((index, *r_dst)),
-            _ => None,
-        })
-        .expect("field default should load the declaration-scope global");
-    let (new_index, field_base) = instructions
-        .iter()
-        .enumerate()
-        .find_map(|(index, instruction)| match instruction {
-            Instruction::New {
-                field_count: 1,
-                r_base,
-                ..
-            } => Some((index, *r_base)),
-            _ => None,
-        })
-        .expect("Config construction should initialize its one field atomically");
-
-    assert!(load_index < new_index);
-    assert_eq!(
-        field_base, loaded_register,
-        "NEW must consume the global value, not the same-named caller local"
+    let default = method_instructions(&module, "default value");
+    assert!(
+        matches!(
+            default[..],
+            [
+                Instruction::LoadGlobal {
+                    r_dst,
+                    global_idx: 0
+                },
+                Instruction::Ret { r_src },
+            ] if r_dst == r_src
+        ),
+        "the default is the global value, not the same-named caller local: {default:?}"
     );
+    let main = method_instructions(&module, "main");
+    let base = main.iter().find_map(|instruction| match instruction {
+        Instruction::New {
+            field_count: 1,
+            r_base,
+            ..
+        } => Some(*r_base),
+        _ => None,
+    });
+    assert!(main.iter().any(|instruction| matches!(
+        instruction,
+        Instruction::Call { r_dst, argc: 0, .. } if Some(*r_dst) == base
+    )));
 }
 
 #[test]
@@ -187,7 +184,7 @@ fn namespaced_field_default_loads_declaration_constant_despite_caller_shadowing(
         "#,
     );
 
-    let instructions = method_instructions(&module, "main");
+    let instructions = method_instructions(&module, "default value");
     assert!(
         instructions.iter().any(|instruction| matches!(
             instruction,

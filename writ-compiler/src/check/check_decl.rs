@@ -36,6 +36,20 @@ pub fn check_decl(ctx: &mut CheckCtx, decl: &ResolvedDecl, asts: &[(FileId, &Ast
     }
 }
 
+/// Check the defaults of the fields of a type.
+pub(super) fn check_field_defaults(ctx: &mut CheckCtx, decl: &ResolvedDecl) -> Vec<TypedDecl> {
+    match decl {
+        ResolvedDecl::Struct { def_id }
+        | ResolvedDecl::Class { def_id }
+        | ResolvedDecl::Entity { def_id }
+        | ResolvedDecl::Component { def_id }
+        | ResolvedDecl::ExternComponent { def_id } => {
+            super::check_expr::check_field_defaults(ctx, *def_id)
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn check_fn_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> TypedDecl {
     let entry = ctx.def_map.get_entry(def_id);
     let _name = entry.name.clone();

@@ -31,7 +31,9 @@ pub(super) fn collect_called_def_ids(
                     walk_expr(body, &mut ids);
                 }
             }
-            TypedDecl::Const { value, .. } | TypedDecl::Global { value, .. } => {
+            TypedDecl::Const { value, .. }
+            | TypedDecl::Global { value, .. }
+            | TypedDecl::FieldDefault { value, .. } => {
                 walk_expr(value, &mut ids);
             }
             _ => {}
@@ -135,6 +137,7 @@ fn walk_expr(expr: &TypedExpr, ids: &mut FxHashSet<DefId>) {
         | TypedExpr::Var { .. }
         | TypedExpr::GlobalRef { .. }
         | TypedExpr::SelfRef { .. }
+        | TypedExpr::FieldDefault { .. }
         | TypedExpr::Path { .. }
         | TypedExpr::Error { .. }
         | TypedExpr::Crash { .. }
@@ -208,7 +211,9 @@ pub(super) fn collect_addressable_generic_types(
                     walk_expr_types(body, interner, &mut seen, &mut types);
                 }
             }
-            TypedDecl::Const { value, .. } | TypedDecl::Global { value, .. } => {
+            TypedDecl::Const { value, .. }
+            | TypedDecl::Global { value, .. }
+            | TypedDecl::FieldDefault { value, .. } => {
                 walk_expr_types(value, interner, &mut seen, &mut types);
             }
             _ => {}
@@ -364,6 +369,7 @@ fn walk_expr_types(
         | TypedExpr::Var { .. }
         | TypedExpr::GlobalRef { .. }
         | TypedExpr::SelfRef { .. }
+        | TypedExpr::FieldDefault { .. }
         | TypedExpr::Path { .. }
         | TypedExpr::Error { .. }
         | TypedExpr::Crash { .. } => {}
