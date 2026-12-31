@@ -2614,8 +2614,9 @@ fn test_enum_match_emits_get_tag_and_switch() {
         arms: vec![
             TypedArm {
                 pattern: TypedPattern::EnumVariant {
-                    enum_def_id,
+                    ty: ty_enum,
                     variant_name: "A".to_string(),
+                    tag: 0,
                     bindings: vec![],
                     span: dummy_span(),
                 },
@@ -2628,8 +2629,9 @@ fn test_enum_match_emits_get_tag_and_switch() {
             },
             TypedArm {
                 pattern: TypedPattern::EnumVariant {
-                    enum_def_id,
+                    ty: ty_enum,
                     variant_name: "B".to_string(),
+                    tag: 1,
                     bindings: vec![],
                     span: dummy_span(),
                 },
@@ -2690,8 +2692,9 @@ fn test_enum_match_wildcard_arm() {
         arms: vec![
             TypedArm {
                 pattern: TypedPattern::EnumVariant {
-                    enum_def_id,
+                    ty: ty_enum,
                     variant_name: "A".to_string(),
+                    tag: 0,
                     bindings: vec![],
                     span: dummy_span(),
                 },
@@ -2740,8 +2743,6 @@ fn test_enum_match_option_propagation_emits_is_none_br_ret() {
     emitter.locals.insert("opt".to_string(), 0);
     emitter.regs.alloc(ty_opt_int);
 
-    let (_, dummy_enum_def_id) = make_def_id();
-
     // Desugared ? on Option: match opt { Some(v) => v, None => return None }
     let match_expr = TypedExpr::Match {
         ty: ty_int,
@@ -2754,8 +2755,9 @@ fn test_enum_match_option_propagation_emits_is_none_br_ret() {
         arms: vec![
             TypedArm {
                 pattern: TypedPattern::EnumVariant {
-                    enum_def_id: dummy_enum_def_id,
+                    ty: ty_opt_int,
                     variant_name: "Some".to_string(),
+                    tag: 1,
                     bindings: vec![TypedPattern::Variable {
                         name: "v".to_string(),
                         ty: ty_int,
@@ -2772,8 +2774,9 @@ fn test_enum_match_option_propagation_emits_is_none_br_ret() {
             },
             TypedArm {
                 pattern: TypedPattern::EnumVariant {
-                    enum_def_id: dummy_enum_def_id,
+                    ty: ty_opt_int,
                     variant_name: "None".to_string(),
+                    tag: 0,
                     bindings: vec![],
                     span: dummy_span(),
                 },
@@ -2817,8 +2820,6 @@ fn test_result_propagation_emits_is_err() {
     emitter.locals.insert("r".to_string(), 0);
     emitter.regs.alloc(ty_result);
 
-    let (_, dummy_enum_def_id) = make_def_id();
-
     // Desugared try on Result: match r { Ok(v) => v, Err(e) => return Err(e) }
     let match_expr = TypedExpr::Match {
         ty: ty_int,
@@ -2831,8 +2832,9 @@ fn test_result_propagation_emits_is_err() {
         arms: vec![
             TypedArm {
                 pattern: TypedPattern::EnumVariant {
-                    enum_def_id: dummy_enum_def_id,
+                    ty: ty_result,
                     variant_name: "Ok".to_string(),
+                    tag: 0,
                     bindings: vec![TypedPattern::Variable {
                         name: "v".to_string(),
                         ty: ty_int,
@@ -2849,8 +2851,9 @@ fn test_result_propagation_emits_is_err() {
             },
             TypedArm {
                 pattern: TypedPattern::EnumVariant {
-                    enum_def_id: dummy_enum_def_id,
+                    ty: ty_result,
                     variant_name: "Err".to_string(),
+                    tag: 1,
                     bindings: vec![TypedPattern::Variable {
                         name: "e".to_string(),
                         ty: ty_str,
@@ -3547,8 +3550,9 @@ fn test_switch_offsets_are_nonzero_for_enum_match() {
     let arms = vec![
         TypedArm {
             pattern: TypedPattern::EnumVariant {
-                enum_def_id,
+                ty: ty_enum,
                 variant_name: "A".to_string(),
+                tag: 0,
                 bindings: vec![],
                 span: dummy_span(),
             },
@@ -3561,8 +3565,9 @@ fn test_switch_offsets_are_nonzero_for_enum_match() {
         },
         TypedArm {
             pattern: TypedPattern::EnumVariant {
-                enum_def_id,
+                ty: ty_enum,
                 variant_name: "B".to_string(),
+                tag: 1,
                 bindings: vec![],
                 span: dummy_span(),
             },
@@ -3625,8 +3630,9 @@ fn test_switch_offset_arm0_points_to_first_arm() {
     // Single variant arm
     let arms = vec![TypedArm {
         pattern: TypedPattern::EnumVariant {
-            enum_def_id,
+            ty: ty_enum,
             variant_name: "A".to_string(),
+            tag: 0,
             bindings: vec![],
             span: dummy_span(),
         },

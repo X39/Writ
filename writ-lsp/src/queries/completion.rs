@@ -935,7 +935,7 @@ fn find_call_in_expr(expr: &TypedExpr, offset: usize) -> Option<&TypedExpr> {
         TypedExpr::New { fields, .. } => fields
             .iter()
             .find_map(|(_, v)| find_call_in_expr(v, offset)),
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             elements.iter().find_map(|e| find_call_in_expr(e, offset))
         }
         TypedExpr::Range { start, end, .. } => start

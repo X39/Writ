@@ -142,6 +142,13 @@ pub enum TypedExpr {
         span: SimpleSpan,
         elements: Vec<TypedExpr>,
     },
+    /// A value of an enum: the variant with this tag, and its data.
+    NewEnum {
+        ty: Ty,
+        span: SimpleSpan,
+        tag: u16,
+        elements: Vec<TypedExpr>,
+    },
     Range {
         ty: Ty,
         span: SimpleSpan,
@@ -220,6 +227,7 @@ impl TypedExpr {
             | TypedExpr::Assign { ty, .. }
             | TypedExpr::New { ty, .. }
             | TypedExpr::ArrayLit { ty, .. }
+            | TypedExpr::NewEnum { ty, .. }
             | TypedExpr::Range { ty, .. }
             | TypedExpr::Spawn { ty, .. }
             | TypedExpr::Join { ty, .. }
@@ -230,6 +238,40 @@ impl TypedExpr {
             | TypedExpr::Crash { ty, .. }
             | TypedExpr::Error { ty, .. }
             | TypedExpr::TypeOf { ty, .. } => *ty,
+        }
+    }
+
+    /// Look at a value as one of another type, such as a contract that it fulfils.
+    pub fn set_ty(&mut self, new: Ty) {
+        match self {
+            TypedExpr::Literal { ty, .. }
+            | TypedExpr::Var { ty, .. }
+            | TypedExpr::GlobalRef { ty, .. }
+            | TypedExpr::SelfRef { ty, .. }
+            | TypedExpr::Call { ty, .. }
+            | TypedExpr::Field { ty, .. }
+            | TypedExpr::ComponentAccess { ty, .. }
+            | TypedExpr::Index { ty, .. }
+            | TypedExpr::Binary { ty, .. }
+            | TypedExpr::UnaryPrefix { ty, .. }
+            | TypedExpr::Match { ty, .. }
+            | TypedExpr::If { ty, .. }
+            | TypedExpr::Block { ty, .. }
+            | TypedExpr::Lambda { ty, .. }
+            | TypedExpr::Assign { ty, .. }
+            | TypedExpr::New { ty, .. }
+            | TypedExpr::ArrayLit { ty, .. }
+            | TypedExpr::NewEnum { ty, .. }
+            | TypedExpr::Range { ty, .. }
+            | TypedExpr::Spawn { ty, .. }
+            | TypedExpr::Join { ty, .. }
+            | TypedExpr::Cancel { ty, .. }
+            | TypedExpr::Defer { ty, .. }
+            | TypedExpr::Path { ty, .. }
+            | TypedExpr::Return { ty, .. }
+            | TypedExpr::Crash { ty, .. }
+            | TypedExpr::Error { ty, .. }
+            | TypedExpr::TypeOf { ty, .. } => *ty = new,
         }
     }
 
@@ -252,6 +294,7 @@ impl TypedExpr {
             | TypedExpr::Assign { span, .. }
             | TypedExpr::New { span, .. }
             | TypedExpr::ArrayLit { span, .. }
+            | TypedExpr::NewEnum { span, .. }
             | TypedExpr::Range { span, .. }
             | TypedExpr::Spawn { span, .. }
             | TypedExpr::Join { span, .. }
@@ -408,9 +451,13 @@ pub enum TypedPattern {
         ty: Ty,
         span: SimpleSpan,
     },
+    /// A variant of an enum, of `Option` or of `Result`.
     EnumVariant {
-        enum_def_id: DefId,
+        /// The type of the whole value.
+        ty: Ty,
         variant_name: String,
+        tag: u16,
+        /// One pattern for each piece of data of the variant.
         bindings: Vec<TypedPattern>,
         span: SimpleSpan,
     },
@@ -424,6 +471,24 @@ pub enum TypedPattern {
         inclusive: bool,
         span: SimpleSpan,
     },
+}
+
+impl TypedPattern {
+    /// The variables that the pattern binds, with their types.
+    pub fn names(&self) -> Vec<(&str, Ty)> {
+        match self {
+            TypedPattern::Variable { name, ty, .. } => vec![(name, *ty)],
+            TypedPattern::EnumVariant { bindings, .. } => {
+                bindings.iter().flat_map(TypedPattern::names).collect()
+            }
+            TypedPattern::Or { patterns, .. } => {
+                patterns.first().map_or(Vec::new(), TypedPattern::names)
+            }
+            TypedPattern::Literal { .. }
+            | TypedPattern::Wildcard { .. }
+            | TypedPattern::Range { .. } => Vec::new(),
+        }
+    }
 }
 
 /// A closure capture.

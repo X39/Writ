@@ -221,6 +221,7 @@ fn check_default_in_declaration_scope(
     let caller_namespace =
         std::mem::replace(&mut ctx.current_namespace, field.decl_namespace.clone());
     let caller_generics = std::mem::replace(&mut ctx.current_generics, field.decl_generics.clone());
+    let caller_bounds = std::mem::take(&mut ctx.current_bounds);
 
     let typed = check_expr(ctx, default);
 
@@ -230,6 +231,7 @@ fn check_default_in_declaration_scope(
     ctx.current_file = caller_file;
     ctx.current_namespace = caller_namespace;
     ctx.current_generics = caller_generics;
+    ctx.current_bounds = caller_bounds;
     typed
 }
 

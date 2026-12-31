@@ -3,7 +3,7 @@
 use chumsky::span::SimpleSpan;
 
 use super::super::error::TypeError;
-use super::super::ir::TypedExpr;
+use super::super::ir::{TypedArm, TypedExpr, TypedPattern};
 use super::{Blocks, CheckCtx, check_block, check_else, check_expr, check_pattern};
 use crate::ast::expr::{AstExpr, AstPattern};
 
@@ -92,13 +92,12 @@ pub(super) fn check_if_let(
 
     // Check then block with pattern bindings
     ctx.local_env.push_scope();
-    let _typed_pattern = check_pattern(ctx, pattern, value_ty);
+    let typed_pattern = check_pattern(ctx, pattern, value_ty);
     let then_typed = check_block(ctx, then_block, span, blocks);
     let then_ty = then_typed.ty();
     ctx.local_env.pop_scope();
 
-    // Check else block
-    if let Some(else_expr) = else_block {
+    let (ty, otherwise) = if let Some(else_expr) = else_block {
         let else_typed = check_else(ctx, else_expr, blocks);
         let else_ty = else_typed.ty();
 
@@ -120,21 +119,33 @@ pub(super) fn check_if_let(
         } else {
             then_ty
         };
-
-        TypedExpr::If {
-            ty: result_ty,
-            span,
-            condition: Box::new(typed_value),
-            then_branch: Box::new(then_typed),
-            else_branch: Some(Box::new(else_typed)),
-        }
+        (result_ty, else_typed)
     } else {
-        TypedExpr::If {
+        let nothing = TypedExpr::Block {
             ty: ctx.interner.void(),
             span,
-            condition: Box::new(typed_value),
-            then_branch: Box::new(then_typed),
-            else_branch: None,
-        }
+            stmts: Vec::new(),
+            tail: None,
+        };
+        (ctx.interner.void(), nothing)
+    };
+
+    // It is a match with one pattern and everything else.
+    TypedExpr::Match {
+        ty,
+        span,
+        scrutinee: Box::new(typed_value),
+        arms: vec![
+            TypedArm {
+                pattern: typed_pattern,
+                span: then_typed.span(),
+                body: then_typed,
+            },
+            TypedArm {
+                pattern: TypedPattern::Wildcard { span },
+                span: otherwise.span(),
+                body: otherwise,
+            },
+        ],
     }
 }

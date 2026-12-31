@@ -59,6 +59,8 @@ pub struct CheckCtx<'def> {
     /// Generic parameters visible in the declaration currently being checked.
     /// Impl-level and method-level parameters share one ordinal space here.
     pub current_generics: FxHashMap<String, u32>,
+    /// The contracts that the type parameters in scope fulfil, by their ordinal.
+    pub current_bounds: Vec<(u32, Ty)>,
     /// The namespace of the currently-checked function or method (e.g. `"mymod"`).
     /// Set from `DefEntry::namespace` before checking a function/method body.
     /// Used for namespace-prefixed FQN lookup of type annotations in namespaced projects.
@@ -246,7 +248,25 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
 
         AstExpr::Ident { name, span } => check_ident(ctx, name, *span),
 
-        AstExpr::Path { segments, span } => check_path(ctx, segments, *span),
+        AstExpr::Path { segments, span } => {
+            let path = check_path(ctx, segments, *span);
+            if path::called_variant(ctx, &path).is_none() {
+                return path;
+            }
+            // Only a call can give a variant its data.
+            let TyKind::Func { params, .. } = ctx.interner.kind(path.ty()) else {
+                unreachable!("a variant with data is a function");
+            };
+            let ty = ctx.emit_error(TypeError::ArityMismatch {
+                fn_name: segments.join("::"),
+                expected: params.len(),
+                found: 0,
+                call_span: *span,
+                def_span: *span,
+                file: ctx.current_file,
+            });
+            TypedExpr::Error { ty, span: *span }
+        }
 
         AstExpr::Binary {
             left,

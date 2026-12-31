@@ -153,7 +153,7 @@ fn collect_refs_in_expr(
             collect_refs_in_expr(target, target_def_id, def_map, refs);
             collect_refs_in_expr(value, target_def_id, def_map, refs);
         }
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             for elem in elements {
                 collect_refs_in_expr(elem, target_def_id, def_map, refs);
             }

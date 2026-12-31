@@ -148,6 +148,8 @@ pub(super) fn check_call(
             *field_span,
             *member_span,
         )
+    } else if let AstExpr::Path { segments, span } = callee {
+        super::path::check_path(ctx, segments, *span)
     } else {
         check_expr(ctx, callee)
     };
@@ -203,6 +205,15 @@ pub(super) fn check_call(
             }
 
             let resolved_ret = ctx.unify.resolve_ty_deep(ret, &mut ctx.interner);
+
+            if let Some(tag) = super::path::called_variant(ctx, &typed_callee) {
+                return TypedExpr::NewEnum {
+                    ty: resolved_ret,
+                    span,
+                    tag,
+                    elements: typed_args,
+                };
+            }
 
             TypedExpr::Call {
                 ty: resolved_ret,

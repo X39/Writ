@@ -818,6 +818,7 @@ pub(super) fn resolve_runtime_type_key(
             Ok(HeapObject::String(_)) => find_type_key_by_name(modules, 0, "String"),
             Ok(HeapObject::Array { .. }) => find_type_key_by_name(modules, 0, "Array"),
             Ok(HeapObject::Struct { type_key, .. }) => *type_key,
+            Ok(HeapObject::Enum { type_idx, .. }) => *type_idx,
             Ok(HeapObject::Boxed(inner)) => resolve_runtime_type_key(*inner, heap, modules),
             _ => u32::MAX,
         },

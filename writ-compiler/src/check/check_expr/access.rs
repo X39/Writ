@@ -41,6 +41,38 @@ pub(super) fn check_typed_member_access(
         };
     }
 
+    // A value of type `T: Contract` has the methods of the contract.
+    if let TyKind::GenericParam(ordinal) = *ctx.interner.kind(obj_ty) {
+        let contracts = ctx.current_bounds.iter();
+        let with_method: Vec<_> = contracts
+            .filter(|(of, _)| *of == ordinal)
+            .map(|(_, contract)| *contract)
+            .filter(|contract| match ctx.interner.kind(*contract) {
+                TyKind::Contract(def_id) => ctx
+                    .type_env
+                    .contract_methods
+                    .get(def_id)
+                    .is_some_and(|methods| methods.iter().any(|method| method.name == field)),
+                _ => false,
+            })
+            .collect();
+        if with_method.len() > 1 {
+            let ty = ctx.emit_error(TypeError::AmbiguousImpl {
+                target_name: ctx.display_ty(obj_ty),
+                member_name: field.to_string(),
+                candidate_count: with_method.len(),
+                span: field_span,
+                file: ctx.current_file,
+            });
+            return TypedExpr::Error { ty, span };
+        }
+        if let [contract] = with_method[..] {
+            let mut typed_obj = typed_obj;
+            typed_obj.set_ty(contract);
+            return check_typed_member_access(ctx, typed_obj, field, field_span, span);
+        }
+    }
+
     let instance_args = ctx.interner.generic_args(obj_ty).map(|args| args.to_vec());
     let kind = ctx.interner.kind(obj_ty).clone();
     match kind {

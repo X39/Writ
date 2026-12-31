@@ -79,46 +79,8 @@ pub(super) fn check_ident(ctx: &mut CheckCtx, name: &str, span: SimpleSpan) -> T
     // Sub-prelude builtin variant constructors.
     // check_ident does not go through ScopeChain -- check by name directly.
     // User-defined symbols in DefMap or local_env shadow these (checked above).
-    match name {
-        "None" | "Some" => {
-            let infer_var = ctx.unify.new_var();
-            let infer_ty = ctx.interner.intern(TyKind::Infer(infer_var));
-            let opt_ty = ctx.interner.option(infer_ty);
-            return TypedExpr::Var {
-                ty: opt_ty,
-                span,
-                name: name.to_string(),
-            };
-        }
-        "Ok" => {
-            // Ok(val) constructor: fn(T) -> Result<T, E>
-            let ok_infer = ctx.unify.new_var();
-            let err_infer = ctx.unify.new_var();
-            let ok_ty = ctx.interner.intern(TyKind::Infer(ok_infer));
-            let err_ty = ctx.interner.intern(TyKind::Infer(err_infer));
-            let res_ty = ctx.interner.result(ok_ty, err_ty);
-            let fn_ty = ctx.interner.func(vec![ok_ty], res_ty);
-            return TypedExpr::Var {
-                ty: fn_ty,
-                span,
-                name: name.to_string(),
-            };
-        }
-        "Err" => {
-            // Err(val) constructor: fn(E) -> Result<T, E>
-            let ok_infer = ctx.unify.new_var();
-            let err_infer = ctx.unify.new_var();
-            let ok_ty = ctx.interner.intern(TyKind::Infer(ok_infer));
-            let err_ty = ctx.interner.intern(TyKind::Infer(err_infer));
-            let res_ty = ctx.interner.result(ok_ty, err_ty);
-            let fn_ty = ctx.interner.func(vec![err_ty], res_ty);
-            return TypedExpr::Var {
-                ty: fn_ty,
-                span,
-                name: name.to_string(),
-            };
-        }
-        _ => {}
+    if let Some(variant) = builtin_variant(ctx, name, span) {
+        return variant;
     }
 
     // Not found: emit error with poison
@@ -128,6 +90,55 @@ pub(super) fn check_ident(ctx: &mut CheckCtx, name: &str, span: SimpleSpan) -> T
         file: ctx.current_file,
     });
     TypedExpr::Error { ty: err_ty, span }
+}
+
+/// A variant of `Option` or `Result` by its short name.
+pub(super) fn builtin_variant(
+    ctx: &mut CheckCtx,
+    name: &str,
+    span: SimpleSpan,
+) -> Option<TypedExpr> {
+    match name {
+        "None" | "Some" => {
+            let infer_var = ctx.unify.new_var();
+            let infer_ty = ctx.interner.intern(TyKind::Infer(infer_var));
+            let opt_ty = ctx.interner.option(infer_ty);
+            Some(TypedExpr::Var {
+                ty: opt_ty,
+                span,
+                name: name.to_string(),
+            })
+        }
+        "Ok" => {
+            // Ok(val) constructor: fn(T) -> Result<T, E>
+            let ok_infer = ctx.unify.new_var();
+            let err_infer = ctx.unify.new_var();
+            let ok_ty = ctx.interner.intern(TyKind::Infer(ok_infer));
+            let err_ty = ctx.interner.intern(TyKind::Infer(err_infer));
+            let res_ty = ctx.interner.result(ok_ty, err_ty);
+            let fn_ty = ctx.interner.func(vec![ok_ty], res_ty);
+            Some(TypedExpr::Var {
+                ty: fn_ty,
+                span,
+                name: name.to_string(),
+            })
+        }
+        "Err" => {
+            // Err(val) constructor: fn(E) -> Result<T, E>
+            let ok_infer = ctx.unify.new_var();
+            let err_infer = ctx.unify.new_var();
+            let ok_ty = ctx.interner.intern(TyKind::Infer(ok_infer));
+            let err_ty = ctx.interner.intern(TyKind::Infer(err_infer));
+            let res_ty = ctx.interner.result(ok_ty, err_ty);
+            let fn_ty = ctx.interner.func(vec![err_ty], res_ty);
+            Some(TypedExpr::Var {
+                ty: fn_ty,
+                span,
+                name: name.to_string(),
+            })
+        }
+        _ => None,
+    }
 }
 
 fn find_definition(ctx: &CheckCtx<'_>, name: &str) -> Option<crate::resolve::def_map::DefId> {

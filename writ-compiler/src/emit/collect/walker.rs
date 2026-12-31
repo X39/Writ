@@ -113,7 +113,7 @@ fn walk_expr(expr: &TypedExpr, ids: &mut FxHashSet<DefId>) {
                 walk_expr(val, ids);
             }
         }
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             for elem in elements {
                 walk_expr(elem, ids);
             }
@@ -334,7 +334,7 @@ fn walk_expr_types(
                 walk_expr_types(value, interner, seen, types);
             }
         }
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             for element in elements {
                 walk_expr_types(element, interner, seen, types);
             }

@@ -268,7 +268,7 @@ impl LanguageServer for Backend {
 
         // Priority 4: Match arm pattern (e.g., QuestStatus::Completed in match arm)
         if let Some(pattern_info) =
-            crate::queries::pattern_at_offset(typed_ast, byte_offset, trigger_file_id)
+            crate::queries::pattern_at_offset(typed_ast, interner, byte_offset, trigger_file_id)
         {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {

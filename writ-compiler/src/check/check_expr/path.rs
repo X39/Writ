@@ -90,6 +90,14 @@ pub(super) fn check_path(ctx: &mut CheckCtx, segments: &[String], span: SimpleSp
         }
     }
 
+    if let [result, variant] = &normalized_segments[..]
+        && result == "Result"
+        && matches!(variant.as_str(), "Ok" | "Err")
+    {
+        return super::ident::builtin_variant(ctx, variant, span)
+            .expect("the variants of a result are built in");
+    }
+
     // Try enum variant path like `Direction::North`
     if normalized_segments.len() == 2 {
         let enum_name = &normalized_segments[0];
@@ -132,11 +140,28 @@ pub(super) fn check_path(ctx: &mut CheckCtx, segments: &[String], span: SimpleSp
                     ctx.interner
                         .generic_instance(enum_base, namespace, name, args)
                 };
-                // Unit variant: emit the tag index as an int literal typed as the enum.
-                return TypedExpr::Literal {
-                    ty: enum_ty,
+                let fields: Vec<_> = variants[variant_idx].fields.iter().map(|f| f.1).collect();
+                if fields.is_empty() {
+                    return TypedExpr::NewEnum {
+                        ty: enum_ty,
+                        span,
+                        tag: variant_idx as u16,
+                        elements: Vec::new(),
+                    };
+                }
+                // A variant with data is a function that a call gives the data.
+                let args = ctx.interner.generic_args(enum_ty).map(<[_]>::to_vec);
+                let params = fields
+                    .into_iter()
+                    .map(|ty| match &args {
+                        Some(args) => super::super::infer::substitute(ty, args, &mut ctx.interner),
+                        None => ty,
+                    })
+                    .collect();
+                return TypedExpr::Path {
+                    ty: ctx.interner.func(params, enum_ty),
                     span,
-                    value: super::super::ir::TypedLiteral::Int(variant_idx as i64),
+                    segments: normalized_segments,
                 };
             }
         }
@@ -149,4 +174,22 @@ pub(super) fn check_path(ctx: &mut CheckCtx, segments: &[String], span: SimpleSp
         file: ctx.current_file,
     });
     TypedExpr::Error { ty: err_ty, span }
+}
+
+/// The variant that a call of this path makes, if the path names a variant with data.
+pub(super) fn called_variant(ctx: &CheckCtx, callee: &TypedExpr) -> Option<u16> {
+    let TypedExpr::Path { ty, segments, .. } = callee else {
+        return None;
+    };
+    let TyKind::Func { ret, .. } = ctx.interner.kind(*ty) else {
+        return None;
+    };
+    let TyKind::Enum(def_id) = ctx.interner.kind(*ret) else {
+        return None;
+    };
+    let variants = ctx.type_env.enum_variants.get(def_id)?;
+    let tag = variants
+        .iter()
+        .position(|one| Some(&one.name) == segments.last())?;
+    Some(tag as u16)
 }

@@ -5,7 +5,7 @@
 
 use chumsky::span::SimpleSpan;
 use writ_compiler::check::ir::{TypedAst, TypedDecl, TypedExpr, TypedStmt};
-use writ_compiler::check::ty::TyInterner;
+use writ_compiler::check::ty::{Ty, TyInterner};
 use writ_compiler::resolve::def_map::{DefId, DefMap};
 use writ_diagnostics::FileId;
 
@@ -377,22 +377,24 @@ pub struct PatternHoverInfo {
 /// a match pattern (e.g., `QuestStatus::Completed` in `match x { QuestStatus::Completed => ... }`).
 pub fn pattern_at_offset(
     ast: &TypedAst,
+    interner: &TyInterner,
     offset: usize,
     file_id: FileId,
 ) -> Option<PatternHoverInfo> {
+    let name_of = &|ty: Ty| interner.display_named(ty, &ast.def_map);
     for decl in &ast.decls {
         if decl_file_id(decl, &ast.def_map) != file_id {
             continue;
         }
         match decl {
             TypedDecl::Fn { body, .. } => {
-                if let Some(info) = find_pattern_in_expr(body, offset, &ast.def_map) {
+                if let Some(info) = find_pattern_in_expr(body, offset, name_of) {
                     return Some(info);
                 }
             }
             TypedDecl::Impl { methods, .. } => {
                 for (_, body) in methods {
-                    if let Some(info) = find_pattern_in_expr(body, offset, &ast.def_map) {
+                    if let Some(info) = find_pattern_in_expr(body, offset, name_of) {
                         return Some(info);
                     }
                 }
@@ -406,7 +408,7 @@ pub fn pattern_at_offset(
 fn find_pattern_in_expr(
     expr: &TypedExpr,
     offset: usize,
-    def_map: &DefMap,
+    name_of: &dyn Fn(Ty) -> String,
 ) -> Option<PatternHoverInfo> {
     match expr {
         TypedExpr::Match {
@@ -414,38 +416,38 @@ fn find_pattern_in_expr(
         } => {
             // Check arm patterns first
             for arm in arms {
-                if let Some(info) = find_in_pattern(&arm.pattern, offset, def_map) {
+                if let Some(info) = find_in_pattern(&arm.pattern, offset, name_of) {
                     return Some(info);
                 }
                 // Also recurse into arm body
-                if let Some(info) = find_pattern_in_expr(&arm.body, offset, def_map) {
+                if let Some(info) = find_pattern_in_expr(&arm.body, offset, name_of) {
                     return Some(info);
                 }
             }
-            find_pattern_in_expr(scrutinee, offset, def_map)
+            find_pattern_in_expr(scrutinee, offset, name_of)
         }
         TypedExpr::Block { stmts, tail, .. } => {
             for stmt in stmts {
-                if let Some(info) = find_pattern_in_stmt(stmt, offset, def_map) {
+                if let Some(info) = find_pattern_in_stmt(stmt, offset, name_of) {
                     return Some(info);
                 }
             }
             tail.as_ref()
-                .and_then(|t| find_pattern_in_expr(t, offset, def_map))
+                .and_then(|t| find_pattern_in_expr(t, offset, name_of))
         }
         TypedExpr::If {
             condition,
             then_branch,
             else_branch,
             ..
-        } => find_pattern_in_expr(condition, offset, def_map)
-            .or_else(|| find_pattern_in_expr(then_branch, offset, def_map))
+        } => find_pattern_in_expr(condition, offset, name_of)
+            .or_else(|| find_pattern_in_expr(then_branch, offset, name_of))
             .or_else(|| {
                 else_branch
                     .as_ref()
-                    .and_then(|e| find_pattern_in_expr(e, offset, def_map))
+                    .and_then(|e| find_pattern_in_expr(e, offset, name_of))
             }),
-        TypedExpr::Lambda { body, .. } => find_pattern_in_expr(body, offset, def_map),
+        TypedExpr::Lambda { body, .. } => find_pattern_in_expr(body, offset, name_of),
         _ => None,
     }
 }
@@ -453,29 +455,29 @@ fn find_pattern_in_expr(
 fn find_pattern_in_stmt(
     stmt: &TypedStmt,
     offset: usize,
-    def_map: &DefMap,
+    name_of: &dyn Fn(Ty) -> String,
 ) -> Option<PatternHoverInfo> {
     match stmt {
-        TypedStmt::Let { value, .. } => find_pattern_in_expr(value, offset, def_map),
-        TypedStmt::Expr { expr, .. } => find_pattern_in_expr(expr, offset, def_map),
-        TypedStmt::For { iterable, body, .. } => find_pattern_in_expr(iterable, offset, def_map)
+        TypedStmt::Let { value, .. } => find_pattern_in_expr(value, offset, name_of),
+        TypedStmt::Expr { expr, .. } => find_pattern_in_expr(expr, offset, name_of),
+        TypedStmt::For { iterable, body, .. } => find_pattern_in_expr(iterable, offset, name_of)
             .or_else(|| {
                 body.iter()
-                    .find_map(|s| find_pattern_in_stmt(s, offset, def_map))
+                    .find_map(|s| find_pattern_in_stmt(s, offset, name_of))
             }),
         TypedStmt::While {
             condition, body, ..
-        } => find_pattern_in_expr(condition, offset, def_map).or_else(|| {
+        } => find_pattern_in_expr(condition, offset, name_of).or_else(|| {
             body.iter()
-                .find_map(|s| find_pattern_in_stmt(s, offset, def_map))
+                .find_map(|s| find_pattern_in_stmt(s, offset, name_of))
         }),
         TypedStmt::Atomic { body, .. } => body
             .iter()
-            .find_map(|s| find_pattern_in_stmt(s, offset, def_map)),
+            .find_map(|s| find_pattern_in_stmt(s, offset, name_of)),
         TypedStmt::Return { value, .. } | TypedStmt::Break { value, .. } => value
             .as_ref()
-            .and_then(|v| find_pattern_in_expr(v, offset, def_map)),
-        TypedStmt::Transition { call, .. } => find_pattern_in_expr(call, offset, def_map),
+            .and_then(|v| find_pattern_in_expr(v, offset, name_of)),
+        TypedStmt::Transition { call, .. } => find_pattern_in_expr(call, offset, name_of),
         TypedStmt::Continue { .. } | TypedStmt::Error { .. } => None,
     }
 }
@@ -483,25 +485,25 @@ fn find_pattern_in_stmt(
 fn find_in_pattern(
     pattern: &writ_compiler::check::ir::TypedPattern,
     offset: usize,
-    def_map: &DefMap,
+    name_of: &dyn Fn(Ty) -> String,
 ) -> Option<PatternHoverInfo> {
     use writ_compiler::check::ir::TypedPattern as TP;
 
     match pattern {
         TP::EnumVariant {
-            enum_def_id,
+            ty,
             variant_name,
             span,
             bindings,
+            ..
         } => {
             if offset >= span.start && offset < span.end {
-                let entry = def_map.get_entry(*enum_def_id);
-                let text = format!("```writ\n{}::{}\n```", entry.name, variant_name);
+                let text = format!("```writ\n{}::{variant_name}\n```", name_of(*ty));
                 return Some(PatternHoverInfo { text, span: *span });
             }
             // Recurse into bindings
             for binding in bindings {
-                if let Some(info) = find_in_pattern(binding, offset, def_map) {
+                if let Some(info) = find_in_pattern(binding, offset, name_of) {
                     return Some(info);
                 }
             }
@@ -509,7 +511,7 @@ fn find_in_pattern(
         }
         TP::Or { patterns, .. } => patterns
             .iter()
-            .find_map(|p| find_in_pattern(p, offset, def_map)),
+            .find_map(|p| find_in_pattern(p, offset, name_of)),
         _ => None,
     }
 }
@@ -518,7 +520,7 @@ fn find_in_pattern(
 mod tests {
     use super::hover_text_for_expr;
     use writ_compiler::check::ir::TypedAst;
-    use writ_compiler::check::ty::TyInterner;
+    use writ_compiler::check::ty::{Ty, TyInterner};
     use writ_diagnostics::{FileId, Severity};
 
     fn build_typed_ast_full(

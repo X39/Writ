@@ -391,6 +391,8 @@ pub(crate) fn matches_impl_specialization(
     actual_contract: Option<(usize, &TypeSignature)>,
     modules: &[LoadedModule],
 ) -> bool {
+    // Inside a generic function the arguments of the contract are not known.
+    let actual_contract = actual_contract.filter(|(_, contract)| !has_type_parameter(contract));
     let mut bindings = FxHashMap::default();
     optional_pattern_matches(
         pattern_target,
@@ -407,6 +409,18 @@ pub(crate) fn matches_impl_specialization(
         modules,
         &mut bindings,
     )
+}
+
+fn has_type_parameter(signature: &TypeSignature) -> bool {
+    match signature {
+        TypeSignature::GenericParam(_) => true,
+        TypeSignature::Generic { args, .. } => args.iter().any(has_type_parameter),
+        TypeSignature::Array(element) => has_type_parameter(element),
+        TypeSignature::Function { params, ret } => {
+            params.iter().any(has_type_parameter) || has_type_parameter(ret)
+        }
+        _ => false,
+    }
 }
 
 /// Match a method definition against a MethodRef, carrying the impl target's

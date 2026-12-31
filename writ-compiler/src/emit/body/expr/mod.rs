@@ -16,7 +16,7 @@ use binary::emit_binary;
 use builtins::try_emit_builtin_method;
 use construction::{emit_array_lit, emit_new, emit_range};
 use control::{emit_defer, emit_if, emit_spawn};
-use literal::emit_literal;
+pub(super) use literal::emit_literal;
 use string::{emit_str_build, try_collect_str_build_parts};
 
 use writ_module::instruction::Instruction;
@@ -697,6 +697,9 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             ..
         } => emit_new(emitter, *ty, *target_def_id, fields),
         TypedExpr::ArrayLit { ty, elements, .. } => emit_array_lit(emitter, *ty, elements),
+        TypedExpr::NewEnum {
+            ty, tag, elements, ..
+        } => construction::emit_new_enum(emitter, *ty, *tag, elements),
         TypedExpr::Range {
             ty,
             start,

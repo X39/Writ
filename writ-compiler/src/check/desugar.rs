@@ -3,17 +3,15 @@
 //! These operators are desugared during type checking so that the output
 //! TypedAst contains only Match expressions, not raw UnaryPostfix or Try nodes.
 //!
-//! Since Option and Result are prelude types without user-defined DefIds,
-//! the desugared Match arms use Wildcard patterns with the variant name
-//! stored as metadata. The codegen layer recognizes these patterns by
-//! the match structure (two arms on Option/Result types).
+//! The arms are the same patterns that a script can write. Only the unwrapping of an
+//! `Option` keeps a form of its own, which the emitter knows.
 
 use chumsky::span::SimpleSpan;
 
 use super::check_expr::{CheckCtx, check_expr};
 use super::error::TypeError;
 use super::ir::{TypedArm, TypedExpr, TypedPattern};
-use super::ty::TyKind;
+use super::ty::{Ty, TyKind};
 use crate::ast::expr::AstExpr;
 
 /// Desugar `expr?` (null propagation) on Option<T>.
@@ -130,7 +128,7 @@ pub fn desugar_try(ctx: &mut CheckCtx, inner_expr: &AstExpr, span: SimpleSpan) -
                         if !ctx.is_error(err_ty) && !ctx.is_error(ret_err_ty) {
                             let _ = ctx.unify.unify(err_ty, ret_err_ty, &mut ctx.interner);
                         }
-                        build_try_match(ctx, typed_inner, ok_ty, ret_ty, span)
+                        build_try_match(ctx, typed_inner, ok_ty, err_ty, ret_ty, span)
                     }
                     _ => {
                         let err = ctx.emit_error(TypeError::TryOnNonResult {
@@ -168,132 +166,150 @@ pub fn desugar_try(ctx: &mut CheckCtx, inner_expr: &AstExpr, span: SimpleSpan) -
 // Match builders
 // ============================================================================
 
-fn build_option_question_match(
-    ctx: &mut CheckCtx,
-    scrutinee: TypedExpr,
-    value_ty: super::ty::Ty,
-    ret_ty: super::ty::Ty,
+/// The pattern `Some(name)`, `Ok(name)` or `Err(name)`.
+fn holds(
+    ty: Ty,
+    variant_name: &str,
+    tag: u16,
+    name: &str,
+    held: Ty,
     span: SimpleSpan,
-) -> TypedExpr {
-    // Arm 1: Some(val) => val (represented as Variable binding)
-    let some_arm = TypedArm {
-        pattern: TypedPattern::Variable {
-            name: "__some_val".to_string(),
-            ty: value_ty,
+) -> TypedPattern {
+    TypedPattern::EnumVariant {
+        ty,
+        variant_name: variant_name.to_string(),
+        tag,
+        bindings: vec![TypedPattern::Variable {
+            name: name.to_string(),
+            ty: held,
             span,
-        },
-        body: TypedExpr::Var {
-            ty: value_ty,
-            span,
-            name: "__some_val".to_string(),
-        },
+        }],
         span,
-    };
-
-    // Arm 2: None => return None (wildcard/fallback)
-    let none_arm = TypedArm {
-        pattern: TypedPattern::Wildcard { span },
-        body: TypedExpr::Return {
-            ty: ctx.interner.void(),
-            span,
-            value: Some(Box::new(TypedExpr::Path {
-                ty: ret_ty,
-                span,
-                segments: vec!["None".to_string()],
-            })),
-        },
-        span,
-    };
-
-    TypedExpr::Match {
-        ty: value_ty,
-        span,
-        scrutinee: Box::new(scrutinee),
-        arms: vec![some_arm, none_arm],
     }
 }
 
-fn build_unwrap_match(
-    _ctx: &mut CheckCtx,
+/// A match with the value as the first way and leaving as the second.
+fn value_or_leave(
     scrutinee: TypedExpr,
-    value_ty: super::ty::Ty,
+    pattern: TypedPattern,
+    value: TypedExpr,
+    otherwise: TypedPattern,
+    leave: TypedExpr,
     span: SimpleSpan,
 ) -> TypedExpr {
-    // Arm 1: Some/Ok(val) => val
-    let success_arm = TypedArm {
-        pattern: TypedPattern::Variable {
-            name: "__unwrap_val".to_string(),
-            ty: value_ty,
-            span,
-        },
-        body: TypedExpr::Var {
-            ty: value_ty,
-            span,
-            name: "__unwrap_val".to_string(),
-        },
-        span,
-    };
-
-    // Arm 2: None/Err => crash (runtime panic, not a compilation error)
-    let crash_arm = TypedArm {
-        pattern: TypedPattern::Wildcard { span },
-        body: TypedExpr::Crash {
-            ty: value_ty, // crash produces expected type for type continuity
-            span,
-            message: "unwrap failed: value is None/Err".into(),
-        },
-        span,
-    };
-
     TypedExpr::Match {
-        ty: value_ty,
+        ty: value.ty(),
         span,
         scrutinee: Box::new(scrutinee),
-        arms: vec![success_arm, crash_arm],
+        arms: vec![
+            TypedArm {
+                pattern,
+                body: value,
+                span,
+            },
+            TypedArm {
+                pattern: otherwise,
+                body: leave,
+                span,
+            },
+        ],
     }
+}
+
+fn var(ty: Ty, name: &str, span: SimpleSpan) -> TypedExpr {
+    TypedExpr::Var {
+        ty,
+        span,
+        name: name.to_string(),
+    }
+}
+
+fn build_option_question_match(
+    ctx: &mut CheckCtx,
+    scrutinee: TypedExpr,
+    value_ty: Ty,
+    ret_ty: Ty,
+    span: SimpleSpan,
+) -> TypedExpr {
+    let name = "__some_val";
+    let some = holds(scrutinee.ty(), "Some", 1, name, value_ty, span);
+    let leave = TypedExpr::Return {
+        ty: ctx.interner.void(),
+        span,
+        value: Some(Box::new(TypedExpr::Path {
+            ty: ret_ty,
+            span,
+            segments: vec!["None".to_string()],
+        })),
+    };
+    let value = var(value_ty, name, span);
+    value_or_leave(
+        scrutinee,
+        some,
+        value,
+        TypedPattern::Wildcard { span },
+        leave,
+        span,
+    )
+}
+
+fn build_unwrap_match(
+    ctx: &mut CheckCtx,
+    scrutinee: TypedExpr,
+    value_ty: Ty,
+    span: SimpleSpan,
+) -> TypedExpr {
+    let name = "__unwrap_val";
+    let is_result = matches!(ctx.interner.kind(scrutinee.ty()), TyKind::Result(..));
+    let pattern = if is_result {
+        holds(scrutinee.ty(), "Ok", 0, name, value_ty, span)
+    } else {
+        // The emitter knows this form of an `Option`.
+        TypedPattern::Variable {
+            name: name.to_string(),
+            ty: value_ty,
+            span,
+        }
+    };
+    let leave = TypedExpr::Crash {
+        ty: value_ty, // crash produces expected type for type continuity
+        span,
+        message: "unwrap failed: value is None/Err".into(),
+    };
+    let value = var(value_ty, name, span);
+    value_or_leave(
+        scrutinee,
+        pattern,
+        value,
+        TypedPattern::Wildcard { span },
+        leave,
+        span,
+    )
 }
 
 fn build_try_match(
     ctx: &mut CheckCtx,
     scrutinee: TypedExpr,
-    ok_ty: super::ty::Ty,
-    ret_ty: super::ty::Ty,
+    ok_ty: Ty,
+    err_ty: Ty,
+    ret_ty: Ty,
     span: SimpleSpan,
 ) -> TypedExpr {
-    // Arm 1: Ok(val) => val
-    let ok_arm = TypedArm {
-        pattern: TypedPattern::Variable {
-            name: "__ok_val".to_string(),
-            ty: ok_ty,
-            span,
-        },
-        body: TypedExpr::Var {
-            ty: ok_ty,
-            span,
-            name: "__ok_val".to_string(),
-        },
+    let ty = scrutinee.ty();
+    let ok = holds(ty, "Ok", 0, "__ok_val", ok_ty, span);
+    let err = holds(ty, "Err", 1, "__err_val", err_ty, span);
+    let leave = TypedExpr::Return {
+        ty: ctx.interner.void(),
         span,
+        value: Some(Box::new(TypedExpr::Call {
+            ty: ret_ty,
+            span,
+            callee: Box::new(var(ret_ty, "Err", span)),
+            args: vec![var(err_ty, "__err_val", span)],
+            callee_def_id: None,
+            callee_has_receiver: None,
+        })),
     };
-
-    // Arm 2: Err(e) => return Err(e)
-    let err_arm = TypedArm {
-        pattern: TypedPattern::Wildcard { span },
-        body: TypedExpr::Return {
-            ty: ctx.interner.void(),
-            span,
-            value: Some(Box::new(TypedExpr::Path {
-                ty: ret_ty,
-                span,
-                segments: vec!["Err".to_string()],
-            })),
-        },
-        span,
-    };
-
-    TypedExpr::Match {
-        ty: ok_ty,
-        span,
-        scrutinee: Box::new(scrutinee),
-        arms: vec![ok_arm, err_arm],
-    }
+    let value = var(ok_ty, "__ok_val", span);
+    value_or_leave(scrutinee, ok, value, err, leave, span)
 }

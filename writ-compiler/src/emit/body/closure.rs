@@ -228,7 +228,7 @@ fn scan_expr_for_lambdas(
                 scan_expr_for_lambdas(v, interner, builder, counter, infos);
             }
         }
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             for e in elements {
                 scan_expr_for_lambdas(e, interner, builder, counter, infos);
             }

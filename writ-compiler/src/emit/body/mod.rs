@@ -314,7 +314,7 @@ fn expr_has_error(expr: &TypedExpr) -> bool {
                 }
             }
         }
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             for e in elements {
                 if expr_has_error(e) {
                     return true;
@@ -920,7 +920,7 @@ fn collect_lambda_exprs_from_expr<'a>(expr: &'a TypedExpr, out: &mut Vec<&'a Typ
                 collect_lambda_exprs_from_expr(v, out);
             }
         }
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             for e in elements {
                 collect_lambda_exprs_from_expr(e, out);
             }

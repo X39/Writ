@@ -2,17 +2,25 @@
     .extern "writ-runtime" "1.0.0"
     .method "check" (val: writ::Option<bool>) -> int static {
         .locals {
-            r0: writ::Option<bool> "val" [0, 56)
+            r0: writ::Option<bool> "val" [0, 90)
         }
         .reg r0 writ::Option<bool>
         .reg r1 int
-        .reg r2 int
+        .reg r2 bool
         .reg r3 int
-        LOAD_INT r2, 0  ; line:3 col:27
-        MOV r1, r2
-        BR 34
-        LOAD_INT r3, 1  ; line:4 col:30
+        .reg r4 bool
+        .reg r5 bool
+        .reg r6 int
+        IS_NONE r2, r0  ; line:2 col:5
+        BR_FALSE r2, 34
+        LOAD_INT r3, 0  ; line:3 col:27
         MOV r1, r3
+        BR 54
+        IS_NONE r4, r0
+        BR_TRUE r4, 40
+        UNWRAP r5, r0
+        LOAD_INT r6, 1  ; line:4 col:30
+        MOV r1, r6
         BR 8
         RET r1
     }

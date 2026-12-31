@@ -7,7 +7,7 @@ use crate::check::ty::{Ty, TyKind};
 
 use super::super::BodyEmitter;
 use super::super::call::pack_args_consecutive;
-use super::eq::{emit_struct_eq, emit_struct_neq};
+use super::eq::{emit_same_variant, emit_struct_eq, emit_struct_neq};
 
 /// Emit equality for an operand whose concrete type is only known at runtime.
 ///
@@ -188,6 +188,7 @@ pub(super) fn emit_binary(
             let operand_ty = emitter.interner.resolve_infer(operand_ty);
             match emitter.interner.kind(operand_ty).clone() {
                 TyKind::Struct(def_id) => emit_struct_eq(emitter, r_a, r_b, def_id),
+                TyKind::Enum(_) => emit_same_variant(emitter, r_a, r_b),
                 TyKind::GenericParam(_) => emit_generic_eq(emitter, r_a, r_b),
                 TyKind::Float => {
                     let r_dst = emitter.alloc_reg(bool_ty);
@@ -218,8 +219,12 @@ pub(super) fn emit_binary(
             let operand_ty = emitter.interner.resolve_infer(operand_ty);
             match emitter.interner.kind(operand_ty).clone() {
                 TyKind::Struct(def_id) => emit_struct_neq(emitter, r_a, r_b, def_id),
-                TyKind::GenericParam(_) => {
-                    let r_cmp = emit_generic_eq(emitter, r_a, r_b);
+                kind @ (TyKind::GenericParam(_) | TyKind::Enum(_)) => {
+                    let r_cmp = if matches!(kind, TyKind::Enum(_)) {
+                        emit_same_variant(emitter, r_a, r_b)
+                    } else {
+                        emit_generic_eq(emitter, r_a, r_b)
+                    };
                     let r_dst = emitter.alloc_reg(bool_ty);
                     emitter.emit(Instruction::Not {
                         r_dst,

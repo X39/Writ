@@ -228,7 +228,7 @@ fn collect_tokens_in_expr(
                 collect_tokens_in_expr(v, interner, source, tokens);
             }
         }
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             for elem in elements {
                 collect_tokens_in_expr(elem, interner, source, tokens);
             }

@@ -5,7 +5,7 @@ use chumsky::span::SimpleSpan;
 use super::super::env::Mutability;
 use super::super::error::TypeError;
 use super::super::ir::{TypedArm, TypedExpr, TypedLiteral, TypedPattern};
-use super::super::ty::TyKind;
+use super::super::ty::{Ty, TyKind};
 use super::{Blocks, CheckCtx, check_block, check_expr};
 use crate::ast::expr::{AstExpr, AstMatchArm, AstPattern, RangeKind};
 
@@ -89,20 +89,21 @@ pub(super) fn check_match(
 pub(super) fn check_pattern(
     ctx: &mut CheckCtx,
     pattern: &AstPattern,
-    scrutinee_ty: super::super::ty::Ty,
+    scrutinee_ty: Ty,
 ) -> TypedPattern {
+    let scrutinee_ty = ctx.unify.resolve_ty_deep(scrutinee_ty, &mut ctx.interner);
     match pattern {
         AstPattern::Wildcard { span } => TypedPattern::Wildcard { span: *span },
         AstPattern::Variable { name, span } => {
-            // Handle unqualified None/Some when scrutinee is Option<T>.
-            // These are sub-prelude builtin variant names, not user variable bindings.
-            if matches!(name.as_str(), "None" | "Some")
-                && let TyKind::Option(_) = ctx.interner.kind(scrutinee_ty)
-            {
-                // None/Some in pattern position on an Option: treat as wildcard
-                // (no user variable is bound). Semantic correctness for IL emission
-                // is handled by the desugar layer; this just suppresses false errors.
-                return TypedPattern::Wildcard { span: *span };
+            // `None` needs no name of its type. It is no variable.
+            if name == "None" && matches!(ctx.interner.kind(scrutinee_ty), TyKind::Option(_)) {
+                return check_variant_pattern(
+                    ctx,
+                    std::slice::from_ref(name),
+                    &[],
+                    scrutinee_ty,
+                    *span,
+                );
             }
             // Bind the variable to the scrutinee type
             ctx.local_env
@@ -136,95 +137,39 @@ pub(super) fn check_pattern(
             // Extract literal value from the typed expression
             match typed_lit {
                 TypedExpr::Literal { value, .. } => TypedPattern::Literal { value, span: *span },
+                // `null` is another word for `None`.
+                TypedExpr::Var { name, .. } if name == "None" => TypedPattern::EnumVariant {
+                    ty: scrutinee_ty,
+                    variant_name: name,
+                    tag: 0,
+                    bindings: Vec::new(),
+                    span: *span,
+                },
                 _ => TypedPattern::Wildcard { span: *span },
             }
         }
         AstPattern::EnumDestructure { path, fields, span } => {
-            // Resolve the enum variant from the path
-            // e.g., path = ["Option", "Some"] or ["Some"]
-            let variant_name = path.last().map(|s| s.as_str()).unwrap_or("");
-
-            // Handle Option<T> pattern arms without Option:: prefix.
-            // Single-segment path "None" or "Some" when scrutinee is TyKind::Option.
-            if let TyKind::Option(inner_ty) = ctx.interner.kind(scrutinee_ty).clone() {
-                match variant_name {
-                    "None" => {
-                        // None has no sub-bindings.
-                        return TypedPattern::Wildcard { span: *span };
-                    }
-                    "Some" => {
-                        // Some(v) -- bind the inner value pattern to inner_ty.
-                        if let Some(field_pat) = fields.first() {
-                            // Bind field pattern against the inner type.
-                            check_pattern(ctx, field_pat, inner_ty);
-                        }
-                        // Return a Variable pattern bound to the whole scrutinee (Option<T>).
-                        // The emitter treats this as a catch-all arm. Semantic correctness
-                        // for IL is handled by the desugar layer for ?/! operators;
-                        // explicit match arms on Option compile but emit as wildcards.
-                        return TypedPattern::Wildcard { span: *span };
-                    }
-                    _ => {}
-                }
-            }
-
-            // Try to find the enum def_id and variant fields
-            let mut enum_def_id = None;
-            let mut variant_fields = Vec::new();
-            let enum_args = ctx
-                .interner
-                .generic_args(scrutinee_ty)
-                .map(|args| args.to_vec());
-
-            // Check if scrutinee is an enum type
-            if let TyKind::Enum(def_id) = ctx.interner.kind(scrutinee_ty).clone()
-                && let Some(variants) = ctx.type_env.enum_variants.get(&def_id)
-            {
-                for v in variants {
-                    if v.name == variant_name {
-                        enum_def_id = Some(def_id);
-                        variant_fields = v.fields.clone();
-                        if let Some(args) = &enum_args {
-                            for (_, field_ty) in &mut variant_fields {
-                                *field_ty = super::super::infer::substitute(
-                                    *field_ty,
-                                    args,
-                                    &mut ctx.interner,
-                                );
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-
-            // Bind pattern variables to the variant's field types
-            let mut typed_bindings = Vec::new();
-            for (i, field_pat) in fields.iter().enumerate() {
-                let field_ty = variant_fields
-                    .get(i)
-                    .map(|(_, ty)| *ty)
-                    .unwrap_or_else(|| ctx.interner.error());
-                typed_bindings.push(check_pattern(ctx, field_pat, field_ty));
-            }
-
-            if let Some(eid) = enum_def_id {
-                TypedPattern::EnumVariant {
-                    enum_def_id: eid,
-                    variant_name: variant_name.to_string(),
-                    bindings: typed_bindings,
-                    span: *span,
-                }
-            } else {
-                // Could not resolve enum variant, produce wildcard with bindings still defined
-                TypedPattern::Wildcard { span: *span }
-            }
+            check_variant_pattern(ctx, path, fields, scrutinee_ty, *span)
         }
         AstPattern::Or { patterns, span } => {
             let typed_pats: Vec<TypedPattern> = patterns
                 .iter()
                 .map(|p| check_pattern(ctx, p, scrutinee_ty))
                 .collect();
+            // The body can use a name only if every pattern binds it.
+            let names: Vec<_> = typed_pats.iter().map(TypedPattern::names).collect();
+            let missing = names.iter().flatten().find(|(name, _)| {
+                let binds = |one: &Vec<(&str, Ty)>| one.iter().any(|(other, _)| other == name);
+                !names.iter().all(binds)
+            });
+            if let Some((name, _)) = missing {
+                let name = name.to_string();
+                ctx.emit_error(TypeError::UndefinedVariable {
+                    name,
+                    span: *span,
+                    file: ctx.current_file,
+                });
+            }
             TypedPattern::Or {
                 patterns: typed_pats,
                 span: *span,
@@ -254,5 +199,71 @@ pub(super) fn check_pattern(
                 span: *span,
             }
         }
+    }
+}
+
+/// Check a pattern such as `Way::Left` or `Option::Some(way)`. The name of the type can
+/// be left out.
+fn check_variant_pattern(
+    ctx: &mut CheckCtx,
+    path: &[String],
+    fields: &[AstPattern],
+    scrutinee_ty: Ty,
+    span: SimpleSpan,
+) -> TypedPattern {
+    let name = path.last().map_or("", String::as_str);
+    let variants = super::super::pattern::variants_of(ctx, scrutinee_ty);
+    let type_name = match ctx.interner.kind(scrutinee_ty) {
+        TyKind::Enum(def_id) => ctx.def_map.get_entry(*def_id).name.as_str(),
+        TyKind::Option(_) => "Option",
+        TyKind::Result(..) => "Result",
+        _ => "",
+    };
+    let names_type = match path {
+        [.., written, _] => written.trim_start_matches("::") == type_name,
+        _ => true,
+    };
+    let found = variants
+        .iter()
+        .flatten()
+        .position(|(variant, _)| names_type && variant == name);
+    let Some(tag) = found else {
+        if !ctx.is_error(scrutinee_ty) {
+            ctx.emit_error(TypeError::UndefinedVariable {
+                name: path.join("::"),
+                span,
+                file: ctx.current_file,
+            });
+        }
+        // The names are still defined, so that their uses are no more errors.
+        let error = ctx.interner.error();
+        for field in fields {
+            check_pattern(ctx, field, error);
+        }
+        return TypedPattern::Wildcard { span };
+    };
+
+    let types = variants.unwrap_or_default().swap_remove(tag).1;
+    if types.len() != fields.len() {
+        ctx.emit_error(TypeError::ArityMismatch {
+            fn_name: path.join("::"),
+            expected: types.len(),
+            found: fields.len(),
+            call_span: span,
+            def_span: span,
+            file: ctx.current_file,
+        });
+    }
+    let error = ctx.interner.error();
+    let types = types.into_iter().chain(std::iter::repeat(error));
+    let bindings = fields.iter().zip(types);
+    TypedPattern::EnumVariant {
+        ty: scrutinee_ty,
+        variant_name: name.to_string(),
+        tag: tag as u16,
+        bindings: bindings
+            .map(|(field, ty)| check_pattern(ctx, field, ty))
+            .collect(),
+        span,
     }
 }

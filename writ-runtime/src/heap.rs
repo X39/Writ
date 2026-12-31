@@ -29,6 +29,7 @@ pub enum HeapObject {
         target: Option<Value>,
     },
     Enum {
+        /// The type key: the module in the upper 16 bits, its type below.
         type_idx: u32,
         tag: u16,
         fields: Vec<Value>,

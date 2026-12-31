@@ -121,15 +121,11 @@ pub(super) fn exec_switch(
     offsets: &[i32],
 ) -> ExecutionResult {
     let frame = ctx.task.call_stack.last_mut().unwrap();
-    let tag = helpers::extract_int(&frame.registers[r_tag as usize]) as usize;
-    if tag >= offsets.len() {
-        return ExecutionResult::Crash(format!(
-            "switch tag {} out of range (0..{})",
-            tag,
-            offsets.len()
-        ));
+    let tag = usize::try_from(helpers::extract_int(&frame.registers[r_tag as usize]));
+    // Any other tag goes on with the next instruction.
+    if let Some(offset) = tag.ok().and_then(|tag| offsets.get(tag)) {
+        frame.pc = *offset as usize;
     }
-    frame.pc = offsets[tag] as usize;
     ExecutionResult::Continue
 }
 

@@ -773,9 +773,13 @@ pub(super) fn exec_array_slice(
 
 // ── Option ─────────────────────────────────────────────────────
 
+/// The type keys of the first two types of the built-in module.
+const OPTION: u32 = 0;
+const RESULT: u32 = 1;
+
 pub(super) fn exec_wrap_some(ctx: &mut ExecContext<'_>, r_dst: u16, r_val: u16) -> ExecutionResult {
     let val = ctx.task.call_stack.last().unwrap().registers[r_val as usize];
-    let href = ctx.heap.alloc_enum(0, 1, vec![val]); // tag 1 = Some
+    let href = ctx.heap.alloc_enum(OPTION, 1, vec![val]); // tag 1 = Some
     let frame = ctx.task.call_stack.last_mut().unwrap();
     frame.registers[r_dst as usize] = Value::Ref(href);
     ExecutionResult::Continue
@@ -827,7 +831,7 @@ pub(super) fn exec_is_none(ctx: &mut ExecContext<'_>, r_dst: u16, r_opt: u16) ->
 
 pub(super) fn exec_wrap_ok(ctx: &mut ExecContext<'_>, r_dst: u16, r_val: u16) -> ExecutionResult {
     let val = ctx.task.call_stack.last().unwrap().registers[r_val as usize];
-    let href = ctx.heap.alloc_enum(0, 0, vec![val]); // tag 0 = Ok
+    let href = ctx.heap.alloc_enum(RESULT, 0, vec![val]); // tag 0 = Ok
     let frame = ctx.task.call_stack.last_mut().unwrap();
     frame.registers[r_dst as usize] = Value::Ref(href);
     ExecutionResult::Continue
@@ -835,7 +839,7 @@ pub(super) fn exec_wrap_ok(ctx: &mut ExecContext<'_>, r_dst: u16, r_val: u16) ->
 
 pub(super) fn exec_wrap_err(ctx: &mut ExecContext<'_>, r_dst: u16, r_err: u16) -> ExecutionResult {
     let val = ctx.task.call_stack.last().unwrap().registers[r_err as usize];
-    let href = ctx.heap.alloc_enum(0, 1, vec![val]); // tag 1 = Err
+    let href = ctx.heap.alloc_enum(RESULT, 1, vec![val]); // tag 1 = Err
     let frame = ctx.task.call_stack.last_mut().unwrap();
     frame.registers[r_dst as usize] = Value::Ref(href);
     ExecutionResult::Continue
@@ -926,7 +930,10 @@ pub(super) fn exec_new_enum(
             fields.push(frame.registers[r_base as usize + i]);
         }
     }
-    let href = ctx.heap.alloc_enum(type_idx, tag, fields);
+    // Like other objects, the value knows its type in a way that every module understands.
+    let token = writ_module::MetadataToken(type_idx);
+    let type_key = crate::type_specs::resolve_type_key(ctx.current_module_idx, token, ctx.modules);
+    let href = ctx.heap.alloc_enum(type_key, tag, fields);
     let frame = ctx.task.call_stack.last_mut().unwrap();
     frame.registers[r_dst as usize] = Value::Ref(href);
     ExecutionResult::Continue

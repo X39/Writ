@@ -8,7 +8,11 @@ use crate::check::ty::Ty;
 use super::super::BodyEmitter;
 
 /// Emit code for a literal value. Returns the destination register.
-pub(super) fn emit_literal(emitter: &mut BodyEmitter<'_>, ty: Ty, value: &TypedLiteral) -> u16 {
+pub(in crate::emit::body) fn emit_literal(
+    emitter: &mut BodyEmitter<'_>,
+    ty: Ty,
+    value: &TypedLiteral,
+) -> u16 {
     match value {
         TypedLiteral::Int(v) => {
             let r_dst = emitter.alloc_reg(ty);

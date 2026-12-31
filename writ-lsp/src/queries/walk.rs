@@ -176,7 +176,7 @@ fn find_in_expr_children(expr: &TypedExpr, offset: usize) -> Option<&TypedExpr> 
             find_in_expr(target, offset).or_else(|| find_in_expr(value, offset))
         }
         TypedExpr::New { fields, .. } => fields.iter().find_map(|(_, v)| find_in_expr(v, offset)),
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             elements.iter().find_map(|e| find_in_expr(e, offset))
         }
         TypedExpr::Range { start, end, .. } => start

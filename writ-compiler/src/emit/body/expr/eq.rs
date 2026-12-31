@@ -147,6 +147,18 @@ pub(super) fn emit_struct_neq(
     r_result.unwrap()
 }
 
+/// Whether two values of an enum are the same variant. It does not look at their data.
+pub(super) fn emit_same_variant(emitter: &mut BodyEmitter<'_>, r_a: u16, r_b: u16) -> u16 {
+    let [r_a, r_b] = [r_a, r_b].map(|r_enum| {
+        let r_dst = emitter.alloc_reg(Ty(0)); // Int
+        emitter.emit(Instruction::GetTag { r_dst, r_enum });
+        r_dst
+    });
+    let r_dst = emitter.alloc_reg(Ty(2)); // Bool
+    emitter.emit(Instruction::CmpEqI { r_dst, r_a, r_b });
+    r_dst
+}
+
 /// Compare two field values for equality based on their type.
 ///
 /// Returns a register containing bool (true = equal).
@@ -164,6 +176,7 @@ fn emit_field_eq(emitter: &mut BodyEmitter<'_>, r_a: u16, r_b: u16, field_ty: Ty
             // Nested value-type struct: recurse for field-by-field equality.
             emit_struct_eq(emitter, r_a, r_b, nested_def_id)
         }
+        TyKind::Enum(_) => emit_same_variant(emitter, r_a, r_b),
         TyKind::Float => {
             let r = emitter.alloc_reg(bool_ty);
             emitter.emit(Instruction::CmpEqF { r_dst: r, r_a, r_b });

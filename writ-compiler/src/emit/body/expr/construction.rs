@@ -69,6 +69,39 @@ pub(super) fn emit_range(
     r_range
 }
 
+/// Emit a value of an enum.
+pub(super) fn emit_new_enum(
+    emitter: &mut BodyEmitter<'_>,
+    ty: Ty,
+    tag: u16,
+    elements: &[TypedExpr],
+) -> u16 {
+    let regs: Vec<u16> = elements.iter().map(|one| emit_expr(emitter, one)).collect();
+    let r_base = if regs.is_empty() {
+        0
+    } else {
+        pack_args_consecutive(emitter, &regs)
+    };
+    let ty = emitter.interner.resolve_infer(ty);
+    let r_dst = emitter.alloc_reg(ty);
+    let type_idx = emitter
+        .builder
+        .type_spec_token_for_encoded_ty(ty, emitter.interner)
+        .or_else(|| {
+            let def_id = super::extract_type_def_id(emitter, ty)?;
+            emitter.builder.token_for_def(def_id)
+        })
+        .expect("a checked enum has a metadata token");
+    emitter.emit(Instruction::NewEnum {
+        r_dst,
+        type_idx: type_idx.0,
+        tag,
+        field_count: regs.len() as u16,
+        r_base,
+    });
+    r_dst
+}
+
 /// Emit an array literal. Non-empty arrays use ARRAY_INIT; empty arrays use NEW_ARRAY.
 pub(super) fn emit_array_lit(emitter: &mut BodyEmitter<'_>, ty: Ty, elements: &[TypedExpr]) -> u16 {
     let r_dst = emitter.alloc_reg(ty);

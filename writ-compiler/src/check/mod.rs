@@ -88,6 +88,7 @@ pub fn typecheck(
         current_file: file_id,
         self_type: None,
         current_generics: FxHashMap::default(),
+        current_bounds: Vec::new(),
         current_namespace: String::new(),
         in_dialogue: false,
     };

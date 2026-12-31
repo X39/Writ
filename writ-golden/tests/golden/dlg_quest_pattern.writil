@@ -85,9 +85,9 @@
     }
     .method "merchant_quest" (merchant: Entity) -> void static dialogue {
         .locals {
-            r0: Entity "merchant" [0, 150)
-            r1: QuestState "state" [12, 150)
-            r2: bool "available" [24, 150)
+            r0: Entity "merchant" [0, 152)
+            r1: QuestState "state" [14, 152)
+            r2: bool "available" [26, 152)
         }
         .reg r0 Entity
         .reg r1 QuestState
@@ -105,7 +105,7 @@
         .reg r13 string
         .reg r14 Entity
         .reg r15 string
-        LOAD_INT r1, 0  ; line:43 col:7
+        NEW_ENUM r1, 33554433, 0, 0, r0  ; line:43 col:7
         CALL r2, 117440515, r1, 1  ; line:44 col:7
         BR_FALSE r2, 86  ; line:45 col:10
         LOAD_STRING r5, 2687  ; line:46 col:9

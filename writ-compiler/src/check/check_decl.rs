@@ -2,7 +2,7 @@
 
 use crate::ast::Ast;
 use crate::ast::decl::{
-    AstConstDecl, AstDecl, AstFnDecl, AstFnParam, AstGlobalDecl, AstImplMember,
+    AstConstDecl, AstDecl, AstFnDecl, AstFnParam, AstGenericParam, AstGlobalDecl, AstImplMember,
 };
 use crate::resolve::def_map::DefId;
 use crate::resolve::impls::find_impl_block;
@@ -13,6 +13,7 @@ use super::check_expr::{
 };
 use super::env::Mutability;
 use super::ir::{TypedDecl, TypedExpr};
+use super::ty::Ty;
 use writ_diagnostics::code;
 use writ_diagnostics::{Diagnostic, FileId};
 
@@ -71,6 +72,7 @@ fn check_fn_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> 
     ctx.current_file = file_id;
     ctx.current_namespace = entry.namespace.clone();
     ctx.current_generics = super::env_build::build_generic_map(&entry.generics);
+    ctx.current_bounds = contracts_of_params(ctx, &fn_decl.generics);
 
     ctx.local_env.push_scope();
 
@@ -100,6 +102,7 @@ fn check_fn_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> 
     ctx.current_file = old_file;
     ctx.current_namespace = old_namespace;
     ctx.current_generics = old_generics;
+    ctx.current_bounds = Vec::new();
 
     // Collect param name spans for LSP hover support
     let param_name_spans: Vec<chumsky::span::SimpleSpan> = fn_decl
@@ -118,6 +121,25 @@ fn check_fn_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> 
         body,
         param_name_spans,
     }
+}
+
+/// The contracts after the type parameters of a declaration, which is in scope already.
+fn contracts_of_params(ctx: &mut CheckCtx, generics: &[AstGenericParam]) -> Vec<(u32, Ty)> {
+    let mut contracts = Vec::new();
+    for generic in generics {
+        let ordinal = ctx.current_generics[&generic.name];
+        for bound in &generic.bounds {
+            let contract = super::env::resolve_ast_type_with_file(
+                bound,
+                ctx.def_map,
+                &mut ctx.interner,
+                &ctx.current_generics,
+                ctx.current_file,
+            );
+            contracts.push((ordinal, contract));
+        }
+    }
+    contracts
 }
 
 fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> TypedDecl {
@@ -165,6 +187,9 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
                 ctx.current_generics
                     .insert(generic.name.clone(), first_method_ordinal + index as u32);
             }
+            ctx.current_bounds = contracts_of_params(ctx, &impl_decl.generics);
+            let own = contracts_of_params(ctx, &fn_decl.generics);
+            ctx.current_bounds.extend(own);
 
             let sig =
                 super::env_build::build_method_sig(fn_decl, entry, ctx.def_map, &mut ctx.interner);
@@ -201,6 +226,7 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
             ctx.self_type = old_self;
             ctx.current_namespace = old_namespace;
             ctx.current_generics = old_generics;
+            ctx.current_bounds = Vec::new();
 
             // Use the impl_def_id as a placeholder for the method DefId
             methods.push((def_id, body));

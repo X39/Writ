@@ -179,7 +179,7 @@ fn collect_var_refs(
                 collect_var_refs(v, seen, captures, param_set, local_env);
             }
         }
-        TypedExpr::ArrayLit { elements, .. } => {
+        TypedExpr::ArrayLit { elements, .. } | TypedExpr::NewEnum { elements, .. } => {
             for e in elements {
                 collect_var_refs(e, seen, captures, param_set, local_env);
             }
