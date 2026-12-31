@@ -301,8 +301,9 @@ Lifecycle hooks lower to registered callback functions with implicit `mut self`:
 | `on serialize { ... }`             | `fn __on_serialize(mut self: Guard)`             | Called before serialization snapshot        |
 | `on deserialize { ... }`           | `fn __on_deserialize(mut self: Guard)`           | Called after deserialization restore        |
 
-The runtime stores these as method indices in the TypeDef metadata. `INIT_ENTITY` invokes `__on_create`.
-`DESTROY_ENTITY` invokes `__on_destroy`. The host fires `on_interact` through the runtime-host interface.
+Each hook is a MethodDef that the TypeDef owns. The hook kind in `MethodDef.flags` (IL spec §2.16.5) marks it as a hook
+and says which one. Its parameters are those of the table; its name has no meaning. `INIT_ENTITY` invokes `__on_create`.
+`DESTROY_ENTITY` invokes `__on_destroy`. The host fires `__on_interact` through the runtime-host interface.
 
 ### 1.15.7.4 Component Access Lowering
 

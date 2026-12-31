@@ -101,7 +101,7 @@ how to handle log messages (display to user, write to file, ignore, etc.).
 
 | Event                | Level   | Description                                                                                                                                                           |
 |----------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Lifecycle hook crash | `error` | A lifecycle hook (`on create`, `on destroy`, `on serialize`, `on deserialize`, `on finalize`) crashed. Includes the entity/struct type, hook name, and error details. |
+| Lifecycle hook crash | `error` | A lifecycle hook (`on create`, `on destroy`, `on serialize`, `on deserialize`, `on finalize`) crashed. Includes the entity/class type, hook name, and error details. |
 | Task crash           | `error` | A task's call stack unwound due to an unhandled crash (`!` on None/Err, out-of-bounds, etc.).                                                                         |
 | Entity unreferenced  | `debug` | GC determined no script references remain for an entity.                                                                                                              |
 | Version mismatch     | `warn`  | IL module version differs between save and current load (see §2.13.2).                                                                                                |

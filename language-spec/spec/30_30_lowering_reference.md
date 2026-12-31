@@ -74,7 +74,7 @@ extern and data-only — they are host-managed instances attached to the entity.
 //     fields: [name: string, health: int, maxHealth: int, ...]
 //     component_slots: [Speaker, Sprite, Collider]
 //     component_overrides: [Speaker.displayName="Guard", Sprite.texture="res://...", ...]
-//     lifecycle: [on_create, on_destroy, on_finalize, on_serialize, on_deserialize]
+//     hooks, by kind: [__on_create, __on_destroy, __on_finalize, __on_serialize, __on_deserialize]
 
 // Methods lower to:
 //   fn Guard::greet(self: Guard) -> string { ... }

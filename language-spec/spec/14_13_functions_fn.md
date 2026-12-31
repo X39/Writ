@@ -367,7 +367,7 @@ impl vec2 {
 Lifecycle hooks use the `on` keyword and have an implicit `mut self` receiver. They do not use explicit `self` in their
 syntax because their signature is fixed by the runtime.
 
-**Universal hooks** (available on structs and entities):
+**Universal hooks** (available on classes and entities):
 
 | Hook             | Purpose                                                   |
 |------------------|-----------------------------------------------------------|
