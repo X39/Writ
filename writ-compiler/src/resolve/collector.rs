@@ -8,6 +8,7 @@ use crate::ast::Ast;
 use crate::ast::decl::{AstDecl, AstExternDecl, AstImplDecl, AstNamespaceDecl, AstVisibility};
 use crate::resolve::def_map::{DefEntry, DefKind, DefMap, DefVis};
 use crate::resolve::error::ResolutionError;
+use crate::resolve::impls::{hooks_of_class, hooks_of_entity};
 use crate::resolve::prelude::{is_builtin_attribute_name, is_prelude_name};
 use chumsky::span::SimpleSpan;
 use writ_diagnostics::{Diagnostic, FileId};
@@ -167,6 +168,9 @@ fn collect_items(
                     def_map,
                     diags,
                 );
+                if let Some(hooks) = hooks_of_class(c) {
+                    insert_impl(&hooks, ctx, def_map, diags);
+                }
             }
 
             AstDecl::Entity(e) => {
@@ -184,6 +188,9 @@ fn collect_items(
                 );
                 if let Some(methods) = &e.inherent_impl {
                     insert_impl(methods, ctx, def_map, diags);
+                }
+                if let Some(hooks) = hooks_of_entity(e) {
+                    insert_impl(&hooks, ctx, def_map, diags);
                 }
             }
 

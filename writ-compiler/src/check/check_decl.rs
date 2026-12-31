@@ -150,8 +150,6 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
 
     for member in &impl_decl.members {
         if let AstImplMember::Fn(fn_decl) = member {
-            // Look up the method's DefId from the impl_index
-            // For simplicity, we check the method body inline
             let old_ret = ctx.current_fn_ret;
             let old_file = ctx.current_file;
             let old_self = ctx.self_type;
@@ -168,9 +166,9 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
                     .insert(generic.name.clone(), first_method_ordinal + index as u32);
             }
 
-            // Find the method signature from impl_index
-            let method_ret = find_impl_method_ret(ctx, def_id, &fn_decl.name);
-            ctx.current_fn_ret = Some(method_ret.unwrap_or_else(|| ctx.interner.void()));
+            let sig =
+                super::env_build::build_method_sig(fn_decl, entry, ctx.def_map, &mut ctx.interner);
+            ctx.current_fn_ret = Some(sig.ret);
 
             ctx.local_env.push_scope();
 
@@ -189,20 +187,13 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
                 }
             }
 
-            // Define regular params - clone to avoid borrow conflict
-            let params: Vec<(String, super::ty::Ty)> =
-                find_impl_method_sig(ctx, def_id, &fn_decl.name)
-                    .map(|sig| sig.params.clone())
-                    .unwrap_or_default();
-            for (param_name, param_ty) in &params {
+            for (param_name, param_ty) in &sig.params {
                 ctx.local_env
                     .define(param_name.clone(), *param_ty, Mutability::Immutable, span);
             }
 
             let body = check_block_stmts(ctx, &fn_decl.body, span);
-            if let Some(ret_ty) = method_ret {
-                check_dropped_result(ctx, &fn_decl.body, &body, ret_ty);
-            }
+            check_dropped_result(ctx, &fn_decl.body, &body, sig.ret);
 
             ctx.local_env.pop_scope();
             ctx.current_fn_ret = old_ret;
@@ -376,45 +367,6 @@ fn find_global_ast<'a>(
                 && g.name_span == entry.name_span
             {
                 return Some(g);
-            }
-        }
-    }
-    None
-}
-
-fn find_impl_method_ret(
-    ctx: &CheckCtx,
-    impl_def_id: DefId,
-    method_name: &str,
-) -> Option<super::ty::Ty> {
-    // Look through the impl_index for the impl_def_id
-    for impls in ctx.type_env.impl_index.values() {
-        for impl_entry in impls {
-            if impl_entry.impl_def_id == impl_def_id {
-                for (name, sig) in &impl_entry.methods {
-                    if name == method_name {
-                        return Some(sig.ret);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-fn find_impl_method_sig<'a>(
-    ctx: &'a CheckCtx,
-    impl_def_id: DefId,
-    method_name: &str,
-) -> Option<&'a super::env::FnSig> {
-    for impls in ctx.type_env.impl_index.values() {
-        for impl_entry in impls {
-            if impl_entry.impl_def_id == impl_def_id {
-                for (name, sig) in &impl_entry.methods {
-                    if name == method_name {
-                        return Some(sig);
-                    }
-                }
             }
         }
     }

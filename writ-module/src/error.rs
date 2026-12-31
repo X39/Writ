@@ -66,6 +66,9 @@ pub enum EncodeError {
     #[error("too many rows: {0}")]
     TooManyRows(usize),
 
+    #[error("a method has no code: {methods} methods, but only {bodies} bodies")]
+    MethodWithoutCode { methods: usize, bodies: usize },
+
     #[error("{what} is too large for a type signature: {value}")]
     TypeSignatureTooLarge { what: &'static str, value: usize },
 

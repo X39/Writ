@@ -12,7 +12,7 @@ use crate::check::ir::{TypedAst, TypedDecl};
 use crate::check::ty::{Ty, TyInterner};
 use crate::resolve::def_map::{DefId, DefMap};
 
-use super::metadata::{MetadataToken, TableId};
+use super::metadata::{HookKind, MetadataToken, TableId, TypeDefKind};
 use super::module_builder::{ContractDefHandle, MethodDefHandle, ModuleBuilder, TypeDefHandle};
 
 mod builtins;
@@ -524,6 +524,18 @@ fn register_library_method_refs(
                 def_map,
                 builder,
             );
+            // `new` calls the hook that runs once a class is made.
+            let is_class = TypeDefKind::from_u8(type_def.kind) == Some(TypeDefKind::Class);
+            if is_class && let Some(hook) = module.type_hook_index(type_index, HookKind::Create) {
+                let method = &module.method_defs[hook];
+                let name = writ_module::heap::read_string(&module.string_heap, method.name);
+                let signature = writ_module::heap::read_blob(&module.blob_heap, method.signature);
+                if let (Ok(name), Ok(signature)) = (name, signature) {
+                    let row = builder.add_method_ref(parent, name, signature);
+                    let token = MetadataToken::new(TableId::MethodRef, (row + 1) as u32);
+                    builder.library_create_hooks.insert(def_id, token);
+                }
+            }
         }
 
         // ImplDefs may target imported types or exact specializations, so walk
@@ -669,7 +681,7 @@ fn register_library_method_rows(
         let method = &module.method_defs[method_index];
         let method_name =
             writ_module::heap::read_string(&module.string_heap, method.name).unwrap_or("");
-        if method_name.is_empty() {
+        if method_name.is_empty() || HookKind::from_flags(method.flags) != HookKind::None {
             continue;
         }
         let Ok(signature) = writ_module::heap::read_blob(&module.blob_heap, method.signature)

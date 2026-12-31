@@ -64,6 +64,60 @@ impl std::fmt::Display for TypeDefKind {
     }
 }
 
+/// The hook kind in bits 3-5 of `MethodDef.flags`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum HookKind {
+    None = 0,
+    Create = 1,
+    Destroy = 2,
+    Finalize = 3,
+    Serialize = 4,
+    Deserialize = 5,
+    Interact = 6,
+}
+
+impl HookKind {
+    /// The kind that the flags of a method name. A kind that does not exist is no hook.
+    pub fn from_flags(flags: u16) -> Self {
+        match (flags >> 3) & 0x07 {
+            1 => Self::Create,
+            2 => Self::Destroy,
+            3 => Self::Finalize,
+            4 => Self::Serialize,
+            5 => Self::Deserialize,
+            6 => Self::Interact,
+            _ => Self::None,
+        }
+    }
+
+    /// Parse a hook event name to a HookKind.
+    pub fn from_event_name(name: &str) -> Self {
+        match name {
+            "create" => Self::Create,
+            "destroy" => Self::Destroy,
+            "finalize" => Self::Finalize,
+            "serialize" => Self::Serialize,
+            "deserialize" => Self::Deserialize,
+            "interact" => Self::Interact,
+            _ => Self::None,
+        }
+    }
+
+    /// The name of the event, as after `on`.
+    pub fn event_name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Create => "create",
+            Self::Destroy => "destroy",
+            Self::Finalize => "finalize",
+            Self::Serialize => "serialize",
+            Self::Deserialize => "deserialize",
+            Self::Interact => "interact",
+        }
+    }
+}
+
 /// Table ID enum with explicit discriminants matching the spec table directory order (0-20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]

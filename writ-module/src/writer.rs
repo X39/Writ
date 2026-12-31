@@ -18,6 +18,13 @@ use crate::tables::*;
 /// After blob:   Method bodies (each 4-byte aligned)
 /// ```
 pub fn to_bytes(module: &Module) -> Result<Vec<u8>, EncodeError> {
+    // Bodies belong to methods by their order, so a method without one would run the code
+    // of its neighbour. Only a module without any code can describe methods alone.
+    let (methods, bodies) = (module.method_defs.len(), module.method_bodies.len());
+    if bodies > 0 && bodies < methods {
+        return Err(EncodeError::MethodWithoutCode { methods, bodies });
+    }
+
     // Phase 1: Compute sizes and offsets
     let table_counts: [usize; 21] = [
         module.module_defs.len(),

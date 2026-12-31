@@ -6,14 +6,17 @@
 //! TypeSpecs use structural target/contract matching in CALL_VIRT.
 
 use std::sync::{Arc, Mutex};
-use writ_module::Instruction;
-use writ_module::ModuleBuilder;
 use writ_module::module::MethodBody;
 use writ_module::tables::TypeDefKind;
+use writ_module::{HookKind, Instruction, ModuleBuilder};
 use writ_runtime::{
     ExecutionLimit, GcStats, HostRequest, HostResponse, LogLevel, RequestId, RuntimeBuilder,
     RuntimeHost, TaskState, Value,
 };
+
+/// The flags of hooks: the runtime goes by these, not by names.
+const ON_CREATE: u16 = (HookKind::Create as u16) << 3;
+const ON_DESTROY: u16 = (HookKind::Destroy as u16) << 3;
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -128,7 +131,14 @@ fn init_entity_dispatches_on_create_hook() {
         ],
         2,
     );
-    builder.add_type_method(entity_type, "on_create", &[0, 0], 0, 2, on_create_body);
+    builder.add_type_method(
+        entity_type,
+        "on_create",
+        &[0, 0],
+        ON_CREATE,
+        2,
+        on_create_body,
+    );
 
     // TypeDef "_Sentinel" (row 1): method_list=2 bounds EntityA's methods to [0..1)
     builder.add_type_def("_Sentinel", "", TypeDefKind::Entity, 0);
@@ -205,7 +215,14 @@ fn destroy_entity_dispatches_on_destroy_hook() {
         ],
         2,
     );
-    builder.add_type_method(entity_type, "on_destroy", &[0, 0], 0, 2, on_destroy_body);
+    builder.add_type_method(
+        entity_type,
+        "on_destroy",
+        &[0, 0],
+        ON_DESTROY,
+        2,
+        on_destroy_body,
+    );
 
     // Sentinel type: method_list=2 bounds on_destroy to [0..1)
     builder.add_type_def("_Sentinel", "", TypeDefKind::Entity, 0);

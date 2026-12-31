@@ -25,6 +25,7 @@ use crate::ast::decl::{
 use crate::ast::types::AstType;
 use crate::resolve::def_map::{DefId, DefKind, DefMap};
 use crate::resolve::error::ResolutionError;
+use crate::resolve::impls::{hooks_of_class, hooks_of_entity};
 use crate::resolve::ir::{ResolvedDecl, ResolvedType};
 use crate::resolve::prelude;
 use crate::resolve::scope::{LookupResult, ScopeChain, UsingEntry};
@@ -375,6 +376,11 @@ fn resolve_decl_list(
                     }
 
                     decls.push(ResolvedDecl::Class { def_id });
+                    if let Some(hooks) = hooks_of_class(c)
+                        && let Some(impl_id) = find_impl_id(&hooks, scope)
+                    {
+                        decls.push(ResolvedDecl::Impl { def_id: impl_id });
+                    }
 
                     if !c.generics.is_empty() {
                         scope.pop_layer();
@@ -439,6 +445,12 @@ fn resolve_decl_list(
                         && let Some(impl_id) = find_impl_id(methods, scope)
                     {
                         resolve_impl_signatures(methods, scope, diags);
+                        decls.push(ResolvedDecl::Impl { def_id: impl_id });
+                    }
+                    if let Some(hooks) = hooks_of_entity(e)
+                        && let Some(impl_id) = find_impl_id(&hooks, scope)
+                    {
+                        resolve_impl_signatures(&hooks, scope, diags);
                         decls.push(ResolvedDecl::Impl { def_id: impl_id });
                     }
                     scope.self_type = None;

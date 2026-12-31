@@ -196,6 +196,15 @@ pub(super) fn emit_new(
                 field_count,
                 r_base,
             });
+            if let Some(hook) = emitter.builder.create_hook_token(target_def_id) {
+                let r_dst = emitter.alloc_reg(Ty(4)); // Void
+                emitter.emit(Instruction::Call {
+                    r_dst,
+                    method_idx: hook.0,
+                    r_base: r_obj,
+                    argc: 1,
+                });
+            }
             r_obj
         }
     }

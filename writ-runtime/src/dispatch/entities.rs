@@ -1,6 +1,7 @@
 use crate::entity::{EntityState, EntityTypeIdentity};
 use crate::host::{HostRequest, HostResponse, LogLevel, RequestId};
 use crate::value::Value;
+use writ_module::HookKind;
 use writ_module::instruction::ArrayDefaultKind;
 
 use super::{ExecContext, ExecutionResult, helpers};
@@ -133,9 +134,10 @@ pub(super) fn exec_init_entity(ctx: &mut ExecContext<'_>, r_entity: u16) -> Exec
     // Dispatch on_create lifecycle hook if the entity type defines one.
     if let Ok(Some(type_identity)) = ctx.entity_registry.get_type_identity(entity_id) {
         let module = &ctx.modules[type_identity.module_idx];
-        if let Some(hook_idx) =
-            find_hook_by_name(&module.module, type_identity.type_def_idx, "on_create")
-        {
+        let hook = module
+            .module
+            .type_hook_index(type_identity.type_def_idx, HookKind::Create);
+        if let Some(hook_idx) = hook {
             push_hook_frame(
                 ctx.task,
                 type_identity.module_idx,
@@ -192,9 +194,10 @@ pub(super) fn exec_destroy_entity(ctx: &mut ExecContext<'_>, r_entity: u16) -> E
     // Dispatch on_destroy lifecycle hook if the entity type defines one.
     if let Some(type_identity) = type_identity {
         let module = &ctx.modules[type_identity.module_idx];
-        if let Some(hook_idx) =
-            find_hook_by_name(&module.module, type_identity.type_def_idx, "on_destroy")
-        {
+        let hook = module
+            .module
+            .type_hook_index(type_identity.type_def_idx, HookKind::Destroy);
+        if let Some(hook_idx) = hook {
             push_hook_frame(
                 ctx.task,
                 type_identity.module_idx,
@@ -352,28 +355,6 @@ pub(super) fn exec_entity_is_alive(
 }
 
 // ──── Lifecycle Hook Helpers ──────────────────────────────────────────
-
-/// Scan a TypeDef's explicitly owned methods for a method with the given name.
-///
-/// `type_idx` is a 0-based index into `module.type_defs`.
-pub(super) fn find_hook_by_name(
-    module: &writ_module::Module,
-    type_idx: usize,
-    name: &str,
-) -> Option<usize> {
-    if type_idx >= module.type_defs.len() {
-        return None;
-    }
-    for idx in module.type_method_indices(type_idx) {
-        let md_name =
-            writ_module::heap::read_string(&module.string_heap, module.method_defs[idx].name)
-                .unwrap_or("");
-        if md_name == name {
-            return Some(idx);
-        }
-    }
-    None
-}
 
 /// A sentinel return_register value meaning "discard the return value".
 ///

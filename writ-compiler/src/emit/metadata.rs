@@ -108,33 +108,8 @@ use writ_module::tables::{
 /// TypeDef kind discriminant — re-exported from writ_module for a single source of truth.
 pub use writ_module::TypeDefKind;
 
-/// MethodDef hook_kind values per spec 2.16.5.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum HookKind {
-    None = 0,
-    Create = 1,
-    Destroy = 2,
-    Finalize = 3,
-    Serialize = 4,
-    Deserialize = 5,
-    Interact = 6,
-}
-
-impl HookKind {
-    /// Parse a hook event name to a HookKind.
-    pub fn from_event_name(name: &str) -> HookKind {
-        match name {
-            "create" => HookKind::Create,
-            "destroy" => HookKind::Destroy,
-            "finalize" => HookKind::Finalize,
-            "serialize" => HookKind::Serialize,
-            "deserialize" => HookKind::Deserialize,
-            "interact" => HookKind::Interact,
-            _ => HookKind::None,
-        }
-    }
-}
+/// MethodDef hook_kind values per spec 2.16.5 — re-exported like `TypeDefKind`.
+pub use writ_module::HookKind;
 
 // =============================================================================
 // Flag encoding helpers

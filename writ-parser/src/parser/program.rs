@@ -2054,7 +2054,7 @@ where
                 .or(just(Token::RBrace).rewind().ignored());
 
             // Struct lifecycle hook: on event { body }
-            // Rejects `on create` and `on finalize` with a diagnostic (parse-and-report pattern).
+            // Always rejected with a diagnostic (parse-and-report pattern).
             let struct_on_hook = just(Token::KwOn)
             .ignore_then(
                 select! { Token::Ident(name) => name }
@@ -2062,12 +2062,10 @@ where
             )
             .then(block.clone())
             .validate(|((event_name, event_span), body), e, emitter| {
-                if event_name == "create" || event_name == "finalize" {
-                    emitter.emit(Rich::custom(
-                        event_span,
-                        "lifecycle hooks 'on create' and 'on finalize' are not allowed on value-type structs; use 'class' for reference types with hooks".to_string(),
-                    ));
-                }
+                emitter.emit(Rich::custom(
+                    event_span,
+                    "lifecycle hooks like 'on create' and 'on finalize' are not allowed on value-type structs; use 'class' for reference types with hooks",
+                ));
                 (cst::StructMember::OnHook { event: (event_name, event_span), body }, e.span())
             });
 
@@ -2104,7 +2102,15 @@ where
             let class_on_hook = just(Token::KwOn)
                 .ignore_then(select! { Token::Ident(name) => name }.map_with(|n, e| (n, e.span())))
                 .then(block.clone())
-                .map_with(|(event, body), e| (cst::ClassMember::OnHook { event, body }, e.span()))
+                .validate(|(event, body), e, emitter| {
+                    if !matches!(event.0, "create" | "finalize" | "serialize" | "deserialize") {
+                        emitter.emit(Rich::custom(
+                            event.1,
+                            "a class has only the lifecycle hooks 'on create', 'on finalize', 'on serialize' and 'on deserialize'",
+                        ));
+                    }
+                    (cst::ClassMember::OnHook { event, body }, e.span())
+                })
                 .then_ignore(just(Token::Comma).or_not());
 
             let class_field_member = struct_field

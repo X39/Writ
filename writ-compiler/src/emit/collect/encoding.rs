@@ -617,14 +617,6 @@ fn is_type_definition(kind: DefKind) -> bool {
     )
 }
 
-/// Encode an empty method signature (void -> void).
-pub(super) fn encode_empty_sig(builder: &mut ModuleBuilder) -> u32 {
-    let mut buf = Vec::new();
-    buf.extend_from_slice(&0u16.to_le_bytes()); // 0 params
-    buf.push(0x00); // void return
-    builder.blob_heap.intern(&buf)
-}
-
 /// Number of registers populated with source arguments at method entry.
 ///
 /// Unlike the method signature blob, MethodDef.param_count includes an explicit
@@ -724,18 +716,6 @@ pub(super) fn encode_op_sig(
         None => sig_buf.push(0x00),
     }
     builder.blob_heap.intern(&sig_buf)
-}
-
-/// Encode a hook method signature.
-pub(super) fn encode_hook_sig(
-    fn_decl: &crate::ast::decl::AstFnDecl,
-    interner: &TyInterner,
-    generics: &[String],
-    names: Names<'_>,
-    builder: &mut ModuleBuilder,
-) -> u32 {
-    let (sig_blob, _) = encode_fn_sig(fn_decl, interner, generics, names, builder);
-    sig_blob
 }
 
 /// Emit ParamDef rows for a function's parameters.

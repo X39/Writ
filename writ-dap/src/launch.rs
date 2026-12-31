@@ -246,7 +246,7 @@ fn collect_decl_names(
     out: &mut Vec<(String, writ_diagnostics::FileId)>,
 ) {
     use writ_compiler::ast::AstDecl;
-    use writ_compiler::ast::decl::{AstImplMember, AstNamespaceDecl};
+    use writ_compiler::ast::decl::{AstImplMember, AstNamespaceDecl, AstStructMember};
     for decl in decls {
         match decl {
             AstDecl::Fn(f) => {
@@ -263,7 +263,14 @@ fn collect_decl_names(
                 }
                 // Entity hooks also produce MethodDefs.
                 for hook in &e.hooks {
-                    out.push((hook.method.name.clone(), file_id));
+                    out.push((format!("on_{}", hook.contract), file_id));
+                }
+            }
+            AstDecl::Class(c) => {
+                for member in &c.members {
+                    if let AstStructMember::OnHook { event, .. } = member {
+                        out.push((format!("on_{event}"), file_id));
+                    }
                 }
             }
             AstDecl::Impl(i) => {

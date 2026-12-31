@@ -705,55 +705,8 @@ pub(super) fn build_impl_entry(
     let mut methods = Vec::new();
     for member in &impl_decl.members {
         if let AstImplMember::Fn(fn_decl) = member {
-            let mut method_generic_map = impl_generic_map.clone();
-            let first_method_ordinal = entry.generics.len() as u32;
-            for (index, generic) in fn_decl.generics.iter().enumerate() {
-                method_generic_map
-                    .insert(generic.name.clone(), first_method_ordinal + index as u32);
-            }
-            let mut params = Vec::new();
-            let mut self_param = None;
-            for param in &fn_decl.params {
-                match param {
-                    AstFnParam::Regular(p) => {
-                        let ty = resolve_ast_type_with_file(
-                            &p.ty,
-                            def_map,
-                            interner,
-                            &method_generic_map,
-                            entry.file_id,
-                        );
-                        params.push((p.name.clone(), ty));
-                    }
-                    AstFnParam::SelfParam { mutable, .. } => {
-                        self_param = Some(*mutable);
-                    }
-                }
-            }
-            let ret = match &fn_decl.return_type {
-                Some(rt) => resolve_ast_type_with_file(
-                    rt,
-                    def_map,
-                    interner,
-                    &method_generic_map,
-                    entry.file_id,
-                ),
-                None => interner.void(),
-            };
-            let bounds = build_generic_bounds(&fn_decl.generics, def_map, entry.file_id);
-            methods.push((
-                fn_decl.name.clone(),
-                FnSig {
-                    name: fn_decl.name.clone(),
-                    params,
-                    ret,
-                    generics: fn_decl.generics.iter().map(|g| g.name.clone()).collect(),
-                    self_param,
-                    bounds,
-                    bound_decl_spans: fn_decl.generics.iter().map(|gp| gp.span).collect(),
-                    fn_file: entry.file_id,
-                },
-            ));
+            let sig = build_method_sig(fn_decl, entry, def_map, interner);
+            methods.push((fn_decl.name.clone(), sig));
         }
     }
 
@@ -770,6 +723,47 @@ pub(super) fn build_impl_entry(
             .entry(target_id)
             .or_default()
             .push(impl_entry);
+    }
+}
+
+/// The signature of one method in the impl block of `entry`.
+pub(super) fn build_method_sig(
+    fn_decl: &AstFnDecl,
+    entry: &DefEntry,
+    def_map: &DefMap,
+    interner: &mut TyInterner,
+) -> FnSig {
+    let mut generic_map = build_generic_map(&entry.generics);
+    let first_method_ordinal = entry.generics.len() as u32;
+    for (index, generic) in fn_decl.generics.iter().enumerate() {
+        generic_map.insert(generic.name.clone(), first_method_ordinal + index as u32);
+    }
+    let file_id = entry.file_id;
+    let mut params = Vec::new();
+    let mut self_param = None;
+    for param in &fn_decl.params {
+        match param {
+            AstFnParam::Regular(p) => {
+                let ty =
+                    resolve_ast_type_with_file(&p.ty, def_map, interner, &generic_map, file_id);
+                params.push((p.name.clone(), ty));
+            }
+            AstFnParam::SelfParam { mutable, .. } => self_param = Some(*mutable),
+        }
+    }
+    let ret = match &fn_decl.return_type {
+        Some(ret) => resolve_ast_type_with_file(ret, def_map, interner, &generic_map, file_id),
+        None => interner.void(),
+    };
+    FnSig {
+        name: fn_decl.name.clone(),
+        params,
+        ret,
+        generics: fn_decl.generics.iter().map(|g| g.name.clone()).collect(),
+        self_param,
+        bounds: build_generic_bounds(&fn_decl.generics, def_map, file_id),
+        bound_decl_spans: fn_decl.generics.iter().map(|gp| gp.span).collect(),
+        fn_file: file_id,
     }
 }
 

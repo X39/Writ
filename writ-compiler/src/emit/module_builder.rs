@@ -209,6 +209,8 @@ pub struct ModuleBuilder {
 
     // DefId -> MetadataToken mapping (populated during finalize)
     pub def_token_map: FxHashMap<DefId, MetadataToken>,
+    /// The `on create` hooks of the classes of other modules.
+    pub library_create_hooks: FxHashMap<DefId, MetadataToken>,
 
     // DefId -> ordered (name, Ty) param list for each Fn and Impl method.
     // Populated during collect_fn / collect_impl before body emission.
@@ -280,6 +282,7 @@ impl ModuleBuilder {
             export_defs: Vec::new(),
             attribute_defs: Vec::new(),
             def_token_map: FxHashMap::default(),
+            library_create_hooks: FxHashMap::default(),
             fn_param_map: FxHashMap::default(),
             impl_method_param_map: FxHashMap::default(),
             method_to_contract: FxHashMap::default(),
@@ -1291,7 +1294,7 @@ impl ModuleBuilder {
     pub fn methoddef_token_by_name(&self, name: &str) -> Option<u32> {
         for (i, md) in self.method_defs.iter().enumerate() {
             let name_in_heap = self.string_heap.get_str(md.row.name);
-            if name_in_heap == name {
+            if name_in_heap == name && HookKind::from_flags(md.row.flags) == HookKind::None {
                 let row_idx = (i + 1) as u32;
                 return Some(MetadataToken::new(TableId::MethodDef, row_idx).0);
             }
@@ -1492,6 +1495,7 @@ impl ModuleBuilder {
                 continue;
             };
             if self.method_has_receiver(token) != Some(has_receiver)
+                || HookKind::from_flags(method.row.flags) != HookKind::None
                 || method_parent != parent
                 || self.string_heap.get_str(method.row.name) != method_name
                 || !self.method_signature_pattern_matches(
@@ -1560,7 +1564,9 @@ impl ModuleBuilder {
 
         // Find a MethodDef with this parent and matching name.
         for (i, md) in self.method_defs.iter().enumerate() {
-            if md.parent == Some(parent_handle) {
+            if md.parent == Some(parent_handle)
+                && HookKind::from_flags(md.row.flags) == HookKind::None
+            {
                 let name_in_heap = self.string_heap.get_str(md.row.name);
                 if name_in_heap == method_name {
                     let row_idx = (i + 1) as u32;
@@ -1569,6 +1575,20 @@ impl ModuleBuilder {
             }
         }
         None
+    }
+
+    /// The token of the `on create` hook of a class of this or another module.
+    pub fn create_hook_token(&self, class: DefId) -> Option<MetadataToken> {
+        if let Some(token) = self.library_create_hooks.get(&class) {
+            return Some(*token);
+        }
+        let mut types = self.type_def_def_ids.iter();
+        let parent = TypeDefHandle(types.position(|id| *id == Some(class))?);
+        let index = self.method_defs.iter().position(|method| {
+            method.parent == Some(parent)
+                && HookKind::from_flags(method.row.flags) == HookKind::Create
+        })?;
+        Some(MetadataToken::new(TableId::MethodDef, (index + 1) as u32))
     }
 
     /// Look up a cross-module MethodRef token by its parent type DefId and name.

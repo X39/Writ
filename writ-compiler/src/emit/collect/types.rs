@@ -8,13 +8,10 @@ use crate::ast::decl::{AstStructMember, AstVisibility};
 use crate::check::ty::TyInterner;
 use crate::resolve::def_map::{DefId, DefMap, DefVis};
 
-use crate::emit::metadata::{HookKind, TypeDefKind, field_flags, method_flags};
+use crate::emit::metadata::{TypeDefKind, field_flags};
 use crate::emit::module_builder::{ModuleBuilder, TypeDefHandle};
 
-use super::encoding::{
-    Names, emit_generics_for_typedef, encode_empty_sig, encode_hook_sig, encode_type_from_ast,
-    method_param_register_count,
-};
+use super::encoding::{Names, emit_generics_for_typedef, encode_type_from_ast};
 use super::lookup::{find_class_decl, find_entity_decl, find_enum_decl, find_struct_decl};
 
 pub(super) fn collect_struct(
@@ -56,25 +53,8 @@ pub(super) fn collect_struct(
                         encode_type_from_ast(&f.ty, interner, &entry.generics, names, builder);
                     builder.add_fielddef(handle, &f.name, type_blob, flags);
                 }
-                AstStructMember::OnHook {
-                    event,
-                    body: _,
-                    span: _,
-                    ..
-                } => {
-                    let hook = HookKind::from_event_name(event);
-                    let flags = method_flags(false, false, true, hook);
-                    // Hook methods have no params and void return.
-                    let sig_blob = encode_empty_sig(builder);
-                    builder.add_methoddef(
-                        Some(handle),
-                        &format!("on_{}", event),
-                        sig_blob,
-                        flags,
-                        None,
-                        1,
-                    );
-                }
+                // A struct has none; those of a class are collected as an impl block.
+                AstStructMember::OnHook { .. } => {}
             }
         }
 
@@ -117,21 +97,6 @@ pub(super) fn collect_entity(
             let type_blob =
                 encode_type_from_ast(&prop.ty, interner, &entry.generics, names, builder);
             builder.add_fielddef(handle, &prop.name, type_blob, flags);
-        }
-
-        // Hooks -> MethodDef with hook_kind
-        for hook in &entity_decl.hooks {
-            let hook_kind = HookKind::from_event_name(&hook.contract);
-            let flags = method_flags(false, false, true, hook_kind);
-            let sig_blob = encode_hook_sig(&hook.method, interner, &entry.generics, names, builder);
-            builder.add_methoddef(
-                Some(handle),
-                &format!("on_{}", hook.contract),
-                sig_blob,
-                flags,
-                None,
-                method_param_register_count(&hook.method),
-            );
         }
     }
 }
@@ -216,24 +181,8 @@ pub(super) fn collect_class(
                         encode_type_from_ast(&f.ty, interner, &entry.generics, names, builder);
                     builder.add_fielddef(handle, &f.name, type_blob, flags);
                 }
-                AstStructMember::OnHook {
-                    event,
-                    body: _,
-                    span: _,
-                    ..
-                } => {
-                    let hook = HookKind::from_event_name(event);
-                    let flags = method_flags(false, false, true, hook);
-                    let sig_blob = encode_empty_sig(builder);
-                    builder.add_methoddef(
-                        Some(handle),
-                        &format!("on_{}", event),
-                        sig_blob,
-                        flags,
-                        None,
-                        1,
-                    );
-                }
+                // A struct has none; those of a class are collected as an impl block.
+                AstStructMember::OnHook { .. } => {}
             }
         }
 

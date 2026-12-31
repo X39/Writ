@@ -162,6 +162,12 @@ impl Module {
         self.method_indices_owned_by(owner)
     }
 
+    /// Return the MethodDef index of a lifecycle hook of the 0-based TypeDef row.
+    pub fn type_hook_index(&self, type_idx: usize, kind: crate::HookKind) -> Option<usize> {
+        let mut methods = self.type_method_indices(type_idx).into_iter();
+        methods.find(|&index| crate::HookKind::from_flags(self.method_defs[index].flags) == kind)
+    }
+
     /// Return MethodDef indices owned by the 0-based ImplDef row.
     pub fn impl_method_indices(&self, impl_idx: usize) -> Vec<usize> {
         let owner = crate::token::MetadataToken::new(

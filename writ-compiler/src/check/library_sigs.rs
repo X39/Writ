@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use writ_diagnostics::FileId;
 use writ_module::Module;
 use writ_module::signature::TypeSignature;
-use writ_module::tables::{FIELD_FLAG_HAS_DEFAULT, FIELD_FLAG_READONLY, TypeDefKind};
+use writ_module::tables::{FIELD_FLAG_HAS_DEFAULT, FIELD_FLAG_READONLY, HookKind, TypeDefKind};
 
 use crate::resolve::def_map::{DefEntry, DefId, DefKind, DefMap, DefVis};
 
@@ -759,7 +759,10 @@ pub fn inject_library_sigs(
         });
         let entity_blocks = entities.map(|(index, _)| {
             let token = writ_module::MetadataToken::new(2, (index + 1) as u32);
-            let methods = module.type_method_indices(index);
+            let mut methods = module.type_method_indices(index);
+            methods.retain(|&method| {
+                HookKind::from_flags(module.method_defs[method].flags) == HookKind::None
+            });
             (token, writ_module::MetadataToken::NULL, methods)
         });
         for (impl_idx, (target, contract, owned_methods)) in

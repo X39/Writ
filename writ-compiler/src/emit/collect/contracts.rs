@@ -164,7 +164,16 @@ pub(super) fn collect_impl(
                 .iter()
                 .any(|p| matches!(p, AstFnParam::SelfParam { mutable: true, .. }));
 
-            let flags = method_flags(is_pub, !has_self, is_mut_self, HookKind::None);
+            let flags = if place == ImplPlace::Hooks {
+                let event = fn_decl
+                    .name
+                    .trim_start_matches("on_")
+                    .trim_start_matches("On");
+                let kind = HookKind::from_event_name(&event.to_lowercase());
+                method_flags(false, false, true, kind)
+            } else {
+                method_flags(is_pub, !has_self, is_mut_self, HookKind::None)
+            };
 
             // The signature and ParamDef rows exclude self, but MethodDef.param_count
             // describes the entry register layout and therefore includes it at r0.

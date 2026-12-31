@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 use crate::ast::Ast;
 use crate::ast::expr::AstExpr;
 use crate::resolve::def_map::{DefId, DefKind, DefMap};
-use crate::resolve::impls::find_impl_block;
+use crate::resolve::impls::{ImplPlace, find_impl_block};
 use crate::resolve::ir::NameResolvedAst;
 
 use super::env_build;
@@ -225,7 +225,10 @@ impl TypeEnv {
                     }
                 }
                 DefKind::Impl => {
-                    if let Some(block) = find_impl_block(asts, entry) {
+                    // Nobody can call hooks, so they are not listed.
+                    if let Some(block) = find_impl_block(asts, entry)
+                        && block.place != ImplPlace::Hooks
+                    {
                         env_build::build_impl_entry(
                             def_id,
                             &block.decl,

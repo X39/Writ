@@ -287,3 +287,29 @@ fn test_explicit_method_ownership_queries_round_trip() {
     assert_eq!(decoded.impl_method_indices(0), vec![1]);
     assert_eq!(decoded.top_level_method_indices(), vec![2]);
 }
+
+/// A body belongs to its method by its place, so a gap would run the code of a neighbour.
+#[test]
+fn a_method_without_code_is_refused() {
+    let mut builder = ModuleBuilder::new("gap");
+    let body = || writ_module::module::MethodBody {
+        register_types: vec![],
+        code: vec![],
+        debug_locals: vec![],
+        source_spans: vec![],
+    };
+    builder.add_method("first", &[0, 0, 0], 0, 0, body());
+    builder.add_method("second", &[0, 0, 0], 0, 0, body());
+    let mut module = builder.build();
+    assert!(module.to_bytes().is_ok());
+
+    module.method_bodies.pop();
+    let refused = module.to_bytes();
+    assert!(matches!(
+        refused,
+        Err(writ_module::EncodeError::MethodWithoutCode {
+            methods: 2,
+            bodies: 1
+        })
+    ));
+}
