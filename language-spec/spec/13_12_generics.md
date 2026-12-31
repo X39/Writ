@@ -1,6 +1,7 @@
 # 1.12 Generics
 
-Type parameters can be unbounded or bounded by one or more contracts.
+Functions, structs, classes, enums, contracts, and entities can have type parameters. Components cannot, because the host
+defines them. Type parameters can be unbounded or bounded by one or more contracts.
 
 ```writ
 // Unbounded generic

@@ -83,7 +83,9 @@ with older binaries, version 10 readers reject all older module versions instead
 
 Entity allocation resolves its module-relative type operand before creating the instance. The resolved
 `(module, TypeDef)` identity is the type of the entity for its complete lifetime. FieldRef owner checks and
-lifecycle-hook dispatch use it, also for entities that the host made (§2.14.2, "type of entity").
+lifecycle-hook dispatch use it, also for entities that the host made (§2.14.2, "type of entity"). The operand for an
+entity type with type parameters is a TypeSpec token. Its type arguments are not part of this identity; the runtime
+keeps them with the script fields.
 
 `NEW` and `SPAWN_ENTITY` encode `r_dst:u16, type_token:u32, field_count:u16, r_base:u16` (12 bytes including the
 opcode). The initializer block contains one value per resolved TypeDef field in declaration/layout order. Before any

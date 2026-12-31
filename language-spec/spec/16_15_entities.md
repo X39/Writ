@@ -63,6 +63,36 @@ entity Guard {
 
 Components are always extern and data-only. See [Components](components.md) for the full component declaration syntax.
 
+### 1.15.1.1 Type Parameters
+
+An entity may have type parameters, as a class may (see Section 1.12). Its properties, methods, and hooks can use them.
+
+```writ
+entity Chest<T> {
+    mut content: List<T> = List::new(),
+
+    use Sprite {
+        texture: "res://sprites/chest.png",
+    },
+
+    fn put(mut self, thing: T) {
+        self.content.add(thing);
+    }
+}
+
+let chest = new Chest<Potion> {};
+```
+
+- **`new`** gives the type arguments. It is the only way to make such an entity.
+- **Handles** keep them: `Chest<Potion>` and `Chest<Key>` are different types. Both are assignable to `Entity`.
+- **Components** have no type parameters, and what follows `use` is always the name of a component, never a type
+  parameter. The initial value of a component field may use the type parameters if it fits the type of the field.
+- **The host** knows one entity type, `Chest`. It is not told the type arguments (IL spec §2.14.4).
+- **`Entity.findAll<T>()` and `Entity.getOrCreate<T>()`** do not accept an entity type with type parameters. The host
+  answers for `Chest` and cannot tell which of them are a `Chest<Potion>`.
+- **`[Singleton]`** on an entity with type parameters is a compile error, because `getOrCreate` is the way to reach a
+  singleton.
+
 ## 1.15.2 Creating Entities
 
 Entities are constructed with the `new` keyword and brace syntax. The compiler knows the type is an entity and generates
@@ -257,7 +287,8 @@ An entity declaration lowers to a TypeDef with fields, component slots, methods,
 
 ### 1.15.7.1 TypeDef Generation
 
-Each `entity` declaration produces a TypeDef in the IL metadata with kind `Entity`. The TypeDef contains:
+Each `entity` declaration produces a TypeDef in the IL metadata with kind `Entity`. Type parameters become GenericParam
+rows of that one TypeDef, as for a class (IL spec §2.15.4). The TypeDef contains:
 
 - **Fields:** All entity properties (`name: string`, etc.) become regular fields on the TypeDef. FieldDef records
   whether a default exists and names the method that gives it.

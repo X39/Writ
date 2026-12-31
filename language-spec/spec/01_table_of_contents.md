@@ -111,6 +111,7 @@
     * [1.14.10 Dialogue Line Semantics](#11410-dialogue-line-semantics)
   * [1.15 Entities](#115-entities)
     * [1.15.1 Entity Declaration](#1151-entity-declaration)
+      * [1.15.1.1 Type Parameters](#11511-type-parameters)
     * [1.15.2 Creating Entities](#1152-creating-entities)
     * [1.15.3 Component Access](#1153-component-access)
     * [1.15.4 Singleton Entities](#1154-singleton-entities)

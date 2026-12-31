@@ -22,6 +22,12 @@ Should the runtime support live script reloading during development?
 **Entity destruction semantics**
 What does `Entity.getOrCreate` return for a destroyed singleton? Recreate silently, return Option, or crash?
 
+**Type arguments of entities and the host**
+The host knows an entity type without its type arguments. So `findAll` and `getOrCreate` refuse an entity type with type
+parameters, it cannot be a `[Singleton]`, and the host cannot make such an entity (Section 1.15.1.1). Should the type
+arguments become part of the type that the host is told and has to answer with? Then all four could be allowed. And may
+generic code use its own type parameter there, as in `Entity.findAll<T>()`?
+
 **Component dynamic add/remove**
 Components are extern and data-only (host-provided). The component set is fixed at construction time by the entity
 declaration. Dynamic add/remove would require host engine support and is not a language-level feature.

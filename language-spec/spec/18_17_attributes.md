@@ -35,7 +35,7 @@ entity OldMerchant { ... }
 
 | Attribute             | Applies To         | Parameters                               | Effect                                                                                                       |
 |-----------------------|--------------------|------------------------------------------|--------------------------------------------------------------------------------------------------------------|
-| `[Singleton]`         | entity             | *(none)*                                 | Enforces at most one instance. Enables `Entity.getOrCreate<T>()` and auto-resolution in `@speaker` dialogue. |
+| `[Singleton]`         | entity             | *(none)*                                 | Enforces at most one instance. Enables `Entity.getOrCreate<T>()` and auto-resolution in `@speaker` dialogue. Not on an entity with type parameters (Section 1.15.1.1). |
 | `[Deprecated(msg)]`   | any declaration    | `msg`: string (positional)               | Compiler warning when referenced. Message shown in language server.                                          |
 | `[Locale(tag)]`       | dlg                | `tag`: string (positional)               | Marks this `dlg` as a locale-specific structural override. See [Section 1.26](#126-localization).               |
 | `[Import(lib, ...)]`  | extern declaration | See [Section 1.25.2](#1252-library-imports) | Marks an extern as loaded from a native library rather than provided by the runtime.                         |

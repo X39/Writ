@@ -42,7 +42,8 @@ contract_decl  = 'contract' IDENT [ generic_params ] '{'
 impl_decl      = 'impl' [ contract 'for' ] type '{'
                  { [ visibility ] ( fn_decl | op_decl ) } '}' ;
 
-entity_decl    = 'entity' IDENT '{' { entity_member } '}' ;
+entity_decl    = 'entity' IDENT [ generic_params ] '{'
+                 { entity_member } '}' ;
 entity_member  = [ visibility ] property | use_decl
                | [ visibility ] fn_decl | on_decl ;
 property       = [ 'mut' ] IDENT ':' type [ '=' expr ] sep ;
