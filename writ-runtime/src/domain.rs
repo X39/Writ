@@ -12,7 +12,7 @@ use writ_module::heap::{read_blob, read_string};
 use writ_module::signature::TypeSignature;
 use writ_module::token::MetadataToken;
 
-use crate::entity::EntityType;
+use crate::entity::{ComponentType, EntityType};
 use crate::error::RuntimeError;
 use crate::loader::LoadedModule;
 
@@ -243,14 +243,32 @@ impl Domain {
 
     /// The name of an entity type with its namespace, such as `npc::Guard`.
     pub fn entity_type_name(&self, entity_type: &EntityType) -> Option<String> {
-        let module = &self.modules.get(entity_type.module_idx)?.module;
-        let type_def = module.type_defs.get(entity_type.type_def_idx)?;
+        self.type_name_at(entity_type.module_idx, entity_type.type_def_idx)
+    }
+
+    fn type_name_at(&self, module_idx: usize, type_def_idx: usize) -> Option<String> {
+        let module = &self.modules.get(module_idx)?.module;
+        let type_def = module.type_defs.get(type_def_idx)?;
         let read = |offset| writ_module::heap::read_string(&module.string_heap, offset).ok();
         let (namespace, name) = (read(type_def.namespace)?, read(type_def.name)?);
         Some(match namespace {
             "" => name.to_string(),
             namespace => format!("{namespace}::{name}"),
         })
+    }
+
+    /// The name of a component type with its namespace, such as `body::Health`.
+    pub fn component_type_name(&self, component: &ComponentType) -> Option<String> {
+        self.type_name_at(component.module_idx, component.type_def_idx)
+    }
+
+    /// The name of the field at this place of a component type.
+    pub fn component_field_name(&self, component: &ComponentType, field: usize) -> Option<&str> {
+        let module = &self.modules.get(component.module_idx)?.module;
+        module.type_defs.get(component.type_def_idx)?;
+        let field = module.type_field_range(component.type_def_idx).nth(field)?;
+        let name = module.field_defs[field].name;
+        writ_module::heap::read_string(&module.string_heap, name).ok()
     }
 
     fn is_entity_type(&self, entity_type: &EntityType) -> bool {

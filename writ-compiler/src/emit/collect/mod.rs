@@ -296,13 +296,19 @@ pub fn collect_defs(
                 collect_global(*def_id, def_map, asts, interner, builder, diags);
             }
             TypedDecl::FieldDefault {
-                owner, field, ty, ..
+                owner,
+                component,
+                field,
+                ty,
+                ..
             } => {
-                collect_field_default(
+                collect_initial_value(
                     typedef_handles[owner],
                     *owner,
+                    *component,
                     field,
                     *ty,
+                    def_map,
                     interner,
                     builder,
                 );
@@ -338,11 +344,14 @@ pub(crate) fn field_default_name(field: &str) -> String {
     format!("default {field}")
 }
 
-fn collect_field_default(
+#[allow(clippy::too_many_arguments)] // everything that a row needs
+fn collect_initial_value(
     handle: TypeDefHandle,
     owner: DefId,
+    component: Option<DefId>,
     field: &str,
     ty: Ty,
+    def_map: &DefMap,
     interner: &TyInterner,
     builder: &mut ModuleBuilder,
 ) {
@@ -356,10 +365,22 @@ fn collect_field_default(
         &mut builder.blob_heap,
     );
     let flags = method_flags(false, true, false, HookKind::None);
-    let name = field_default_name(field);
+    let name = match component {
+        // A component of another namespace can have the same name.
+        Some(component) => {
+            let component = def_map.get_entry(component).full_name();
+            format!("use {component} {field}")
+        }
+        None => field_default_name(field),
+    };
     let method = builder.add_methoddef(Some(handle), &name, signature, flags, None, 0);
-    builder.set_field_default(handle, field, method);
     let token = MetadataToken::new(TableId::MethodDef, (method.0 + 1) as u32);
+    if let Some(component) = component {
+        let field = (owner, component, field.to_string());
+        builder.component_values.insert(field, token);
+        return;
+    }
+    builder.set_field_default(handle, field, method);
     builder
         .field_defaults
         .insert((owner, field.to_string()), token);

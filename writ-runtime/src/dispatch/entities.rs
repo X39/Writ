@@ -1,13 +1,17 @@
-use crate::entity::{EntityState, EntityType};
+use crate::entity::{ComponentType, ComponentValues, EntityState, EntityType};
+use crate::frame::CallFrame;
 use crate::gc::GcHeap;
 use crate::heap::HeapObject;
 use crate::host::{HostRequest, HostResponse, RequestId};
 use crate::loader::LoadedModule;
-use crate::type_specs::{is_any_entity, is_entity_type};
-use crate::value::{EntityId, Value};
-use writ_module::HookKind;
+use crate::type_specs::{is_any_entity, is_entity_type, resolve_type_location};
+use crate::value::{EntityId, HeapRef, Value};
+use writ_module::heap::{read_blob, read_string};
 use writ_module::instruction::ArrayDefaultKind;
+use writ_module::tables::{ComponentInit, ComponentSlotRow, FieldDefRow, TableId};
+use writ_module::{HookKind, MetadataToken};
 
+use super::calls::resolve_call_target;
 use super::{ExecContext, ExecutionResult, helpers};
 
 /// Gives the value, or ends the instruction: it crashes, or it waits for the host.
@@ -84,7 +88,11 @@ pub(crate) fn type_of_answer(
     match answer {
         HostResponse::EntityType(None) => Ok(None),
         HostResponse::EntityType(Some(found)) if is_any_entity(&found, modules) => Ok(None),
-        HostResponse::EntityType(Some(found)) if is_entity_type(&found, modules) => Ok(Some(found)),
+        HostResponse::EntityType(Some(found)) if is_entity_type(&found, modules) => {
+            // Asked only about an entity whose fields the runtime does not have.
+            field_defaults(&found, modules)?;
+            Ok(Some(found))
+        }
         HostResponse::EntityType(Some(found)) => Err(format!(
             "the host gives entity {index}:{generation} a type that is no entity type: {found:?}"
         )),
@@ -97,16 +105,170 @@ pub(crate) fn type_of_answer(
     }
 }
 
+// ── Initial values ─────────────────────────────────────────────
+
+/// A method of a loaded program: its module, and which one it is there.
+type Method = (usize, usize);
+
+/// The methods that give the script fields of an entity type their defaults. It is an
+/// error if a field has none.
+fn field_defaults(
+    entity_type: &EntityType,
+    modules: &[LoadedModule],
+) -> Result<Vec<Method>, String> {
+    let module = &modules[entity_type.module_idx].module;
+    let fields = module.type_field_range(entity_type.type_def_idx);
+    let default = |field: &FieldDefRow| {
+        if !field.init.is_null() {
+            return resolve_call_target(field.init.0, modules, entity_type.module_idx);
+        }
+        let name = |offset| read_string(&module.string_heap, offset).unwrap_or("?");
+        let owner = name(module.type_defs[entity_type.type_def_idx].name);
+        let field = name(field.name);
+        Err(format!(
+            "an entity of type `{owner}` can only be made with `new`, since its field `{field}` has no default"
+        ))
+    };
+    module.field_defs[fields].iter().map(default).collect()
+}
+
+/// The components of an entity type, and for each of them the fields that start with a
+/// value and the methods that give it.
+fn component_defaults(
+    entity_type: &EntityType,
+    modules: &[LoadedModule],
+) -> Result<Vec<(ComponentType, Vec<(usize, Method)>)>, String> {
+    let owner = (entity_type.type_def_idx + 1) as u32;
+    let owner = MetadataToken::new(TableId::TypeDef.as_u8(), owner);
+    let loaded = &modules[entity_type.module_idx];
+    let slots = loaded.module.component_slots.iter();
+    let slots = slots.filter(|slot| slot.owner_entity == owner);
+    let component = |slot: &ComponentSlotRow| {
+        let token = slot.component_type;
+        let (module_idx, type_def_idx) =
+            resolve_type_location(entity_type.module_idx, token, modules)
+                .ok_or_else(|| format!("the type 0x{:08x} of a component is not there", token.0))?;
+        let values = read_blob(&loaded.module.blob_heap, slot.init).ok();
+        let values = values.and_then(ComponentInit::decode);
+        let values = values.ok_or("the initial values of a component are damaged")?;
+        let value = |value: &ComponentInit| {
+            let row = value.field.row_index().unwrap_or(0).checked_sub(1);
+            let field = match (row, value.field.table_id()) {
+                (Some(row), 5) => loaded.field_def_locations.get(row as usize).map(|field| {
+                    (
+                        entity_type.module_idx,
+                        field.owner_type_idx,
+                        field.field_offset,
+                    )
+                }),
+                (Some(row), 6) => {
+                    let field = loaded.resolved_refs.fields.get(&row);
+                    field.map(|field| (field.module_idx, field.owner_type_idx, field.field_offset))
+                }
+                _ => None,
+            };
+            let place = match field {
+                Some((module, owner, place)) if (module, owner) == (module_idx, type_def_idx) => {
+                    place
+                }
+                _ => return Err("an initial value is for no field of its component".to_string()),
+            };
+            let method = resolve_call_target(value.method.0, modules, entity_type.module_idx)?;
+            Ok((place, method))
+        };
+        let values: Result<_, String> = values.iter().map(value).collect();
+        Ok((ComponentType::new(module_idx, type_def_idx), values?))
+    };
+    slots.map(component).collect()
+}
+
+/// Work out initial values. They are code of the script, so it runs like all other code,
+/// and the instruction runs again when the next value is there. Whoever uses the values
+/// has to clear `CallFrame::initial` once the instruction is done.
+fn initial_values(
+    ctx: &mut ExecContext<'_>,
+    methods: &[Method],
+) -> Result<Vec<Value>, ExecutionResult> {
+    let frame = ctx.task.call_stack.last_mut().unwrap();
+    let Some(&(module_idx, method_idx)) = methods.get(frame.initial.len()) else {
+        return Ok(frame.initial.clone());
+    };
+    let bodies = &ctx.modules[module_idx].module.method_bodies;
+    let Some(body) = bodies.get(method_idx) else {
+        let message = "the method of an initial value has no body";
+        return Err(ExecutionResult::Crash(message.into()));
+    };
+    frame.pc -= 1;
+    let registers = body.register_types.len();
+    let frame = CallFrame::new_in_module(module_idx, method_idx, registers, INITIAL_VALUE_SINK);
+    ctx.task.call_stack.push(frame);
+    Err(ExecutionResult::Continue)
+}
+
+/// The script fields of an entity. One that the host made gets them when a script uses
+/// them for the first time.
+pub(super) fn fields_of(
+    ctx: &mut ExecContext<'_>,
+    entity: EntityId,
+) -> Result<HeapRef, ExecutionResult> {
+    let fields = match ctx.entity_registry.fields(entity) {
+        Some(fields) => fields,
+        None => {
+            let found = entity_type(ctx, entity)?;
+            let methods = found
+                .as_ref()
+                .map(|found| field_defaults(found, ctx.modules));
+            let methods = methods.transpose().map_err(ExecutionResult::Crash)?;
+            let (Some(found), Some(methods)) = (found, methods.filter(|all| !all.is_empty()))
+            else {
+                let EntityId {
+                    index, generation, ..
+                } = entity;
+                let message = format!("entity {index}:{generation} has no script fields");
+                return Err(ExecutionResult::Crash(message));
+            };
+            let values = initial_values(ctx, &methods)?;
+            let fields = ctx.heap.alloc_struct_initialized(u32::MAX, None, values);
+            ctx.entity_registry.adopt(entity, found, fields);
+            fields
+        }
+    };
+    ctx.task.call_stack.last_mut().unwrap().initial.clear();
+    Ok(fields)
+}
+
+/// The methods of `component_defaults` in their order.
+fn methods_of(components: &[(ComponentType, Vec<(usize, Method)>)]) -> Vec<Method> {
+    let values = components.iter().flat_map(|(_, values)| values);
+    values.map(|(_, method)| *method).collect()
+}
+
+/// The components with the values that these methods gave.
+fn with_values(
+    components: Vec<(ComponentType, Vec<(usize, Method)>)>,
+    values: &[Value],
+) -> Vec<ComponentValues> {
+    let mut values = values.iter();
+    let with_values = |(component, fields): (ComponentType, Vec<(usize, Method)>)| {
+        let places = fields.iter().map(|(place, _)| *place);
+        let fields = places.zip(values.by_ref().copied()).collect();
+        ComponentValues { component, fields }
+    };
+    components.into_iter().map(with_values).collect()
+}
+
 /// Have the host make an entity. Until `init`, it is pending.
 fn spawn(
     ctx: &mut ExecContext<'_>,
     entity_type: EntityType,
     fields: Vec<Value>,
+    components: Vec<ComponentValues>,
 ) -> Result<EntityId, ExecutionResult> {
     let request = HostRequest::EntitySpawn {
         task_id: ctx.task.id,
         entity_type: entity_type.clone(),
         fields: fields.clone(),
+        components,
     };
     let entity = match ask(ctx, request)? {
         HostResponse::EntityHandle(entity) | HostResponse::Value(Value::Entity(entity)) => entity,
@@ -178,8 +340,14 @@ pub(super) fn exec_spawn_entity(
         Ok(validated) => validated,
         Err(error) => return ExecutionResult::Crash(error),
     };
-    let entity = or_end!(spawn(ctx, entity_type, fields));
-    ctx.task.call_stack.last_mut().unwrap().registers[r_dst] = Value::Entity(entity);
+    let components =
+        or_end!(component_defaults(&entity_type, ctx.modules).map_err(ExecutionResult::Crash));
+    let values = or_end!(initial_values(ctx, &methods_of(&components)));
+    let components = with_values(components, &values);
+    let entity = or_end!(spawn(ctx, entity_type, fields, components));
+    let frame = ctx.task.call_stack.last_mut().unwrap();
+    frame.initial.clear();
+    frame.registers[r_dst] = Value::Entity(entity);
     ExecutionResult::Continue
 }
 
@@ -360,25 +528,34 @@ pub(super) fn exec_get_or_create(
     r_dst: u16,
     type_idx: u32,
 ) -> ExecutionResult {
-    let (entity_type, field_count) = match resolve_entity_type(ctx, type_idx) {
+    let resolved = resolve_entity_type(ctx, type_idx).and_then(|(entity_type, _)| {
+        let fields = field_defaults(&entity_type, ctx.modules)?;
+        let components = component_defaults(&entity_type, ctx.modules)?;
+        Ok((entity_type, fields, components))
+    });
+    let (entity_type, fields, components) = match resolved {
         Ok(resolved) => resolved,
         Err(error) => return ExecutionResult::Crash(format!("GetOrCreate: {error}")),
     };
-    if field_count != 0 {
-        return ExecutionResult::Crash(format!(
-            "GetOrCreate: entity TypeDef has {field_count} script field(s); singleton construction requires explicit field initialization"
-        ));
-    }
+    // The initial values are other code, so after them the host is asked once more.
     let found = or_end!(find(ctx, Some(entity_type.clone())));
-    let entity = match found.first() {
-        Some(entity) => *entity,
-        None => or_end!(spawn(ctx, entity_type, vec![])),
-    };
-    let frame = ctx.task.call_stack.last_mut().unwrap();
-    frame.registers[r_dst as usize] = Value::Entity(entity);
-    if found.is_empty() {
-        or_end!(init(ctx, entity));
+    let at = ctx.task.call_stack.len() - 1;
+    if let Some(entity) = found.first() {
+        let frame = &mut ctx.task.call_stack[at];
+        frame.initial.clear();
+        frame.registers[r_dst as usize] = Value::Entity(*entity);
+        return ExecutionResult::Continue;
     }
+    let mut methods = fields;
+    let field_count = methods.len();
+    methods.extend(methods_of(&components));
+    let mut fields = or_end!(initial_values(ctx, &methods));
+    let values = fields.split_off(field_count);
+    let components = with_values(components, &values);
+    let entity = or_end!(spawn(ctx, entity_type, fields, components));
+    ctx.task.call_stack[at].registers[r_dst as usize] = Value::Entity(entity);
+    or_end!(init(ctx, entity));
+    ctx.task.call_stack[at].initial.clear();
     ExecutionResult::Continue
 }
 
@@ -449,6 +626,9 @@ pub(super) fn exec_entity_is_alive(
 ///
 /// Lifecycle hook frames (on_create, on_destroy) do not return meaningful values.
 pub(super) const HOOK_RETURN_SINK: u16 = u16::MAX;
+
+/// A sentinel return_register value meaning "one more value for `CallFrame::initial`".
+pub(super) const INITIAL_VALUE_SINK: u16 = u16::MAX - 1;
 
 /// Push a lifecycle hook call frame onto the task's call stack.
 pub(super) fn push_hook_frame(

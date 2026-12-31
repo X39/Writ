@@ -576,6 +576,7 @@ mod tests {
             task_id: TaskId::new(0, 0),
             entity_type: crate::entity::EntityType::new(1, 4),
             fields: vec![],
+            components: vec![],
         };
         match host.on_request(RequestId(1), &req) {
             HostResponse::EntityHandle(made) => assert!(host.entities.contains(made)),
@@ -599,6 +600,7 @@ mod tests {
             task_id: TaskId::new(0, 0),
             entity_type: crate::entity::EntityType::new(1, 4),
             fields: vec![],
+            components: vec![],
         };
         match host.on_request(RequestId(1), &req) {
             HostResponse::EntityHandle(eid) => assert_eq!(eid.index, 42),

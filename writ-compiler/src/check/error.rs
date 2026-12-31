@@ -139,9 +139,9 @@ pub enum TypeError {
         duplicate_span: SimpleSpan,
         file: FileId,
     },
-    GetOrCreateEntityHasFields {
+    GetOrCreateWithoutDefault {
         type_name: String,
-        field_count: usize,
+        field_name: String,
         span: SimpleSpan,
         file: FileId,
     },
@@ -555,22 +555,20 @@ impl From<TypeError> for Diagnostic {
                     .with_help(help)
                     .build()
             }
-            TypeError::GetOrCreateEntityHasFields {
+            TypeError::GetOrCreateWithoutDefault {
                 type_name,
-                field_count,
+                field_name,
                 span,
                 file,
-            } => Diagnostic::error(
-                code::E0130,
-                format!(
-                    "`Entity.getOrCreate<{type_name}>()` requires a zero-script-field entity, but `{type_name}` declares {field_count} script field(s)"
-                ),
-            )
-            .with_primary(file, span, "these fields cannot be initialized by getOrCreate")
-            .with_help(format!(
-                "construct `{type_name}` with `new` and field initializers, or remove its script fields"
-            ))
-            .build(),
+            } => {
+                let message = format!(
+                    "`Entity.getOrCreate<{type_name}>()` needs a default for every field, but `{field_name}` has none"
+                );
+                Diagnostic::error(code::E0130, message)
+                    .with_primary(file, span, "with which value should it start?")
+                    .with_help(format!("give `{field_name}` a default, or make the entity with `new {type_name}`"))
+                    .build()
+            }
             TypeError::NotIterable {
                 ty_name,
                 span,

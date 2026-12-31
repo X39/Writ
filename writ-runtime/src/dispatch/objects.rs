@@ -4,6 +4,7 @@ use crate::value::{HeapRef, Value};
 use writ_module::instruction::ArrayDefaultKind;
 use writ_module::tables::FIELD_FLAG_READONLY;
 
+use super::entities::{fields_of, or_end};
 use super::{ExecContext, ExecutionResult, helpers};
 
 // ── Struct Object Model ────────────────────────────────────────
@@ -352,6 +353,9 @@ pub(super) fn exec_get_field(
         Err(error) => return ExecutionResult::Crash(error),
     };
     let object = frame.registers[r_obj];
+    if let Value::Entity(entity) = object {
+        or_end!(fields_of(ctx, entity));
+    }
     let target = match resolve_field_target(ctx, object, field_token) {
         Ok(target) => target,
         Err(error) => return ExecutionResult::Crash(format!("GetField: {error}")),
@@ -386,6 +390,9 @@ pub(super) fn exec_set_field(
     };
     let object = frame.registers[r_obj];
     let val = frame.registers[r_val];
+    if let Value::Entity(entity) = object {
+        or_end!(fields_of(ctx, entity));
+    }
     let target = match resolve_field_target(ctx, object, field_token) {
         Ok(target) => target,
         Err(error) => return ExecutionResult::Crash(format!("SetField: {error}")),

@@ -253,7 +253,8 @@ pub fn build_dot_completions(
             }
             // DIFF-02: Extern component types
             if let Some(components) = type_env.entity_components.get(def_id) {
-                for comp_name in components {
+                for component in components {
+                    let comp_name = &component.name;
                     items.push(CompletionItem {
                         label: comp_name.clone(),
                         kind: Some(CompletionItemKind::STRUCT),

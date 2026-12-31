@@ -6,7 +6,7 @@ use writ_diagnostics::FileId;
 use writ_module::attr::{
     ATTR_TAG_BOOL, ATTR_TAG_INT, ATTR_TAG_STRING, AttrValue, encode_attr_args,
 };
-use writ_module::tables::ATTR_OWNER_KIND_DECL;
+use writ_module::tables::{ATTR_OWNER_KIND_DECL, ComponentInit};
 
 use crate::ast::Ast;
 use crate::ast::decl::AstAttributeArg;
@@ -327,17 +327,30 @@ pub(super) fn collect_component_slots(
                     .unwrap_or(MetadataToken::NULL);
 
                 for slot in &entity_decl.component_slots {
-                    // Resolve component name to DefId.
-                    let comp_token = def_map
+                    let component = def_map
                         .find(&slot.component, entry.place())
-                        .and_then(|comp_id| {
-                            typedef_handles
-                                .get(&comp_id)
-                                .map(|h| MetadataToken::new(TableId::TypeDef, (h.0 + 1) as u32))
+                        .and_then(|component| Some((component, builder.token_for_def(component)?)));
+                    let Some((component, token)) = component else {
+                        continue; // An error of the name resolution
+                    };
+                    // `use` goes before the default of the component.
+                    let value = |field: String| {
+                        let given = (*def_id, component, field.clone());
+                        let given = builder.component_values.get(&given);
+                        let default = || {
+                            let key = (component, field.clone());
+                            builder.field_defaults.get(&key)
+                        };
+                        let method = given.or_else(default)?;
+                        let field = builder.field_token_by_name(component, &field)?;
+                        Some(ComponentInit {
+                            field: writ_module::MetadataToken(field),
+                            method: writ_module::MetadataToken(method.0),
                         })
-                        .unwrap_or(MetadataToken::NULL);
-
-                    builder.add_component_slot(entity_token, comp_token);
+                    };
+                    let fields = builder.field_names(component).into_iter();
+                    let values: Vec<_> = fields.filter_map(value).collect();
+                    builder.add_component_slot(entity_token, token, &values);
                 }
             }
         }

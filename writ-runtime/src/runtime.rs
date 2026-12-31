@@ -718,6 +718,9 @@ impl<H: RuntimeHost> Runtime<H> {
                 for reg in &frame.registers {
                     collect_value_refs(reg, &mut roots);
                 }
+                for value in &frame.initial {
+                    collect_value_refs(value, &mut roots);
+                }
                 match &frame.ending {
                     Some(Ending::Return(value)) => collect_value_refs(value, &mut roots),
                     Some(Ending::TailCall { args, .. }) => {

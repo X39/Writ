@@ -2,7 +2,7 @@
 
 use chumsky::span::SimpleSpan;
 
-use super::super::env::{FieldSig, LocalEnv};
+use super::super::env::{ComponentSig, FieldSig, LocalEnv};
 use super::super::error::TypeError;
 use super::super::ir::{TypedDecl, TypedExpr};
 use super::super::ty::TyKind;
@@ -213,12 +213,71 @@ pub(in crate::check) fn check_field_defaults(ctx: &mut CheckCtx, owner: DefId) -
         let value = check_default_in_declaration_scope(ctx, field, default);
         defaults.push(TypedDecl::FieldDefault {
             owner,
+            component: None,
             field: field.name.clone(),
             ty: field.ty,
             value,
         });
     }
+    let components = types.entity_components.get(&owner);
+    for component in components.into_iter().flatten() {
+        check_component_values(ctx, owner, component, &mut defaults);
+    }
     defaults
+}
+
+/// Check the values that an entity type gives to one of its components with `use`.
+fn check_component_values(
+    ctx: &mut CheckCtx,
+    owner: DefId,
+    component: &ComponentSig,
+    values: &mut Vec<TypedDecl>,
+) {
+    let entry = ctx.def_map.get_entry(owner);
+    let Some(def_id) = component.def_id else {
+        return;
+    };
+    let Some(fields) = ctx.type_env.component_fields.get(&def_id) else {
+        return;
+    };
+    let mut seen: Vec<(&str, SimpleSpan)> = Vec::new();
+    for (name, name_span, value) in &component.values {
+        if let Some((_, first_span)) = seen.iter().find(|(own, _)| own == name) {
+            ctx.emit_error(TypeError::DuplicateConstructionField {
+                field_name: name.clone(),
+                first_span: *first_span,
+                duplicate_span: *name_span,
+                file: entry.file_id,
+            });
+            continue;
+        }
+        seen.push((name, *name_span));
+        let Some(field) = fields.iter().find(|field| field.name == *name) else {
+            ctx.emit_error(TypeError::UnknownField {
+                ty_name: component.name.clone(),
+                field_name: name.clone(),
+                span: *name_span,
+                file: entry.file_id,
+            });
+            continue;
+        };
+        // The code belongs to the entity type.
+        let field = FieldSig {
+            span: *name_span,
+            decl_file: entry.file_id,
+            decl_namespace: entry.namespace.clone(),
+            decl_generics: super::super::env_build::build_generic_map(&entry.generics),
+            ..field.clone()
+        };
+        let value = check_default_in_declaration_scope(ctx, &field, value);
+        values.push(TypedDecl::FieldDefault {
+            owner,
+            component: Some(def_id),
+            field: field.name,
+            ty: field.ty,
+            value,
+        });
+    }
 }
 
 fn check_default_in_declaration_scope(

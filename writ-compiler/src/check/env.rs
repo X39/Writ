@@ -86,13 +86,24 @@ pub struct FieldSig {
     pub decl_generics: FxHashMap<String, u32>,
 }
 
+/// A component that an entity type declares with `use`.
+#[derive(Debug, Clone)]
+pub struct ComponentSig {
+    pub name: String,
+    /// `None` if there is no such component, which is an error elsewhere.
+    pub def_id: Option<DefId>,
+    /// The values that `use` gives, with the types of the fields that they are for still to
+    /// be checked. Those of another module are methods there.
+    pub values: Vec<(String, SimpleSpan, AstExpr)>,
+}
+
 /// The materialized type environment.
 #[derive(Debug)]
 pub struct TypeEnv {
     pub fn_sigs: FxHashMap<DefId, FnSig>,
     pub struct_fields: FxHashMap<DefId, Vec<FieldSig>>,
     pub entity_fields: FxHashMap<DefId, Vec<FieldSig>>,
-    pub entity_components: FxHashMap<DefId, Vec<String>>,
+    pub entity_components: FxHashMap<DefId, Vec<ComponentSig>>,
     pub enum_variants: FxHashMap<DefId, Vec<EnumVariantSig>>,
     pub contract_methods: FxHashMap<DefId, Vec<FnSig>>,
     /// The operators that a contract asks for. Their name is that of the contract in
@@ -199,11 +210,13 @@ impl TypeEnv {
                         );
                         env.entity_fields.insert(def_id, fields);
 
-                        let components: Vec<String> = entity_decl
-                            .component_slots
-                            .iter()
-                            .map(|s| s.component.clone())
-                            .collect();
+                        let slots = entity_decl.component_slots.iter();
+                        let components = slots.map(|slot| ComponentSig {
+                            name: slot.component.clone(),
+                            def_id: resolved.def_map.find(&slot.component, entry.place()),
+                            values: slot.overrides.clone(),
+                        });
+                        let components = components.collect();
                         env.entity_components.insert(def_id, components);
                     }
                 }

@@ -289,6 +289,7 @@ mod tests {
             task_id: TaskId::new(0, 0),
             entity_type: writ_runtime::EntityType::new(1, 4),
             fields: vec![],
+            components: vec![],
         };
         match host.on_request(RequestId(0), &req) {
             HostResponse::EntityHandle(_) => {}

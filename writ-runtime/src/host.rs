@@ -1,4 +1,4 @@
-use crate::entity::EntityType;
+use crate::entity::{ComponentValues, EntityType};
 use crate::gc::GcStats;
 use crate::host_entities::HostEntities;
 use crate::value::{EntityId, TaskId, Value};
@@ -61,6 +61,9 @@ pub enum HostRequest {
         /// The values of the script fields, in the order of their declaration. The runtime
         /// keeps them.
         fields: Vec<Value>,
+        /// The components that the type declares, with the values that they start with. From
+        /// then on the host owns them.
+        components: Vec<ComponentValues>,
     },
     /// Which entities of exactly this type live now? Without a type: which at all? The
     /// answer is `Entities`.
@@ -516,6 +519,7 @@ mod tests {
             task_id,
             entity_type: entity_type.clone(),
             fields: vec![],
+            components: vec![],
         };
         let HostResponse::EntityHandle(entity) = host.on_request(RequestId(0), &spawn) else {
             panic!("a new entity has a handle");

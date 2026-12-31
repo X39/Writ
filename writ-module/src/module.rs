@@ -162,6 +162,18 @@ impl Module {
         self.method_indices_owned_by(owner)
     }
 
+    /// The methods that give the initial value of a field. A script cannot call them.
+    pub fn initializer_methods(&self) -> Vec<crate::token::MetadataToken> {
+        let mut methods: Vec<_> = self.field_defs.iter().map(|field| field.init).collect();
+        for slot in &self.component_slots {
+            let values = crate::heap::read_blob(&self.blob_heap, slot.init).ok();
+            let values = values.and_then(crate::tables::ComponentInit::decode);
+            methods.extend(values.unwrap_or_default().iter().map(|value| value.method));
+        }
+        methods.retain(|method| !method.is_null());
+        methods
+    }
+
     /// Return the FieldDef indices of the 0-based TypeDef row.
     pub fn type_field_range(&self, type_idx: usize) -> std::ops::Range<usize> {
         // A list index of zero means that the type has no fields.

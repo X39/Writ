@@ -984,11 +984,12 @@ pub(crate) fn instruction_of_frame(
     index: usize,
     modules: &[LoadedModule],
     root_module_idx: usize,
-    entities: &EntityRegistry,
+    registry: &EntityRegistry,
 ) -> usize {
     let frame = &task.call_stack[index];
     let is_innermost = index + 1 == task.call_stack.len();
-    // DESTROY_ENTITY runs a second time once the hook of the entity is done.
+    // DESTROY_ENTITY runs a second time once the hook of the entity is done, and an
+    // instruction that needs initial values once it has the next one.
     let runs_next = if is_innermost {
         task.state == TaskState::Suspended
             && matches!(
@@ -996,7 +997,8 @@ pub(crate) fn instruction_of_frame(
                 Some(SuspendReason::Breakpoint { .. } | SuspendReason::DebugStep { .. })
             )
     } else {
-        entity_in_destruction(frame, modules, root_module_idx, entities).is_some()
+        task.call_stack[index + 1].return_register == entities::INITIAL_VALUE_SINK
+            || entity_in_destruction(frame, modules, root_module_idx, registry).is_some()
     };
     if runs_next {
         frame.pc

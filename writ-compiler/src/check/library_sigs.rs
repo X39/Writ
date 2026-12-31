@@ -15,7 +15,7 @@ use writ_module::tables::{FIELD_FLAG_READONLY, HookKind, TypeDefKind};
 
 use crate::resolve::def_map::{DefEntry, DefId, DefKind, DefMap, DefVis};
 
-use super::env::{FieldSig, FnSig, ImplEntry, TypeEnv};
+use super::env::{ComponentSig, FieldSig, FnSig, ImplEntry, TypeEnv};
 use super::ty::{Ty, TyInterner, TyKind};
 
 // =============================================================================
@@ -659,11 +659,7 @@ pub fn inject_library_sigs(
             let row_1based = (type_idx + 1) as u32;
             let kind = TypeDefKind::from_u8(type_def.kind).unwrap_or(TypeDefKind::Struct);
 
-            // Only Struct and Class have fields (Entity has properties but that's separate)
-            if !matches!(
-                kind,
-                TypeDefKind::Struct | TypeDefKind::Class | TypeDefKind::Entity
-            ) {
+            if kind == TypeDefKind::Enum {
                 continue;
             }
 
@@ -679,6 +675,7 @@ pub fn inject_library_sigs(
             // Already has fields from user AST? Skip (library overrides user is wrong)
             if type_env.struct_fields.contains_key(&def_id)
                 || type_env.entity_fields.contains_key(&def_id)
+                || type_env.component_fields.contains_key(&def_id)
             {
                 continue;
             }
@@ -719,11 +716,28 @@ pub fn inject_library_sigs(
                 });
             }
 
-            if matches!(kind, TypeDefKind::Entity) {
-                type_env.entity_fields.insert(def_id, fields);
-            } else {
-                type_env.struct_fields.insert(def_id, fields);
-            }
+            let types = match kind {
+                TypeDefKind::Entity => &mut type_env.entity_fields,
+                TypeDefKind::Component => &mut type_env.component_fields,
+                _ => &mut type_env.struct_fields,
+            };
+            types.insert(def_id, fields);
+        }
+
+        // ---- Components of entities ----
+        for slot in &module.component_slots {
+            let named = |token: writ_module::MetadataToken| lib_type_token_map.get(&token.0);
+            let (Some(owner), Some(component)) =
+                (named(slot.owner_entity), named(slot.component_type))
+            else {
+                continue;
+            };
+            let components = type_env.entity_components.entry(owner.def_id);
+            components.or_default().push(ComponentSig {
+                name: def_map.get_entry(component.def_id).name.clone(),
+                def_id: Some(component.def_id),
+                values: vec![],
+            });
         }
 
         // ---- Impl blocks (method signatures) ----
@@ -737,6 +751,7 @@ pub fn inject_library_sigs(
             });
         // The methods that an entity declares itself count like an impl block of it.
         let is_core = crate::core_library::is_core_module(module);
+        let initial = module.initializer_methods();
         let entities = module.type_defs.iter().enumerate().filter(|(_, type_def)| {
             !is_core && TypeDefKind::from_u8(type_def.kind) == Some(TypeDefKind::Entity)
         });
@@ -746,7 +761,7 @@ pub fn inject_library_sigs(
             methods.retain(|&method| {
                 let token = writ_module::MetadataToken::new(7, (method + 1) as u32);
                 HookKind::from_flags(module.method_defs[method].flags) == HookKind::None
-                    && !module.field_defs.iter().any(|field| field.init == token)
+                    && !initial.contains(&token)
             });
             (token, writ_module::MetadataToken::NULL, methods)
         });

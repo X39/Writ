@@ -690,7 +690,7 @@ pub(super) fn check_typed_bracket_access(
                     .type_env
                     .entity_components
                     .get(&def_id)
-                    .map(|comps| comps.iter().any(|c| c == comp_name))
+                    .map(|comps| comps.iter().any(|c| c.name == comp_name))
                     .unwrap_or(false);
 
                 // Look up the component's type by searching for its DefId

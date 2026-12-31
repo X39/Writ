@@ -68,7 +68,7 @@ Every request has `{ id, task: {index, generation}, type, ...fields }`.
 | `type` | Additional fields |
 |---|---|
 | `externCall` | `name`, `externIndex`, `args` |
-| `entitySpawn` | `entityType` (`{ name }`), `fields` |
+| `entitySpawn` | `entityType` (`{ name }`), `fields`, `components` (`{ name, fields: { name, value }[] }[]`) |
 | `findEntities` | `entityType` or `null` for all |
 | `entityAlive`, `entityTypeOf` | `entity` |
 | `fieldRead` | `entity`, `fieldIndex` |

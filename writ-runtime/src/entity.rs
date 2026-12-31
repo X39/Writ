@@ -7,7 +7,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::error::RuntimeError;
-use crate::value::{EntityId, HeapRef};
+use crate::value::{EntityId, HeapRef, Value};
 
 /// Where in its life an entity is that the runtime keeps something about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,32 @@ impl EntityType {
             type_def_idx,
         }
     }
+}
+
+/// A component type of a loaded program, like `EntityType` for entities.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ComponentType {
+    pub module_idx: usize,
+    pub type_def_idx: usize,
+}
+
+impl ComponentType {
+    pub fn new(module_idx: usize, type_def_idx: usize) -> Self {
+        Self {
+            module_idx,
+            type_def_idx,
+        }
+    }
+}
+
+/// With which values a component of a new entity starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComponentValues {
+    pub component: ComponentType,
+    /// The place of the field in the component, and its value. A field that is not here
+    /// starts with a value that the host chooses.
+    pub fields: Vec<(usize, Value)>,
 }
 
 /// What the runtime keeps about one entity.
@@ -116,6 +142,16 @@ impl EntityRegistry {
     /// The entity is gone, and its script fields with it.
     pub(crate) fn end(&mut self, entity: EntityId) {
         self.entities.remove(&entity);
+    }
+
+    /// A script meets an entity of the host for the first time: these are its fields now.
+    pub(crate) fn adopt(&mut self, entity: EntityId, entity_type: EntityType, fields: HeapRef) {
+        let slot = self.entities.entry(entity).or_insert(EntitySlot {
+            state: EntityState::Alive,
+            entity_type: Some(entity_type),
+            fields: None,
+        });
+        slot.fields = Some(fields);
     }
 
     /// In which part of its life an entity is. `None` if the runtime keeps nothing about

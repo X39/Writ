@@ -473,10 +473,13 @@ pub enum TypedDecl {
     ExternComponent {
         def_id: DefId,
     },
-    /// The default of a field. It is a function of its own, without parameters.
+    /// The initial value of a field. It is a function of its own, without parameters.
     FieldDefault {
-        /// The type that has the field.
+        /// The type that gives the value.
         owner: DefId,
+        /// The component that has the field, if the value is one of `use` in an entity type.
+        /// Otherwise it is the default of a field of the owner.
+        component: Option<DefId>,
         field: String,
         ty: Ty,
         value: TypedExpr,

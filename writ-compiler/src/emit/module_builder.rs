@@ -215,6 +215,9 @@ pub struct ModuleBuilder {
     pub library_create_hooks: FxHashMap<DefId, MetadataToken>,
     /// The methods that return the default of a field, by the type and the name of it.
     pub field_defaults: FxHashMap<(DefId, String), MetadataToken>,
+    /// The method that returns the value that an entity type gives to a field of one of its
+    /// components.
+    pub component_values: FxHashMap<(DefId, DefId, String), MetadataToken>,
     /// What `==` does with the values of a type.
     pub equality: FxHashMap<DefId, crate::check::ir::Equality>,
     /// The structs that have a `mut` field.
@@ -294,6 +297,7 @@ impl ModuleBuilder {
             def_token_map: FxHashMap::default(),
             library_create_hooks: FxHashMap::default(),
             field_defaults: FxHashMap::default(),
+            component_values: FxHashMap::default(),
             equality: FxHashMap::default(),
             changeable_structs: FxHashSet::default(),
             method_order: FxHashMap::default(),
@@ -777,8 +781,9 @@ impl ModuleBuilder {
         &mut self,
         owner_entity: MetadataToken,
         component_type: MetadataToken,
+        values: &[ComponentInit],
     ) -> usize {
-        let init = self.blob_heap.intern(&ComponentInit::encode(&[]));
+        let init = self.blob_heap.intern(&ComponentInit::encode(values));
         self.component_slots.push(ComponentSlotRow {
             owner_entity,
             component_type,
@@ -1278,6 +1283,21 @@ impl ModuleBuilder {
     // =========================================================================
     // Body emission helpers (used by call.rs and expr.rs)
     // =========================================================================
+
+    /// The names of the fields of a type of this or another module, in their order.
+    pub fn field_names(&self, owner: DefId) -> Vec<String> {
+        let name = |offset| self.string_heap.get_str(offset).to_string();
+        let own = self.type_def_def_ids.iter();
+        if let Some(parent) = own.clone().position(|id| *id == Some(owner)) {
+            let fields = self.field_defs.iter();
+            let fields = fields.filter(|field| field.parent == TypeDefHandle(parent));
+            return fields.map(|field| name(field.row.name)).collect();
+        }
+        let parent = self.token_for_def(owner);
+        let fields = self.field_refs.iter();
+        let fields = fields.filter(|field| Some(field.parent) == parent);
+        fields.map(|field| name(field.name)).collect()
+    }
 
     /// Look up a field operand by parent type DefId and field name.
     ///

@@ -766,6 +766,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                 field,
                 ty,
                 value,
+                ..
             } => {
                 let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
                 emitter.lambda_ordinals = Some(&lambda_ordinals);

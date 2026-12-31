@@ -48,6 +48,8 @@ pub struct CallFrame {
     /// The entity whose destruction a crash has interrupted here. It is destroyed all the
     /// same.
     pub(crate) destroys: Option<EntityId>,
+    /// The initial values that the instruction that is running has worked out so far.
+    pub(crate) initial: Vec<Value>,
 }
 
 impl CallFrame {
@@ -62,6 +64,7 @@ impl CallFrame {
             return_register,
             ending: None,
             destroys: None,
+            initial: Vec::new(),
         }
     }
 
@@ -96,6 +99,7 @@ impl CallFrame {
             return_register,
             ending: None,
             destroys: None,
+            initial: Vec::new(),
         }
     }
 

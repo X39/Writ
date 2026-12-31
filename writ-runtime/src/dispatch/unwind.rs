@@ -12,6 +12,7 @@ use crate::loader::LoadedModule;
 use crate::task::{Task, TaskState};
 use crate::value::Value;
 
+use super::entities::{HOOK_RETURN_SINK, INITIAL_VALUE_SINK};
 use super::{ExecContext, ExecutionResult, entity_in_destruction, log_hook_crash};
 
 /// What the end of frames needs besides the task.
@@ -68,10 +69,11 @@ fn leave(
         task.return_value = Some(value);
         return Step::Returned(value);
     };
-    // HOOK_RETURN_SINK (u16::MAX) is used by lifecycle hook frames to discard the return
-    // value without writing to any caller register.
-    if return_register != u16::MAX {
-        caller.registers[return_register as usize] = value;
+    match return_register {
+        // Lifecycle hooks do not return meaningful values.
+        HOOK_RETURN_SINK => {}
+        INITIAL_VALUE_SINK => caller.initial.push(value),
+        register => caller.registers[register as usize] = value,
     }
     Step::Run
 }
@@ -92,6 +94,7 @@ pub(crate) fn go_on(task: &mut Task, floor: usize, around: &mut Surroundings<'_>
         }
         if let Some(handler) = frame.defer_stack.pop() {
             frame.pc = handler;
+            frame.initial.clear();
             frame.ending.get_or_insert(Ending::Unwind);
             return Step::Run;
         }

@@ -1462,10 +1462,10 @@ fn entity_get_or_create_accepts_zero_script_fields() {
 }
 
 #[test]
-fn entity_get_or_create_rejects_defaulted_script_fields() {
+fn entity_get_or_create_rejects_a_field_without_a_default() {
     let (_ast, diags) = typecheck_src(
         "[Singleton]
-         entity Guard { health: int = 100, }
+         entity Guard { health: int = 100, name: string, }
          pub fn test() {
              let guard = Entity.getOrCreate<Guard>();
          }",
@@ -1475,9 +1475,7 @@ fn entity_get_or_create_rejects_defaulted_script_fields() {
         .find(|diag| diag.code == "E0130")
         .unwrap_or_else(|| panic!("expected E0130, got {diags:?}"));
     assert!(
-        error
-            .message
-            .contains("requires a zero-script-field entity"),
+        error.message.contains("`name` has none"),
         "unexpected diagnostic: {error:?}"
     );
 }

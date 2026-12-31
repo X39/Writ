@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use writ_runtime::host::HostError;
 use writ_runtime::{
-    EntityId, EntityType, HostRequest, HostResponse, Runtime, RuntimeHost, TaskId, Value,
+    ComponentValues, EntityId, EntityType, HostRequest, HostResponse, Runtime, RuntimeHost, TaskId,
+    Value,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -71,6 +72,23 @@ pub struct WireEntityType {
     pub name: String,
 }
 
+/// With which values a component of a new entity starts. The host chooses the values of
+/// the fields that are not here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireComponentValues {
+    /// With its namespace, such as `body::Health`.
+    pub name: String,
+    pub fields: Vec<WireComponentField>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireComponentField {
+    pub name: String,
+    pub value: WireValue,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WireRequest {
@@ -96,6 +114,7 @@ pub enum WireOperation {
         entity_type: WireEntityType,
         /// The script fields, in the order of their declaration.
         fields: Vec<WireValue>,
+        components: Vec<WireComponentValues>,
     },
     /// Without a type, all entities.
     FindEntities {
@@ -239,6 +258,7 @@ pub fn request_to_wire<H: RuntimeHost>(
             task_id,
             entity_type,
             fields,
+            components,
         } => (
             *task_id,
             WireOperation::EntitySpawn {
@@ -246,6 +266,10 @@ pub fn request_to_wire<H: RuntimeHost>(
                 fields: fields
                     .iter()
                     .map(|value| value_to_wire(runtime, *value))
+                    .collect(),
+                components: components
+                    .iter()
+                    .map(|values| components_to_wire(runtime, values))
                     .collect(),
             },
         ),
@@ -346,6 +370,26 @@ fn entity_type_to_wire<H: RuntimeHost>(
     let name = runtime.domain().entity_type_name(entity_type);
     WireEntityType {
         name: name.unwrap_or_default(),
+    }
+}
+
+fn components_to_wire<H: RuntimeHost>(
+    runtime: &Runtime<H>,
+    values: &ComponentValues,
+) -> WireComponentValues {
+    let domain = runtime.domain();
+    let field = |(place, value): &(usize, Value)| {
+        let name = domain.component_field_name(&values.component, *place);
+        WireComponentField {
+            name: name.unwrap_or_default().to_string(),
+            value: value_to_wire(runtime, *value),
+        }
+    };
+    WireComponentValues {
+        name: domain
+            .component_type_name(&values.component)
+            .unwrap_or_default(),
+        fields: values.fields.iter().map(field).collect(),
     }
 }
 

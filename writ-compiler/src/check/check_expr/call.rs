@@ -934,12 +934,12 @@ pub(super) fn check_generic_call(
             if !finds
                 && let TyKind::Entity(def_id) = ctx.interner.kind(entity_type).clone()
                 && let Some(fields) = ctx.type_env.entity_fields.get(&def_id)
-                && !fields.is_empty()
+                && let Some(field) = fields.iter().find(|field| !field.has_default)
             {
                 let type_name = ctx.def_map.get_entry(def_id).name.clone();
-                ctx.emit_error(TypeError::GetOrCreateEntityHasFields {
+                ctx.emit_error(TypeError::GetOrCreateWithoutDefault {
                     type_name,
-                    field_count: fields.len(),
+                    field_name: field.name.clone(),
                     span,
                     file: ctx.current_file,
                 });
