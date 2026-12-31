@@ -441,10 +441,11 @@ impl Scheduler {
         }
         let message = task.crash_info.as_ref().map(|info| info.message.clone());
         let message = message.unwrap_or_default();
-        host.on_log(
-            LogLevel::Error,
-            &format!("task {} crashed: {message}", task.id.index),
-        );
+        let (level, end) = match task.cancelled {
+            true => (LogLevel::Debug, "ended: "),
+            false => (LogLevel::Error, "crashed: "),
+        };
+        host.on_log(level, &format!("task {} {end}{message}", task.id.index));
         for global_idx in std::mem::take(&mut task.atomic_locks) {
             self.global_locks.remove(&global_idx);
         }
@@ -616,6 +617,7 @@ impl Scheduler {
             let message = "task cancelled".to_string();
             let info = crash_info(task, message, modules, current_module_idx, registry);
             task.crash_info = Some(info);
+            task.cancelled = true;
             let mut around = Surroundings {
                 modules,
                 root_module_idx: current_module_idx,

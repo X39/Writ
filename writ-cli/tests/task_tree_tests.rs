@@ -167,6 +167,35 @@ fn a_handle_does_not_keep_a_child_alive() {
     assert_eq!(program.state(), TaskState::Completed);
 }
 
+/// Only a crash is an error, also one in a handler of a task that ends.
+#[test]
+fn the_end_of_a_child_is_no_error() {
+    let mut program = Program::start(
+        "fn broken() { defer { let none: int? = null; none!; } let one = slow(); }
+         pub fn main() {
+             spawn worker(1);
+             let other = spawn worker(2);
+             let number = slow();
+             cancel other;
+             tell(3);
+         }",
+    );
+    program.answer(0);
+    assert_eq!(program.told(), [2, 3, 1]);
+    let host = &program.runtime.host().host;
+    assert!(host.errors.is_empty(), "{:?}", host.errors);
+    assert_eq!(host.said.len(), 2, "{:?}", host.said);
+    assert!(host.said.iter().all(|line| !line.contains("crash")));
+
+    let program = Program::start(
+        "fn broken() { let none: int? = null; none!; }
+         pub fn main() { join spawn broken(); }",
+    );
+    let host = &program.runtime.host().host;
+    assert_eq!(host.errors.len(), 1, "{:?}", host.errors);
+    assert!(host.errors[0].contains("crashed"), "{:?}", host.errors);
+}
+
 /// The task is not done before its children are.
 #[test]
 fn a_task_waits_for_the_handlers_of_its_children() {

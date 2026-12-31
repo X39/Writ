@@ -76,6 +76,8 @@ pub struct Task {
     pub instructions_executed: u64,
     pub suspend_count: u32,
     pub atomic_locks: Vec<u32>,
+    /// A script, the host or the end of the parent ends the task. That is no crash.
+    pub(crate) cancelled: bool,
     /// The task is at its end, but handlers of its children still run.
     pub(crate) waits_for_children: bool,
     /// The entity that is gone once this task ends, because the task runs its
@@ -102,6 +104,7 @@ impl Task {
             suspend_count: 0,
             atomic_locks: Vec::new(),
             destroys: None,
+            cancelled: false,
             waits_for_children: false,
             questions: Questions::default(),
             suspend_reason: None,
