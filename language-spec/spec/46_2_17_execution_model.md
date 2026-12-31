@@ -74,7 +74,7 @@ The task moves from Running to Suspended and does not resume until the host or a
 | `CALL_EXTERN`                                    | Host executes native code. Suspends until host returns a result.     |
 | `SET_FIELD` (component field, post-construction) | Proxied to host via suspend-and-confirm (§2.14.2).                   |
 | `GET_FIELD` (component field)                    | Host provides the current native value.                              |
-| `GET_COMPONENT`                                  | Host resolves whether the entity has the component.                  |
+| `GET_COMPONENT`, `GET_COMPONENT_OPT`             | Host resolves whether the entity has the component.                  |
 | `SPAWN_ENTITY`                                   | After atomic script-field initialization, host provisions attached components. |
 | `INIT_ENTITY`                                    | Host confirms initialization before the entity becomes alive and `on_create` runs. |
 | `DESTROY_ENTITY`                                 | Notifies host of entity destruction after `on_destroy` completes.    |

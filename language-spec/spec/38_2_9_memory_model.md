@@ -110,7 +110,7 @@ only collected after it is destroyed AND unreachable from all GC roots.
 
 **Runtime guidance (entity storage):** Entities should be stored in a registry keyed by opaque handle IDs — a
 generation-indexed array is recommended, where each slot holds the entity's script state and a generation counter for
-handle validation (stale handles detected by generation mismatch). Component access via `GET_COMPONENT` should resolve
+handle validation (stale handles detected by generation mismatch). Component access should resolve
 against the entity's `ComponentSlot` list from the TypeDef metadata — a type-tag lookup returning the component
 reference or `None`. Singleton entities (marked `[Singleton]`) should be maintained in a per-type registry indexed by
 TypeDef token; `GET_OR_CREATE` checks this registry first. Until field-default initializers are represented in module

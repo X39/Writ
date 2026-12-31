@@ -311,8 +311,8 @@ Component access via `[]` lowers to IL instructions based on context:
 
 - `guard[Health]` on a known entity type (component declared in entity) → `GET_COMPONENT r_dst, r_guard, Health_type`.
   The compiler knows the component exists, so the result is `Health` (not `Option<Health>`).
-- `target[Health]` on a generic `Entity` reference → `GET_COMPONENT r_dst, r_target, Health_type`. Returns
-  `Option<Health>` because the entity may not have that component.
+- `target[Health]` on a generic `Entity` reference, or on an entity type that does not declare the component →
+  `GET_COMPONENT_OPT r_dst, r_target, Health_type`. The result is `Option<Health>`.
 
 ### 1.15.7.5 Construction Sequence
 

@@ -66,7 +66,7 @@ This means:
   entity or notifying the host. The host provisions components from ComponentSlot metadata.
 - `SET_FIELD` on a mutable script field -> runtime updates heap directly. A read-only field crashes before mutation.
 - `SET_FIELD` on component field -> runtime proxies to host, suspends until host confirms.
-- `GET_COMPONENT` -> runtime proxies to host.
+- `GET_COMPONENT`, `GET_COMPONENT_OPT` -> runtime proxies to host.
 - `DESTROY_ENTITY` -> runtime fires `on_destroy`, runs defers, removes from registry, notifies host.
 
 ## 2.14.5 Singleton Entities and the Host

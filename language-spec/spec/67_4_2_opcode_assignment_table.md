@@ -101,6 +101,7 @@ Opcodes are partitioned by category in the high byte (see §2.5 for the scheme).
 | `0x0807` | FIND_ALL        | RI32  |
 | `0x0808` | DESTROY_ENTITY  | R     |
 | `0x0809` | ENTITY_IS_ALIVE | RR    |
+| `0x080A` | GET_COMPONENT_OPT | var   |
 
 ## 0x09 — Arrays
 

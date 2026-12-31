@@ -17,8 +17,10 @@ pub struct HealthPotion {
 }
 
 pub fn heal(target: Entity, amount: int) {
-    let mut health = target[Health];
-    health.current += amount;
+    if let Option::Some(found) = target[Health] {
+        let mut health = found;
+        health.current += amount;
+    }
 }
 ```
 
@@ -268,8 +270,10 @@ pub struct HealthPotion {
 
 // Public — visible to any namespace
 pub fn heal(target: Entity, amount: int) {
-    let mut health = target[Health];
-    health.current += amount;
+    if let Option::Some(found) = target[Health] {
+        let mut health = found;
+        health.current += amount;
+    }
 }
 
 // Private — helper function, file-local
