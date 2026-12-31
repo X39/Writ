@@ -41,7 +41,7 @@ Primitives have fixed type tags in the type reference encoding:
 | `0x02`   | `float`  | Value     | 64-bit IEEE 754                                |
 | `0x03`   | `bool`   | Value     | Logical 0/1                                    |
 | `0x04`   | `string` | Reference | GC pointer to heap-allocated, immutable string |
-| `0x05`   | `Entity` | Value     | Opaque entity handle (generation-indexed)      |
+| `0x05`   | `Entity` | Value     | Opaque entity handle of the host               |
 
 `bool` occupies a full register slot at runtime even though it is logically 1 bit. The spec does not mandate
 bit-packing.

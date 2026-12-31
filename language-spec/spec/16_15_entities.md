@@ -4,6 +4,9 @@ Entities are game objects declared with the `entity` keyword. They combine prope
 hooks (`on`), and methods. Entities lower to classes with component fields, auto-generated contract implementations, and
 engine registrations.
 
+Entities in Writ are proxies of the host's entities, not copies. That is also why an entity type that is defined in a
+script works exactly like one that the host defined.
+
 ## 1.15.1 Entity Declaration
 
 ```writ
@@ -63,7 +66,7 @@ Components are always extern and data-only. See [Components](components.md) for 
 ## 1.15.2 Creating Entities
 
 Entities are constructed with the `new` keyword and brace syntax. The compiler knows the type is an entity and generates
-the appropriate IL (entity registration, component attachment, lifecycle hooks). Properties can be overridden.
+the appropriate IL (entity creation by the host, component attachment, lifecycle hooks). Properties can be overridden.
 
 ```writ
 let guard = new Guard {
@@ -172,10 +175,9 @@ entity Party {
 
 ## 1.15.5.1 Entity Handles
 
-Entity references are runtime-managed **handles** — opaque identifiers that the runtime resolves against its internal
-entity registry. Unlike classes (which are direct GC references to heap objects), entity handles add an indirection
-layer
-because entities can be explicitly destroyed while other code still holds references to them.
+Entity references are **handles**: opaque values that name an entity of the host. Unlike classes (which are direct GC
+references to heap objects), entity handles add an indirection layer
+because entities can disappear while other code still holds references to them.
 
 After `Entity.destroy(entity)` is called:
 
@@ -186,9 +188,7 @@ After `Entity.destroy(entity)` is called:
   None.
 - Use `Entity.isAlive(entity)` to check whether a handle refers to a live entity without crashing.
 
-The GC manages the handle objects themselves. An entity's memory is only collected after it is both destroyed (or never
-explicitly destroyed) AND unreachable from all GC roots. A dead handle that is still referenced keeps the handle object
-alive in the GC, but the underlying entity state is gone.
+An entity lives as long as the host has it. A handle does not keep it alive, and a dead handle stays a valid value.
 
 ```writ
 let guard = new Guard {};
@@ -234,9 +234,8 @@ an implicit `mut self` parameter.
 | `on interact(who: Entity)` | Host fires interaction event       | Game-specific interaction logic                   |
 
 `on destroy` is distinct from `on finalize`. Destruction is explicit and deterministic — the script calls
-`Entity.destroy(entity)`. Finalization is implicit and non-deterministic — the GC collects the object when it becomes
-unreachable. An entity that is destroyed will eventually be finalized by the GC, but finalization may also occur without
-explicit destruction (e.g., if all references to the entity are dropped).
+`Entity.destroy(entity)`. Finalization is implicit and non-deterministic — the GC collects the script fields of a
+destroyed entity. If a script drops all references to a live entity, the host decides whether it goes (IL spec §2.14.2).
 
 **Entity cleanup ordering:** When an entity is explicitly destroyed, the sequence is:
 
@@ -322,7 +321,7 @@ Component access via `[]` lowers to IL instructions based on context:
 ```writ
 LOAD_STRING   r1, "Steve"_idx
 SPAWN_ENTITY  r0, Guard_type, 1, r1 // atomically install all script fields,
-                                     // then register and notify the host
+                                     // then have the host make the entity
 INIT_ENTITY   r0                     // publish as alive and fire on_create
 ```
 
@@ -331,9 +330,9 @@ The full sequence:
 1. Evaluate exactly one initializer for every script field in declaration order and place the values in consecutive
    registers.
 2. **SPAWN_ENTITY** validates the type, exact field count, and initializer register range before any allocation,
-   registry update, destination write, request-id change, or host notification. It then creates the entity in pending
-   state with its complete script-field vector, evaluates the initial component values, and asks the host to provision
-   the declared components with them. It does not fire `on_create`.
+   destination write, request-id change, or host notification. It then evaluates the initial component values and has
+   the host make the entity with them. The entity is pending and has its complete script-field vector. It does not fire
+   `on_create`.
 3. **INIT_ENTITY** transitions the complete pending entity to alive, confirms host initialization, and fires
    `on_create`.
 

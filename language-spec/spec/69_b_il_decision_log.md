@@ -24,7 +24,7 @@
 | Closure mut captures         | **Shared capture class**                           | Compiler generates a class; both outer scope and closure reference it                                            |
 | Empty closures               | **Null target optimization**                       | No capture struct allocated if nothing is captured                                                                |
 | Dead entity access           | **Crash**                                          | Accessing a destroyed entity handle crashes the task                                                              |
-| Entity ownership             | **Runtime owns script state, host owns native**    | Extern component fields proxied through host API                                                                  |
+| Entity ownership             | **Runtime owns script fields, host owns the rest** | Writ entities are proxies of the host's entities, not copies; extern component fields proxied through host API     |
 | Save/load IL                 | **Include original IL in save**                    | PCs become invalid if scripts are recompiled                                                                      |
 | Self parameter               | **Explicit `self`/`mut self`**                     | Methods take explicit receiver; operators and lifecycle hooks have implicit self                                  |
 | Component back-ref           | **Hidden owner association**                       | Runtime/host associates a component with its entity during SPAWN_ENTITY; it is unreachable from Writ source and used internally for component access lowering |
@@ -56,7 +56,7 @@
 | TYPE_CHECK instruction       | **Dropped**                                        | No `is` operator, no inheritance, no `any` type — all cases covered by GET_TAG, IS_SOME, CALL_VIRT                |
 | LOAD_CONST instruction       | **Folded into LOAD_GLOBAL**                        | GlobalDef covers both; runtime optimizes constant reads via mutability flag                                       |
 | Opcode numbering             | **High byte = category, low byte = instruction**   | 16 categories × 256 slots; sub-ranges within 0x0A for Option/Result/Enum                                          |
-| Entity handles               | **Opaque registry-based handles**                  | Not direct GC pointers; runtime resolves against entity registry; dead handles crash on access                    |
+| Entity handles               | **Opaque handles of the host**                     | The host owns the entities; not direct GC pointers; dead handles crash on access                                  |
 | Entity destroy/isAlive       | **Static methods in Entity namespace**             | `Entity.destroy(e)` / `Entity.isAlive(e)` — not instance methods; lower to DESTROY_ENTITY / ENTITY_IS_ALIVE       |
 | Tick execution               | **Run-to-suspension, cooperative**                 | Tasks run until suspend/complete/crash; execution limits recommended, not mandated                                |
 | Task states                  | **Ready/Running/Suspended/Completed/Cancelled**    | Minimum viable set; runtimes may extend (e.g., Draining for atomics)                                              |

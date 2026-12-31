@@ -14,7 +14,7 @@ save:
 - All task call stacks (frames: method_id, pc, register values)
 - All global variable values
 - The full heap (all live GC objects: structs, arrays, strings, closures, delegates)
-- The entity registry (all live entities with their script-side field values)
+- The script fields of all live entities, with the handles of the entities
 - The task tree (parent-child relationships and root tasks)
 
 The following is explicitly **excluded** from the script save:

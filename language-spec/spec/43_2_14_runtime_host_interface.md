@@ -2,9 +2,9 @@
 
 **Status:** Resolved.
 
-The Writ runtime is embedded inside a host game engine. The runtime owns script state (IL execution, GC, entity
-registry) but depends on the host for native capabilities (rendering, physics, audio, input). This interface defines the
-contract between the two.
+The Writ runtime is embedded inside a host game engine. The runtime owns script state (IL execution, GC, script fields of
+entities) but depends on the host for the entities themselves and for native capabilities (rendering, physics, audio,
+input). This interface defines the contract between the two.
 
 ## 2.14.1 Architecture
 
@@ -18,7 +18,7 @@ contract between the two.
 |  Writ Runtime                                              |
 |    - IL interpreter              - GC                      |
 |    - Script state (heap)         - Task scheduler          |
-|    - Entity registry (script)    - Contract dispatch       |
+|    - Script fields of entities   - Contract dispatch       |
 +-----------------------------------------------------------+
 ```
 
@@ -30,7 +30,7 @@ engine's logic loop — the host processes changes on its own tick, not asynchro
 
 | Request                   | Data Provided                                           | Host Responsibility                                                                           |
 |---------------------------|---------------------------------------------------------|-----------------------------------------------------------------------------------------------|
-| **Entity spawned**        | type info, initial field values, component field values | Create native representation (sprite, physics body, etc.). Confirm when ready.                |
+| **Entity spawned**        | entity type, initial field values, component field values | Create native representation (sprite, physics body, etc.). Answer with the handle of the entity when ready. |
 | **Entity destroyed**      | entity handle                                           | Clean up native resources. Confirm when done.                                                 |
 | **Entity unreferenced**   | entity handle, is_singleton                             | Script has no more references. Host decides whether to keep or destroy native side.           |
 | **Component field write** | entity handle, component type, field id, new value      | Update native state (e.g., `sprite.visible = false`). Confirm when applied.                   |
@@ -38,13 +38,18 @@ engine's logic loop — the host processes changes on its own tick, not asynchro
 | **Extern function call**  | extern index, arguments                                 | Execute native implementation, return result.                                                 |
 | **Say / choice / wait**   | speaker, text/options, duration                         | Display dialogue, present choices, wait for time/input.                                       |
 | **Save requested**        | —                                                       | Runtime is about to serialize. Host should prepare (flush buffers, etc.). Confirm when ready. |
+| **Find entities**         | entity type                                             | Answer with the handles of all live entities of this type. For `Entity`: of all live entities. |
+| **Entity alive**          | entity handle                                           | Answer whether the entity exists.                                                             |
+| **Type of entity**        | entity handle                                           | Answer with its entity type, or with `Entity` if it has no type of its own in Writ.           |
+
+The last three are questions. The host may answer them at once, without waiting for its own tick.
 
 ## 2.14.3 Host -> Runtime (commands the host sends)
 
 | Command            | Data                                                      | Purpose                                           |
 |--------------------|-----------------------------------------------------------|---------------------------------------------------|
 | **Tick**           | delta time                                                | Advance script execution (resume suspended tasks) |
-| **Fire event**     | entity handle, event type (interact/create/destroy), args | Trigger entity lifecycle hooks                    |
+| **Fire event**     | entity handle, event type (interact/create/destroy), args | Trigger entity lifecycle hooks. When an entity with script fields disappears without `Entity.destroy`, the host fires `destroy`; its script fields end with it. |
 | **Start dialogue** | dlg method index, arguments                               | Begin a dialogue sequence                         |
 | **Request save**   | —                                                         | Ask the runtime to serialize VM state             |
 | **Load save**      | save data                                                 | Restore VM state from a save                      |
@@ -52,10 +57,21 @@ engine's logic loop — the host processes changes on its own tick, not asynchro
 
 ## 2.14.4 Entity Ownership Model
 
-**Decision:** The runtime owns all script-defined state. The host owns all native state.
+**Decision:** Entities in Writ are proxies of the host's entities, not copies. That is also why an entity type that is
+defined in a script works exactly like one that the host defined. The runtime owns all script-defined state. The host
+owns all native state.
 
-- **Script fields** (fields declared in `entity { ... }`): Stored in the runtime's GC heap. Accessed via `GET_FIELD` /
-  `SET_FIELD` directly.
+- **Entities**: The host owns them. An `Entity` value in a script is a handle to one of them, whether the script or the
+  host made it. What a handle contains is the host's decision; for the runtime it is opaque. The host guarantees:
+  - One entity has one handle, and a handle is never used again for another entity. So two handles are equal exactly if
+    they name the same entity.
+  - A handle can still be asked about after its entity is gone.
+  - The type of an entity does not change while it lives.
+  - A handle in a save names the same entity after the save is loaded.
+- **Script fields** (fields declared in `entity { ... }`): Owned by the runtime. Accessed via `GET_FIELD` / `SET_FIELD`
+  directly. If the host made the entity, its script fields start with their defaults (§2.16.5). An entity type that has a
+  script field without a default can only be made by `new`; a host that answers with such a type for another entity
+  crashes the calling task.
 - **Components** (always extern, e.g., `extern component Sprite { ... }`): Data-only schemas. Storage and implementation
   are host-provided. `GET_FIELD` / `SET_FIELD` on component fields are proxied through the host API. Components have no
   script-defined methods.
@@ -67,7 +83,7 @@ This means:
 - `SET_FIELD` on a mutable script field -> runtime updates heap directly. A read-only field crashes before mutation.
 - `SET_FIELD` on component field -> runtime proxies to host, suspends until host confirms.
 - `GET_COMPONENT`, `GET_COMPONENT_OPT` -> runtime proxies to host.
-- `DESTROY_ENTITY` -> runtime fires `on_destroy`, runs defers, removes from registry, notifies host.
+- `DESTROY_ENTITY` -> runtime fires `on_destroy`, runs defers, has the host destroy the entity.
 
 ## 2.14.5 Singleton Entities and the Host
 
@@ -75,8 +91,8 @@ This means:
 
 - When `getOrCreate<T>()` first creates a singleton, the runtime notifies the host so it can create the native
   representation.
-- The host may pre-register a native entity that should bind to a `[Singleton]` type. On `getOrCreate`, the runtime
-  binds to the existing native entity instead of asking the host to create a new one.
+- The host may already have an entity of a `[Singleton]` type. `getOrCreate` returns the one that "find entities" gives,
+  and only if there is none asks the host to create one.
 - When the runtime notifies the host of "entity unreferenced," the `is_singleton` flag tells the host this entity should
   likely be preserved (singletons are expected to exist for the lifetime of the game).
 
@@ -84,7 +100,7 @@ This means:
 
 The spec allows entities to be defined entirely in Writ scripts. The runtime MUST support these — it cannot refuse
 script-defined entities. However, the runtime is not required to provide a rendering/physics implementation for them. A
-script-only entity with no extern components is purely script state.
+script-only entity with no extern components needs nothing from the host but its handle.
 
 If a scripted entity uses extern components (`use Sprite { ... }`), the host MUST provide those components. If the host
 does not support a required extern component, entity spawning fails with a crash (same semantics as a failed library

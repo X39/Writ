@@ -14,7 +14,7 @@ do not expose manual memory management.
 | Classes                | **Reference**              | Heap (GC-managed)                        | Copy reference (shared object)                                      | Yes                                 |
 | Enums                  | **Value**                  | Register/stack (tag + inline payload)    | Copy tag + payload                                                  | Payload fields traced if references |
 | Arrays                 | **Reference**              | Heap (GC-managed)                        | Copy reference (shared)                                             | Yes                                 |
-| Entities               | **Reference (handle)**     | Entity runtime + GC heap                 | Copy handle                                                         | Yes                                 |
+| Entities               | **Reference (handle)**     | Host; script fields on the GC heap       | Copy handle                                                         | Yes                                 |
 | Components             | **Extern (host-owned)**    | Host-managed, accessed via entity handle | Via entity reference                                                | Host responsibility                 |
 | Closures/Delegates     | **Reference**              | Heap (GC-managed)                        | Copy reference                                                      | Yes                                 |
 
@@ -91,29 +91,19 @@ No special runtime types are needed — this is purely a compiler transformation
 
 ## 2.9.5 Entity Lifecycle
 
-Entities have **dual reachability** — they exist in the entity runtime's registry AND as GC-managed objects:
+Entities belong to the host (§2.14.4). The runtime owns their script fields:
 
-- **Alive:** In the entity registry. Handle is valid. Fields readable/writable.
-- **Destroyed:** `DESTROY_ENTITY` called. `on_destroy` fires, defer handlers run, entity removed from registry. Handle
-  becomes **dead**.
-- **Collected:** GC reclaims memory once the entity is both destroyed AND unreachable from any GC root.
+- **Alive:** The host has the entity. Fields are readable/writable.
+- **Dead:** `DESTROY_ENTITY` was called, or the host's entity is gone. `on_destroy` has fired.
+- **Collected:** GC reclaims the script fields of a dead entity.
 
 Accessing a dead entity handle (reading fields, calling methods, component access) is a **crash** — same severity as
 unwrapping None. Use `Entity.isAlive(entity)` (`ENTITY_IS_ALIVE` instruction) to check liveness without crashing.
 
-Entity handles are opaque runtime-managed identifiers, not direct GC pointers. The runtime resolves handles against its
-entity registry. Destruction marks the registry entry as dead but does not invalidate or null existing handles — they
-remain valid values that can be stored, passed, and compared. The GC manages the handle objects; an entity's memory is
-only collected after it is destroyed AND unreachable from all GC roots.
+Entity handles are opaque values of the host, not direct GC pointers. The death of an entity does not invalidate or null
+existing handles — they remain valid values that can be stored, passed, and compared.
 
 `Entity.getOrCreate<T>()` for a destroyed singleton **recreates it** (the semantics are get-or-*create*).
-
-**Runtime guidance (entity storage):** Entities should be stored in a registry keyed by opaque handle IDs — a
-generation-indexed array is recommended, where each slot holds the entity's script state and a generation counter for
-handle validation (stale handles detected by generation mismatch). Component access should resolve
-against the entity's `ComponentSlot` list from the TypeDef metadata — a type-tag lookup returning the component
-reference or `None`. Singleton entities (marked `[Singleton]`) should be maintained in a per-type registry indexed by
-TypeDef token; `GET_OR_CREATE` checks this registry first.
 
 ## 2.9.6 GC Roots
 
@@ -122,7 +112,7 @@ The GC traces from these roots:
 1. **All registers in all active task call stacks** — the IL type metadata tells the GC exactly which registers hold
    references at any PC (precise scanning, not conservative).
 2. **All global variables** — `global mut` and `const` holding reference types.
-3. **The entity registry** — all live (non-destroyed) entities.
+3. **The script fields of all live entities.**
 4. **The task handle tree** — handles to spawned tasks.
 
 ## 2.9.7 Garbage Collection

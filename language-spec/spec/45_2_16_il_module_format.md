@@ -81,9 +81,9 @@ failure is a runtime error and therefore crashes the current task. There is no c
 unqualified integer as a field ordinal and no fallback to field zero. Since this operand contract is incompatible
 with older binaries, version 10 readers reject all older module versions instead of attempting to reinterpret them.
 
-Entity allocation resolves its module-relative type operand before creating the instance. The runtime retains the
-resolved `(module, TypeDef)` identity with the entity for its complete lifetime, including the pending-construction
-state, and uses that identity for FieldRef owner checks and lifecycle-hook dispatch.
+Entity allocation resolves its module-relative type operand before creating the instance. The resolved
+`(module, TypeDef)` identity is the type of the entity for its complete lifetime. FieldRef owner checks and
+lifecycle-hook dispatch use it, also for entities that the host made (§2.14.2, "type of entity").
 
 `NEW` and `SPAWN_ENTITY` encode `r_dst:u16, type_token:u32, field_count:u16, r_base:u16` (12 bytes including the
 opcode). The initializer block contains one value per resolved TypeDef field in declaration/layout order. Before any
@@ -324,10 +324,9 @@ No defer table or exception table is needed in the method body. The defer stack 
 **Construction sequence:**
 
 1. Evaluate and pack one value per script field in declaration order.
-2. `SPAWN_ENTITY r, type_token, field_count, r_base` — Validate every operand before side effects. Allocate pending
-   entity storage already containing the complete script-field vector, retain its canonical type identity, evaluate the
-   initial component values, and notify the host to provision the ComponentSlot declarations with them. The
-   entity is not yet alive and `on_create` has not run.
+2. `SPAWN_ENTITY r, type_token, field_count, r_base` — Validate every operand before side effects. Evaluate the
+   initial component values and have the host make the entity with them. The complete script-field vector belongs to it
+   from the start. The entity is not yet alive and `on_create` has not run.
 3. `INIT_ENTITY r` — Transition the pending entity to alive, complete host initialization, and fire `on_create`.
 
 **Safety invariant:** Every `SPAWN_ENTITY` must be followed by exactly one `INIT_ENTITY` for the same entity before the

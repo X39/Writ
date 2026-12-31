@@ -79,6 +79,7 @@ The task moves from Running to Suspended and does not resume until the host or a
 | `INIT_ENTITY`                                    | Host confirms initialization before the entity becomes alive and `on_create` runs. |
 | `DESTROY_ENTITY`                                 | Notifies host of entity destruction after `on_destroy` completes.    |
 | `GET_OR_CREATE`                                  | May trigger entity spawn if the singleton does not yet exist.        |
+| `FIND_ALL`, `ENTITY_IS_ALIVE`                    | Host answers.                                                        |
 | `JOIN`                                           | Suspends until the target task reaches Completed or Cancelled state. |
 
 `SET_FIELD` and `GET_FIELD` on **script fields** (not component fields) are direct memory operations and are not
