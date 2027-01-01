@@ -233,3 +233,65 @@ fn a_listing_keeps_the_start_values() {
     let result = runtime.call_sync(main, vec![]);
     assert_eq!(result.map_err(|crash| crash.message), Ok(Value::Int(45)));
 }
+
+/// Load a program that may use so many instructions for its start values.
+fn build_within(source: &str, instructions: u64) -> Result<Runtime<Host>, String> {
+    let module = compile(&[source]).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let builder = RuntimeBuilder::new(module).with_host(Host::default());
+    let built = builder.with_gc().with_start_limit(instructions).build();
+    built.map_err(|error| error.to_string())
+}
+
+#[test]
+fn a_start_value_that_never_ends_is_stopped() {
+    let loops = [
+        "fn never() -> int { while true { } 1 }",
+        "fn never() -> int { never() + 1 }",
+        "fn never() -> int { let mut n = 0; while true { n = one(); } n }",
+        "fn never() -> int { let mut n = 0; atomic { while true { n += 1; } } n }",
+        "fn never() -> int { defer { while true { } } 1 }",
+        "fn never() -> int { let list = [1]; defer { while true { } } list[4] }",
+        "fn wait() { while true { } } fn never() -> int { let task = spawn wait(); join task; 1 }",
+        "extern fn greet(who: Entity);
+         entity Guard { number: int = 1 }
+         impl Speaker for Guard { fn speaker_name(self) -> string { while true { } \"a\" } }
+         fn never() -> int { greet(new Guard {}); 1 }",
+    ];
+    for never in loops {
+        let source = format!(
+            "{never} fn one() -> int {{ 1 }}
+             global mut first: int = one(); global mut second: int = never();"
+        );
+        let error = build_within(&source, 20_000).err().expect(never);
+        assert!(
+            error.contains("`second`") && error.contains("more instructions"),
+            "{never}: {error}"
+        );
+    }
+}
+
+#[test]
+fn the_limit_is_for_all_start_values_and_not_for_the_program() {
+    let source = "
+        extern fn tell(number: int);
+        fn sum(to: int) -> int { let mut sum = 0; for n in 0..to { sum += n; } sum }
+        global mut first: int = sum(20);
+        global mut second: int = sum(20);
+        pub fn main() -> int { sum(1000) + first + second }
+    ";
+    // As many as it needs, and one less.
+    let enough = (1..5000).find(|&limit| build_within(source, limit).is_ok());
+    let enough = enough.expect("it ends");
+    let error = build_within(source, enough - 1).err().unwrap();
+    assert!(error.contains("`second`"), "{error}");
+    let first = (1..enough).find(|&limit| {
+        let error = build_within(source, limit).err().unwrap();
+        error.contains("`second`")
+    });
+    assert!(first.unwrap() * 2 <= enough + 2, "{first:?} of {enough}");
+
+    let mut runtime = build_within(source, enough).unwrap();
+    let main = runtime.find_method("main").unwrap();
+    let value = runtime.call_sync(main, vec![]).unwrap();
+    assert_eq!(value, Value::Int(499_500 + 190 * 2));
+}

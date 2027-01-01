@@ -340,6 +340,8 @@ pub(crate) enum ExecutionResult {
     /// Task suspended for debug (breakpoint or step). Unlike Suspended(RequestId),
     /// this does not require a host response to resume — the DAP server controls resume.
     DebugSuspend,
+    /// The host allows no more instructions: see `Globals::steps_left`.
+    OutOfSteps,
 }
 
 /// Execution context bundling all parameters for a single instruction dispatch.
@@ -476,6 +478,13 @@ pub(crate) fn execute_one(
                 // so subsequent calls to debug_enabled() return false.
             }
         }
+    }
+
+    if let Some(left) = &mut globals.steps_left {
+        let Some(less) = left.checked_sub(1) else {
+            return ExecutionResult::OutOfSteps;
+        };
+        *left = less;
     }
 
     // Increment PC while we still hold `frame`. The `frame` borrow (a mutable sub-borrow

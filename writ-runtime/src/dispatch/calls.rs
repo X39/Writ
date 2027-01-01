@@ -1137,6 +1137,10 @@ fn try_speaker_dispatch(
             super::ExecutionResult::Crash(message) => {
                 unwind::crash(task, &message, saved_depth, &mut around);
             }
+            super::ExecutionResult::OutOfSteps => {
+                let message = "the host allows no more instructions";
+                unwind::crash(task, message, saved_depth, &mut around);
+            }
             super::ExecutionResult::Suspended(_) if task.gives_up_question() => {
                 let message = "a speaker name cannot wait for an answer of the host";
                 unwind::crash(task, message, saved_depth, &mut around);

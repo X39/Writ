@@ -659,3 +659,34 @@ fn a_failed_on_deserialize_is_logged_and_the_object_stays() {
         assert_eq!(finish(&mut restored, main), Some(Value::Int(6)));
     }
 }
+
+#[test]
+fn a_hook_that_never_ends_is_stopped() {
+    for hook in ["serialize", "deserialize"] {
+        let source = format!(
+            "class Sound {{ mut number: int, on {hook} {{ defer {{ tell(8); }} self.number += 1; while true {{ }} }} }}
+             pub fn main() -> int {{ let one = new Sound {{ number: 5 }}; let now = ask(0); one.number }}"
+        );
+        let module = program(&source);
+        let limited = |host| builder(&module, host, true).with_start_limit(10_000);
+        let mut runtime = limited(World::default()).build().unwrap();
+        let main = runtime.find_method("main").unwrap();
+        let main = runtime.spawn_task(main, vec![]).unwrap();
+        runtime.run_task(main, ExecutionLimit::Instructions(3));
+        let value = match runtime.save() {
+            Ok(bytes) => {
+                let mut restored = limited(World::default()).restore(&bytes).unwrap();
+                let errors = restored.host().host.errors.join("\n");
+                assert!(errors.contains("more instructions"), "{errors}");
+                finish(&mut restored, main)
+            }
+            Err(SaveError::Hook { reason, .. }) => {
+                assert!(reason.contains("more instructions"), "{reason}");
+                finish(&mut runtime, main)
+            }
+            Err(other) => panic!("{other}"),
+        };
+        let expected = if hook == "serialize" { 5 } else { 6 };
+        assert_eq!(value, Some(Value::Int(expected)), "on {hook}");
+    }
+}

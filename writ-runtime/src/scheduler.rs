@@ -167,6 +167,10 @@ impl Scheduler {
                     return ExecutionResult::Suspended(RequestId(0));
                 }
                 ExecutionResult::Continue => continue,
+                ExecutionResult::OutOfSteps => {
+                    self.tasks.get_mut(&task_id).unwrap().state = TaskState::Suspended;
+                    return ExecutionResult::OutOfSteps;
+                }
                 ExecutionResult::Completed(val) => {
                     return self.complete(task_id, val);
                 }

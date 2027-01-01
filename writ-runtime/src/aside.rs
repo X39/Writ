@@ -1,23 +1,25 @@
 //! Code of a script that runs to its end while the host waits for it: the start values of
 //! globals, and the hooks around saving.
 
+use crate::dispatch::ExecutionResult;
 use crate::gc::{GcHeap, GcStats};
 use crate::host::{HostRequest, HostResponse, LogLevel, RequestId, RuntimeHost};
 use crate::runtime::Runtime;
 use crate::scheduler::Scheduler;
 use crate::task::TaskState;
-use crate::value::Value;
+use crate::value::{TaskId, Value};
 
 /// Why such code has no result.
 pub(crate) struct Failure {
     pub reason: String,
-    /// It had to wait for the host, which is no crash. Nobody has heard of it yet.
-    pub waits: bool,
+    /// Otherwise it had to wait for the host or took too long. Nobody has heard of it yet.
+    pub is_crash: bool,
 }
 
 impl<H: RuntimeHost> Runtime<H> {
     /// Run a method to its end. All other tasks stand still, and the host has to answer at
-    /// once.
+    /// once. Code that waits or takes too many steps ends where it is, without its `defer`
+    /// handlers.
     pub(crate) fn run_aside(
         &mut self,
         module_idx: usize,
@@ -41,7 +43,7 @@ impl<H: RuntimeHost> Runtime<H> {
                         let reason = crash.map(|crash| crash.format_stacktrace());
                         return Err(Failure {
                             reason: reason.unwrap_or("it was cancelled".into()),
-                            waits: false,
+                            is_crash: true,
                         });
                     }
                     Some(_) => {}
@@ -56,14 +58,38 @@ impl<H: RuntimeHost> Runtime<H> {
                     &mut runtime.next_request_id,
                     &mut runtime.reflection,
                 );
-                if ran.is_none() && runtime.scheduler.ready_queue.is_empty() {
+                let stands = ran.is_none() && runtime.scheduler.ready_queue.is_empty();
+                if stands || matches!(ran, Some((_, ExecutionResult::OutOfSteps))) {
+                    let reason = match runtime.scheduler.globals.steps_left {
+                        Some(0) => "it takes more instructions than the host allows",
+                        _ => "it waits, but the host has to answer at once here",
+                    };
+                    runtime.abandon(task_id);
                     return Err(Failure {
-                        reason: "it waits, but the host has to answer at once here".into(),
-                        waits: true,
+                        reason: reason.into(),
+                        is_crash: false,
                     });
                 }
             }
         })
+    }
+
+    /// End a task and its children now. No code of them runs any more.
+    fn abandon(&mut self, task_id: TaskId) {
+        for task in self.scheduler.tasks.values_mut() {
+            let frames = task.call_stack.iter_mut();
+            frames.for_each(|frame| frame.defer_stack.clear());
+        }
+        self.scheduler.cancel_task_tree(
+            task_id,
+            &self.domain.modules,
+            self.user_module_idx,
+            &self.dispatch_table,
+            self.heap.as_mut(),
+            &mut WithoutDebugger(&mut self.host),
+            &mut self.next_request_id,
+            &mut self.reflection,
+        );
     }
 
     /// Do something with other tasks, but with the same globals and entities.

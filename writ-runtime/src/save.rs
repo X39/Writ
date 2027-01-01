@@ -53,7 +53,8 @@ pub enum SaveError {
     /// gone.
     #[error("the host holds objects of the scripts")]
     HostHoldsObjects,
-    /// The `on serialize` of an object has crashed, or it would have to wait for the host.
+    /// The `on serialize` of an object has crashed, it would have to wait for the host, or it
+    /// takes more instructions than `RuntimeBuilder::with_start_limit` allows.
     #[error("the `on serialize` of `{type_name}` failed: {reason}")]
     Hook { type_name: String, reason: String },
     /// A value names an object that is not there. The host can cause this if it gives a

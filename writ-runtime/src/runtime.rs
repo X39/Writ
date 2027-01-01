@@ -49,6 +49,7 @@ pub struct RuntimeBuilder<H: RuntimeHost = NullHost> {
     libraries: Vec<writ_module::Module>,
     host: H,
     use_gc: bool,
+    start_limit: Option<u64>,
 }
 
 impl RuntimeBuilder<NullHost> {
@@ -59,6 +60,7 @@ impl RuntimeBuilder<NullHost> {
             libraries: Vec::new(),
             host: NullHost::default(),
             use_gc: false,
+            start_limit: None,
         }
     }
 
@@ -85,6 +87,7 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
             libraries: self.libraries,
             host,
             use_gc: self.use_gc,
+            start_limit: self.start_limit,
         }
     }
 
@@ -113,6 +116,20 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
     /// Use MarkSweepHeap instead of the default BumpHeap.
     pub fn with_gc(mut self) -> Self {
         self.use_gc = true;
+        self
+    }
+
+    /// How many instructions may run while the host waits for them: for the start values of
+    /// all globals together in `build`, for all `on serialize` in one `Runtime::save`, and
+    /// for all `on deserialize` in `restore`. Without this, one that never ends stops the
+    /// host for ever.
+    ///
+    /// A start value beyond it is an error of `build` that names the variable. The limit
+    /// also ends an endless recursion before it has used up the memory, and it counts inside
+    /// of atomic sections. Code that it stops ends where it is, without `defer` handlers.
+    /// What a single instruction does, such as making a very long array, it does not limit.
+    pub fn with_start_limit(mut self, instructions: u64) -> Self {
+        self.start_limit = Some(instructions);
         self
     }
 
@@ -161,6 +178,7 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
             next_request_id: 1,
             reflection: ReflectionIndex::new(),
             uses_gc: self.use_gc,
+            start_limit: self.start_limit,
             program: OnceLock::new(),
         })
     }
@@ -178,6 +196,7 @@ pub struct Runtime<H: RuntimeHost = NullHost> {
     pub(crate) next_request_id: u32,
     pub(crate) reflection: ReflectionIndex,
     pub(crate) uses_gc: bool,
+    pub(crate) start_limit: Option<u64>,
     /// What `save` has to know about the modules. Worked out once, with the first one.
     pub(crate) program: OnceLock<Program>,
 }

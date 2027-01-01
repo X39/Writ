@@ -26,7 +26,7 @@ pub(super) fn before_saving<H: RuntimeHost>(runtime: &mut Runtime<H>) -> Result<
 pub(super) fn after_restoring<H: RuntimeHost>(runtime: &mut Runtime<H>) {
     let _ = call(runtime, HookKind::Deserialize, |host, name, failure| {
         // A crash is in the log already.
-        if failure.waits {
+        if !failure.is_crash {
             let message = format!("`on deserialize` of `{name}`: {}", failure.reason);
             host.on_log(LogLevel::Error, &message);
         }
@@ -73,6 +73,7 @@ fn call<H: RuntimeHost>(
     let entities = entities.into_iter();
     calls.extend(entities.map(|(key, hook, entity)| (key, hook, Value::Entity(entity))));
 
+    runtime.scheduler.globals.steps_left = runtime.start_limit;
     for (type_key, (module_idx, method_idx), value) in calls {
         // An earlier hook may have destroyed the entity.
         if let Value::Entity(entity) = value
@@ -87,5 +88,6 @@ fn call<H: RuntimeHost>(
             failed(&mut runtime.host, name.to_string(), failure)?;
         }
     }
+    runtime.scheduler.globals.steps_left = None;
     Ok(())
 }

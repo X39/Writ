@@ -12,6 +12,8 @@ pub struct Globals {
     /// The module and the row whose start value is worked out now. Those behind it have
     /// none yet. `None` once the modules are loaded.
     starting: Option<(usize, usize)>,
+    /// How many instructions may still run, if the host waits for them and has a limit.
+    pub(crate) steps_left: Option<u64>,
 }
 
 impl Globals {
@@ -36,6 +38,7 @@ impl Globals {
 impl<H: RuntimeHost> Runtime<H> {
     /// Give all globals their start values (spec 1.23.1).
     pub(crate) fn start_globals(&mut self) -> Result<(), RuntimeError> {
+        self.scheduler.globals.steps_left = self.start_limit;
         let modules = self.domain.modules.iter();
         let values = modules.map(|loaded| vec![Value::Void; loaded.module.global_defs.len()]);
         self.scheduler.globals.values = values.collect();
@@ -55,6 +58,7 @@ impl<H: RuntimeHost> Runtime<H> {
             }
         }
         self.scheduler.globals.starting = None;
+        self.scheduler.globals.steps_left = None;
         Ok(())
     }
 
