@@ -145,6 +145,18 @@ pub enum TypeError {
         span: SimpleSpan,
         file: FileId,
     },
+    /// The value of a constant is not known while compiling.
+    ValueNotConstant {
+        reason: &'static str,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    /// A start value reads a variable that gets its own one later.
+    ReadBeforeStart {
+        name: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
     /// An entity can only be made or found by its full type.
     EntityTypeNotFull {
         found: String,
@@ -537,6 +549,20 @@ impl From<TypeError> for Diagnostic {
             .with_primary(file, duplicate_span, "duplicate initializer")
             .with_secondary(file, first_span, "first initialized here")
             .build(),
+            TypeError::ValueNotConstant { reason, span, file } => {
+                let message = "the value of a constant must be known while compiling";
+                Diagnostic::error(code::E0136, message)
+                    .with_primary(file, span, reason)
+                    .with_help("use `global mut` for a value that is worked out while running")
+                    .build()
+            }
+            TypeError::ReadBeforeStart { name, span, file } => {
+                let message = format!("`{name}` has no value yet when this start value is worked out");
+                Diagnostic::error(code::E0137, message)
+                    .with_primary(file, span, "read too early")
+                    .with_help(format!("declare `{name}` above, since variables start in the order in which they are written"))
+                    .build()
+            }
             TypeError::EntityTypeNotFull {
                 found,
                 counts,

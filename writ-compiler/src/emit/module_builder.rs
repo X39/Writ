@@ -741,7 +741,7 @@ impl ModuleBuilder {
         name: &str,
         type_sig: u32,
         flags: u16,
-        init_value: u32,
+        init: MetadataToken,
         def_id: Option<DefId>,
     ) -> usize {
         let name_offset = self.string_heap.intern(name);
@@ -749,7 +749,7 @@ impl ModuleBuilder {
             name: name_offset,
             type_sig,
             flags,
-            init_value,
+            init,
         });
         self.global_def_def_ids.push(def_id);
         self.global_defs.len() - 1

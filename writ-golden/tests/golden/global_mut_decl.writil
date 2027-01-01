@@ -1,6 +1,11 @@
 .module "main" "0.1.0" {
     .extern "writ-runtime" "1.0.0"
-    .global "counter" int mut
+    .global "counter" int mut init 117440513
+    .method "value counter" () -> int static {
+        .reg r0 int
+        LOAD_INT r0, 0
+        RET r0
+    }
     .method "main" () -> void static {
         .locals {
             r0: int "x" [8, 10)

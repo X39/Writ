@@ -157,7 +157,7 @@ fn gc_preserves_reachable_global() {
     let mut builder = ModuleBuilder::new("test");
     builder.add_type_def("TestType", "", TypeDefKind::Struct, 0);
     // Add a global
-    builder.add_global_def("g", &[0x01], 0, &[]);
+    builder.add_global_def("g", &[0x01], 0, writ_module::MetadataToken::NULL);
     let body = MethodBody {
         register_types: vec![0; 2],
         code: encode(&[
@@ -265,7 +265,7 @@ fn gc_on_gc_complete_callback_fires() {
 fn gc_stats_accurate_counts() {
     let mut builder2 = ModuleBuilder::new("test2");
     builder2.add_type_def("TestType", "", TypeDefKind::Struct, 0);
-    builder2.add_global_def("g", &[0x01], 0, &[]);
+    builder2.add_global_def("g", &[0x01], 0, writ_module::MetadataToken::NULL);
     let body = MethodBody {
         register_types: vec![0; 3],
         code: encode(&[
@@ -358,7 +358,7 @@ fn gc_multiple_collections_progressive() {
     // Run multiple GC cycles, allocating and freeing progressively.
     let mut builder = ModuleBuilder::new("test");
     builder.add_type_def("TestType", "", TypeDefKind::Struct, 0);
-    builder.add_global_def("g", &[0x01], 0, &[]);
+    builder.add_global_def("g", &[0x01], 0, writ_module::MetadataToken::NULL);
     let body = MethodBody {
         register_types: vec![0; 2],
         code: encode(&[
@@ -421,7 +421,7 @@ fn gc_class_containing_array_field_survives() {
     // Add one field "items" (type blob [0x01] — only field count matters for allocation).
     builder.add_field_def("items", &[0x01], 0);
     // Add a global to hold the class ref so it survives as a GC root after task completion.
-    builder.add_global_def("g", &[0x01], 0, &[]);
+    builder.add_global_def("g", &[0x01], 0, writ_module::MetadataToken::NULL);
     let body = MethodBody {
         register_types: vec![0; 4],
         code: encode(&[

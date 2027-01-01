@@ -51,6 +51,8 @@ pub const E0132: &str = "E0132"; // a jump out of the block of a defer
 pub const E0133: &str = "E0133"; // a variable of the loop around a defer
 pub const E0134: &str = "E0134"; // something else than a component type in `entity[...]`
 pub const E0135: &str = "E0135"; // an entity made or found without its full type
+pub const E0136: &str = "E0136"; // a constant whose value is not known while compiling
+pub const E0137: &str = "E0137"; // a start value that reads a variable without a value
 
 // Warning codes
 pub const W0001: &str = "W0001"; // unused import

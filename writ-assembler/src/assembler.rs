@@ -173,7 +173,7 @@ pub fn assemble_module(ast: AsmModule) -> Result<Module, Vec<AssembleError>> {
     // 5. Global definitions
     for global in &ast.globals {
         let type_sig = encode_type_ref(&global.type_ref, &ctx);
-        let init = global.init_value.as_deref().unwrap_or(&[]);
+        let init = MetadataToken(global.init.unwrap_or(0));
         builder.add_global_def(&global.name, &type_sig, global.flags, init);
     }
 

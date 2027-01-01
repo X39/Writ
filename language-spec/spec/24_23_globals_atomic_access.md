@@ -15,6 +15,11 @@ global mut questLog: Map<string, QuestStatus> = Map::new();
 global mut partyMembers: List<Entity> = List::new();
 ```
 
+The initial value of a `global mut` may be any expression. It is evaluated once, when the module is loaded, before any
+other code of the module runs: modules after those they depend on, and within a module in the order of the GlobalDef rows
+(IL spec §2.16.5). The host must answer at once while this happens. If an initial value waits, crashes, or reads a global
+that has no value yet, the module does not load.
+
 ## 1.23.2 Concurrency Safety
 
 All reads and writes to `global mut` variables are implicitly serialized by the runtime. Individual read or write

@@ -181,7 +181,7 @@ with no fields has an empty range without using `field_list = 0`; zero is not a 
 | 12 | **ImplDef**           | type(token), contract(token), method_list                                                | Contract implementations                              |
 | 13 | **GenericParam**      | owner(token), owner_kind(u8), ordinal(u16), name(str)                                    | Type parameters on types/methods                      |
 | 14 | **GenericConstraint** | param(row:GenericParam), constraint(token)                                               | Bounds on type parameters                             |
-| 15 | **GlobalDef**         | name(str), type_sig(blob), flags(u16), init_value(blob)                                  | Constants and `global mut` variables                  |
+| 15 | **GlobalDef**         | name(str), type_sig(blob), flags(u16), init(token:MethodDef)                             | Constants and `global mut` variables                  |
 | 16 | **ExternDef**         | name(str), signature(blob), import_name(str), flags(u16)                                 | Extern function declarations                          |
 | 17 | **ComponentSlot**     | owner_entity(token:TypeDef), component_type(token), init(blob)                           | Entity → component bindings with their initial values |
 | 18 | **LocaleDef**         | dlg_method(token:MethodDef), locale(str), loc_method(token:MethodDef)                    | Dialogue locale dispatch                              |
@@ -208,6 +208,7 @@ mutability.
 
 **Initializer methods:** An initial value is stored as a static method without parameters that returns it. It may contain
 any expression. `FieldDef.init` names the method for the field's default; it is null exactly if `has_default` is clear.
+`GlobalDef.init` names the method for the value with which a constant or variable starts.
 `ComponentSlot.init` lists the initial values of a component:
 
 ```text

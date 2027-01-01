@@ -1,4 +1,5 @@
 use crate::value::Value;
+use writ_module::heap::read_string;
 
 use super::{ExecContext, ExecutionResult};
 
@@ -95,21 +96,13 @@ pub(super) fn exec_load_global(
     r_dst: u16,
     global_idx: u32,
 ) -> ExecutionResult {
-    let idx = global_idx as usize;
-    let Some(module_globals) = ctx.globals.get(ctx.current_module_idx) else {
-        return ExecutionResult::Crash(format!(
-            "LoadGlobal: module index {} out of range",
-            ctx.current_module_idx
-        ));
+    let value = match global(ctx, global_idx) {
+        Ok(place) => *place,
+        Err(end) => return end,
     };
-    if idx < module_globals.len() {
-        let val = module_globals[idx];
-        let frame = ctx.task.call_stack.last_mut().unwrap();
-        frame.registers[r_dst as usize] = val;
-        ExecutionResult::Continue
-    } else {
-        ExecutionResult::Crash(format!("LoadGlobal: index {} out of range", idx))
-    }
+    let frame = ctx.task.call_stack.last_mut().unwrap();
+    frame.registers[r_dst as usize] = value;
+    ExecutionResult::Continue
 }
 
 pub(super) fn exec_store_global(
@@ -117,20 +110,29 @@ pub(super) fn exec_store_global(
     global_idx: u32,
     r_src: u16,
 ) -> ExecutionResult {
-    let idx = global_idx as usize;
-    let val = ctx.task.call_stack.last().unwrap().registers[r_src as usize];
-    let Some(module_globals) = ctx.globals.get_mut(ctx.current_module_idx) else {
-        return ExecutionResult::Crash(format!(
-            "StoreGlobal: module index {} out of range",
-            ctx.current_module_idx
-        ));
-    };
-    if idx < module_globals.len() {
-        module_globals[idx] = val;
-        ExecutionResult::Continue
-    } else {
-        ExecutionResult::Crash(format!("StoreGlobal: index {} out of range", idx))
+    let value = ctx.task.call_stack.last().unwrap().registers[r_src as usize];
+    match global(ctx, global_idx) {
+        Ok(place) => *place = value,
+        Err(end) => return end,
     }
+    ExecutionResult::Continue
+}
+
+/// The place of a global of the current module.
+fn global<'a>(
+    ctx: &'a mut ExecContext<'_>,
+    global_idx: u32,
+) -> Result<&'a mut Value, ExecutionResult> {
+    let row = global_idx as usize;
+    let module = &ctx.modules[ctx.current_module_idx].module;
+    ctx.globals
+        .place(ctx.current_module_idx, row)
+        .map_err(|problem| {
+            let name = module.global_defs.get(row).map(|global| global.name);
+            let name = name.and_then(|name| read_string(&module.string_heap, name).ok());
+            let name = name.unwrap_or("?");
+            ExecutionResult::Crash(format!("the global `{name}` {problem}"))
+        })
 }
 
 pub(super) fn exec_atomic_end(ctx: &mut ExecContext<'_>) -> ExecutionResult {

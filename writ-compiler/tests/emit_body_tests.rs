@@ -3726,7 +3726,11 @@ fn test_const_decl_foldable_emits_load_int() {
     };
 
     let ast = TypedAst {
-        decls: vec![TypedDecl::Const { def_id, value }],
+        decls: vec![TypedDecl::Const {
+            def_id,
+            ty: ty_int,
+            value,
+        }],
         def_map,
         struct_field_types: FxHashMap::default(),
         equality: Default::default(),
@@ -3784,7 +3788,11 @@ fn test_const_decl_non_foldable_emits_instructions() {
     };
 
     let ast = TypedAst {
-        decls: vec![TypedDecl::Const { def_id, value }],
+        decls: vec![TypedDecl::Const {
+            def_id,
+            ty: ty_int,
+            value,
+        }],
         def_map,
         struct_field_types: FxHashMap::default(),
         equality: Default::default(),

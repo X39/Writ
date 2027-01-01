@@ -671,11 +671,11 @@ fn combined_struct_fn_const() {
     assert!(diags.is_empty(), "unexpected emit diags: {:?}", diags);
     assert_eq!(builder.type_def_count(), 1, "1 TypeDef (Circle)");
     assert_eq!(builder.field_def_count(), 1, "1 FieldDef (radius)");
-    // 3 MethodDefs: 1 user fn (area) + get_type() and == of Circle
+    // 4 MethodDefs: the value of PI, 1 user fn (area) + get_type() and == of Circle
     assert_eq!(
         builder.method_def_count(),
-        3,
-        "3 MethodDefs (area + Circle.get_type + Circle.eq)"
+        4,
+        "4 MethodDefs (value PI + area + Circle.get_type + Circle.eq)"
     );
     assert_eq!(builder.param_def_count(), 2, "2 ParamDefs (r, other)");
     assert_eq!(builder.global_def_count(), 1, "1 GlobalDef (PI)");

@@ -116,6 +116,7 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
     }
 
     /// Build the Runtime, loading the virtual module, libraries, and user module into a Domain.
+    /// The globals get their start values, which can ask the host for something.
     pub fn build(mut self) -> Result<Runtime<H>, RuntimeError> {
         let mut domain = Domain::new();
 
@@ -142,29 +143,24 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
         // Build dispatch table
         let dispatch_table = domain.build_dispatch_table();
 
-        let mut scheduler = Scheduler::new();
-        scheduler.globals = domain
-            .modules
-            .iter()
-            .map(|loaded| vec![Value::Void; loaded.module.global_defs.len()])
-            .collect();
-
         let heap: Box<dyn GcHeap> = if self.use_gc {
             Box::new(MarkSweepHeap::new())
         } else {
             Box::new(BumpHeap::new())
         };
 
-        Ok(Runtime {
+        let mut runtime = Runtime {
             domain,
             dispatch_table,
             user_module_idx: user_idx,
-            scheduler,
+            scheduler: Scheduler::new(),
             heap,
             host: self.host,
             next_request_id: 1,
             reflection: ReflectionIndex::new(),
-        })
+        };
+        runtime.start_globals()?;
+        Ok(runtime)
     }
 }
 
@@ -493,7 +489,7 @@ impl<H: RuntimeHost> Runtime<H> {
     }
 
     /// A new task runs a method of this module, not of the one of the user.
-    fn set_module(&mut self, task_id: TaskId, module_idx: usize) {
+    pub(crate) fn set_module(&mut self, task_id: TaskId, module_idx: usize) {
         if let Some(task) = self.scheduler.tasks.get_mut(&task_id) {
             task.call_stack[0].module_idx = Some(module_idx);
         }
@@ -757,7 +753,7 @@ impl<H: RuntimeHost> Runtime<H> {
         }
 
         // Globals
-        for module_globals in &self.scheduler.globals {
+        for module_globals in &self.scheduler.globals.values {
             for global in module_globals {
                 collect_value_refs(global, &mut roots);
             }
@@ -1027,7 +1023,7 @@ mod tests {
     use writ_module::module::MethodBody;
     use writ_module::signature::{TypeSignature, encode_method_signature};
     use writ_module::tables::TypeDefKind;
-    use writ_module::{Instruction, ModuleBuilder};
+    use writ_module::{Instruction, MetadataToken, ModuleBuilder};
 
     fn make_runtime() -> Runtime<NullHost> {
         let module = ModuleBuilder::new("runtime-test").build();
@@ -1053,7 +1049,7 @@ mod tests {
         let method_signature = encode_method_signature(&[], &TypeSignature::Int).unwrap();
 
         let mut library = ModuleBuilder::new("global-library");
-        library.add_global_def("library_value", &int_type, 0, &[]);
+        library.add_global_def("library_value", &int_type, 0, MetadataToken::NULL);
         let counter = library.add_type_def("Counter", "lib", TypeDefKind::Class, 0);
         library.add_type_method(
             counter,
@@ -1083,7 +1079,7 @@ mod tests {
         let library = library.build();
 
         let mut user = ModuleBuilder::new("global-user");
-        user.add_global_def("user_value", &int_type, 0, &[]);
+        user.add_global_def("user_value", &int_type, 0, MetadataToken::NULL);
         let library_ref = user.add_module_ref("global-library", "1.0.0");
         let counter_ref = user.add_type_ref(library_ref, "Counter", "lib");
         let method_ref = user.add_method_ref(counter_ref, "set_and_get", &method_signature);
@@ -1136,7 +1132,7 @@ mod tests {
         assert_eq!(runtime.task_state(task_id), Some(TaskState::Completed));
         assert_eq!(runtime.return_value(task_id), Some(Value::Int(48)));
         assert_eq!(
-            runtime.scheduler.globals[runtime.user_module_idx][0],
+            runtime.scheduler.globals.values[runtime.user_module_idx][0],
             Value::Int(7)
         );
     }

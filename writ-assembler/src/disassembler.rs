@@ -270,7 +270,10 @@ fn disassemble_inner(module: &Module, verbose: bool) -> String {
     // ── 5. Global defs ──
     for gd in &module.global_defs {
         let type_text = decode_type_sig(&module.blob_heap, gd.type_sig, module);
-        let global_flags_str = global_flags_to_str(gd.flags);
+        let mut global_flags_str = global_flags_to_str(gd.flags);
+        if !gd.init.is_null() {
+            global_flags_str = format!("{global_flags_str} init {}", gd.init.0);
+        }
         if global_flags_str.is_empty() {
             writeln!(out, "    .global {:?} {}", s(gd.name), type_text).unwrap();
         } else {

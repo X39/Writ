@@ -302,10 +302,7 @@ impl Copies<'_> {
     fn call(&mut self, callee: &mut TypedExpr, args: &mut [TypedExpr], has_receiver: bool) {
         match callee {
             // `Some`, `Ok` and `Err` hold their value.
-            TypedExpr::Var { name, .. } if is_wrapper(name) => {
-                args.iter_mut().for_each(|arg| self.keep(arg, Use::Fixed));
-            }
-            TypedExpr::Path { segments, .. } if segments.last().is_some_and(|n| is_wrapper(n)) => {
+            _ if is_wrapper_call(callee) => {
                 args.iter_mut().for_each(|arg| self.keep(arg, Use::Fixed));
             }
             TypedExpr::Field {
@@ -553,6 +550,15 @@ impl Copies<'_> {
     }
 }
 
+/// Whether the expression is `Some`, `Ok` or `Err`, which hold the value they are given.
+pub(super) fn is_wrapper_call(callee: &TypedExpr) -> bool {
+    match callee {
+        TypedExpr::Var { name, .. } => is_wrapper(name),
+        TypedExpr::Path { segments, .. } => segments.last().is_some_and(|name| is_wrapper(name)),
+        _ => false,
+    }
+}
+
 fn is_wrapper(name: &str) -> bool {
     matches!(name, "Some" | "Ok" | "Err")
 }
@@ -660,7 +666,7 @@ fn for_each_in_stmt(stmt: &TypedStmt, f: &mut dyn FnMut(&TypedExpr)) {
 }
 
 /// The expressions that an expression consists of, without the body of a lambda.
-fn for_each_child(expr: &TypedExpr, f: &mut dyn FnMut(&TypedExpr)) {
+pub(super) fn for_each_child(expr: &TypedExpr, f: &mut dyn FnMut(&TypedExpr)) {
     match expr {
         TypedExpr::Block { stmts, tail, .. } => {
             stmts.iter().for_each(|stmt| for_each_in_stmt(stmt, f));

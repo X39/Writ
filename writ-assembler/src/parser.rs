@@ -1192,11 +1192,16 @@ impl<'a> Parser<'a> {
         let name = self.expect_string()?;
         let type_ref = self.parse_type_ref()?;
         let flags = self.parse_flags(FlagContext::GlobalDef);
+        let init = if self.take_init() {
+            Some(self.expect_int()? as u32)
+        } else {
+            None
+        };
         Some(AsmGlobal {
             name,
             type_ref,
             flags,
-            init_value: None,
+            init,
         })
     }
 

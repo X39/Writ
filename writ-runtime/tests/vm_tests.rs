@@ -1736,7 +1736,7 @@ fn load_store_global_round_trip() {
     // Need a module with a global defined
     let mut builder = ModuleBuilder::new("test");
     builder.add_type_def("T", "", TypeDefKind::Struct, 0);
-    builder.add_global_def("g", &[0x01], 0, &[]);
+    builder.add_global_def("g", &[0x01], 0, writ_module::MetadataToken::NULL);
 
     let body = MethodBody {
         register_types: vec![0; 2],

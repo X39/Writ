@@ -428,13 +428,13 @@ fn read_global_def(c: &mut Cursor<&[u8]>) -> Result<GlobalDefRow, DecodeError> {
     let name = c.read_u32::<LittleEndian>()?;
     let type_sig = c.read_u32::<LittleEndian>()?;
     let flags = c.read_u16::<LittleEndian>()?;
-    let init_value = c.read_u32::<LittleEndian>()?;
+    let init = MetadataToken(c.read_u32::<LittleEndian>()?);
     let _ = c.read_u16::<LittleEndian>()?; // padding
     Ok(GlobalDefRow {
         name,
         type_sig,
         flags,
-        init_value,
+        init,
     })
 }
 

@@ -103,7 +103,7 @@ struct GlobalDefBuilder {
     name: String,
     type_sig: Vec<u8>,
     flags: u16,
-    init_value: Vec<u8>,
+    init: MetadataToken,
 }
 
 struct ExternDefBuilder {
@@ -384,20 +384,20 @@ impl ModuleBuilder {
         MetadataToken::new(TableId::GenericConstraint.as_u8(), idx)
     }
 
-    /// Add a global definition.
+    /// Add a global definition. `init` is the method that gives its start value.
     pub fn add_global_def(
         &mut self,
         name: &str,
         type_sig: &[u8],
         flags: u16,
-        init_value: &[u8],
+        init: MetadataToken,
     ) -> MetadataToken {
         let idx = self.global_defs.len() as u32 + 1;
         self.global_defs.push(GlobalDefBuilder {
             name: name.to_string(),
             type_sig: type_sig.to_vec(),
             flags,
-            init_value: init_value.to_vec(),
+            init,
         });
         MetadataToken::new(TableId::GlobalDef.as_u8(), idx)
     }
@@ -786,7 +786,7 @@ impl ModuleBuilder {
                 name: intern_str(&b.name),
                 type_sig: intern_blob(&b.type_sig),
                 flags: b.flags,
-                init_value: intern_blob(&b.init_value),
+                init: b.init,
             })
             .collect();
 

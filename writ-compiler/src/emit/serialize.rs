@@ -234,7 +234,7 @@ pub fn translate(
             name: gd.name,
             type_sig: gd.type_sig,
             flags: gd.flags,
-            init_value: gd.init_value,
+            init: WmToken(gd.init.0),
         });
     }
 

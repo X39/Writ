@@ -4,6 +4,7 @@ use crate::ast::Ast;
 use crate::ast::decl::{
     AstConstDecl, AstDecl, AstFnDecl, AstFnParam, AstGenericParam, AstGlobalDecl, AstImplMember,
 };
+use crate::ast::expr::AstExpr;
 use crate::resolve::def_map::{DefId, Place};
 use crate::resolve::impls::find_impl_block;
 use crate::resolve::ir::ResolvedDecl;
@@ -255,59 +256,41 @@ fn check_impl_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -
 }
 
 fn check_const_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> TypedDecl {
-    let entry = ctx.def_map.get_entry(def_id);
-    let span = entry.span;
-
-    let const_decl = find_const_ast(asts, entry);
-    if let Some(decl) = const_decl {
-        let old_file = ctx.current_file;
-        ctx.current_file = entry.file_id;
-        let old_namespace = std::mem::replace(&mut ctx.current_namespace, entry.namespace.clone());
-        let typed_value = check_expr(ctx, &decl.value);
-        ctx.current_file = old_file;
-        ctx.current_namespace = old_namespace;
-
-        TypedDecl::Const {
-            def_id,
-            value: typed_value,
-        }
-    } else {
-        TypedDecl::Const {
-            def_id,
-            value: TypedExpr::Error {
-                ty: ctx.interner.error(),
-                span,
-            },
-        }
-    }
+    let found = find_const_ast(asts, ctx.def_map.get_entry(def_id));
+    let ty = ctx.type_env.const_types.get(&def_id).copied();
+    let (ty, value) = check_start_value(ctx, def_id, ty, found.map(|found| &found.value));
+    TypedDecl::Const { def_id, ty, value }
 }
 
 fn check_global_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> TypedDecl {
+    let found = find_global_ast(asts, ctx.def_map.get_entry(def_id));
+    let ty = ctx.type_env.global_types.get(&def_id).map(|(ty, _)| *ty);
+    let (ty, value) = check_start_value(ctx, def_id, ty, found.map(|found| &found.value));
+    TypedDecl::Global { def_id, ty, value }
+}
+
+/// Check the value with which a constant or variable starts.
+fn check_start_value(
+    ctx: &mut CheckCtx,
+    def_id: DefId,
+    ty: Option<Ty>,
+    value: Option<&AstExpr>,
+) -> (Ty, TypedExpr) {
     let entry = ctx.def_map.get_entry(def_id);
-    let span = entry.span;
-
-    let global_decl = find_global_ast(asts, entry);
-    if let Some(decl) = global_decl {
-        let old_file = ctx.current_file;
-        ctx.current_file = entry.file_id;
-        let old_namespace = std::mem::replace(&mut ctx.current_namespace, entry.namespace.clone());
-        let typed_value = check_expr(ctx, &decl.value);
-        ctx.current_file = old_file;
-        ctx.current_namespace = old_namespace;
-
-        TypedDecl::Global {
-            def_id,
-            value: typed_value,
-        }
-    } else {
-        TypedDecl::Global {
-            def_id,
-            value: TypedExpr::Error {
-                ty: ctx.interner.error(),
-                span,
-            },
-        }
-    }
+    let ty = ty.unwrap_or_else(|| ctx.interner.error());
+    let Some(value) = value else {
+        let span = entry.span;
+        let ty = ctx.interner.error();
+        return (ty, TypedExpr::Error { ty, span });
+    };
+    let old_file = std::mem::replace(&mut ctx.current_file, entry.file_id);
+    let old_namespace = std::mem::replace(&mut ctx.current_namespace, entry.namespace.clone());
+    let value = check_expr(ctx, value);
+    let help = format!("in the start value of `{}`", entry.name);
+    ctx.check_assignable(ty, value.ty(), entry.name_span, value.span(), Some(help));
+    ctx.current_file = old_file;
+    ctx.current_namespace = old_namespace;
+    (ty, value)
 }
 
 fn check_attribute_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> TypedDecl {

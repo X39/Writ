@@ -28,6 +28,7 @@ pub mod extern_registry;
 pub mod frame;
 mod full_type;
 pub mod gc;
+mod globals;
 pub mod heap;
 pub mod host;
 pub mod host_entities;

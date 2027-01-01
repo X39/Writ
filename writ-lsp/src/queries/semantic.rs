@@ -108,7 +108,7 @@ pub fn collect_semantic_tokens(
                     push_token_for_span(&mut tokens, source, &entry.name_span, TOKEN_TYPE_TYPE);
                 }
             }
-            TypedDecl::Const { def_id, value } | TypedDecl::Global { def_id, value } => {
+            TypedDecl::Const { def_id, value, .. } | TypedDecl::Global { def_id, value, .. } => {
                 let entry = ast.def_map.get_entry(*def_id);
                 if entry.file_id == file_id {
                     push_token_for_span(&mut tokens, source, &entry.name_span, TOKEN_TYPE_VARIABLE);

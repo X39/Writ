@@ -17,6 +17,7 @@ pub mod ir;
 pub(crate) mod library_sigs;
 pub(crate) mod mutability;
 pub(crate) mod pattern;
+mod start_values;
 pub mod ty;
 pub mod unify;
 
@@ -106,6 +107,9 @@ pub fn typecheck(
     for decl in &resolved.decls {
         let defaults = check_decl::check_field_defaults(&mut ctx, decl);
         typed_decls.extend(defaults);
+    }
+    for error in start_values::check_and_order(&mut typed_decls, ctx.def_map, &ctx.interner) {
+        ctx.emit_error(error);
     }
 
     // 4b. Post-type-check pass: detect recursive value-type structs.

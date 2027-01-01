@@ -458,10 +458,12 @@ pub enum TypedDecl {
     },
     Const {
         def_id: DefId,
+        ty: Ty,
         value: TypedExpr,
     },
     Global {
         def_id: DefId,
+        ty: Ty,
         value: TypedExpr,
     },
     Component {

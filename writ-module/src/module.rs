@@ -162,9 +162,11 @@ impl Module {
         self.method_indices_owned_by(owner)
     }
 
-    /// The methods that give the initial value of a field. A script cannot call them.
+    /// The methods that give the initial value of a field or global. A script cannot call
+    /// them.
     pub fn initializer_methods(&self) -> Vec<crate::token::MetadataToken> {
         let mut methods: Vec<_> = self.field_defs.iter().map(|field| field.init).collect();
+        methods.extend(self.global_defs.iter().map(|global| global.init));
         for slot in &self.component_slots {
             let values = crate::heap::read_blob(&self.blob_heap, slot.init).ok();
             let values = values.and_then(crate::tables::ComponentInit::decode);

@@ -385,7 +385,7 @@ fn write_global_def(out: &mut Vec<u8>, row: &GlobalDefRow) -> Result<(), EncodeE
     out.write_u32::<LittleEndian>(row.name)?;
     out.write_u32::<LittleEndian>(row.type_sig)?;
     out.write_u16::<LittleEndian>(row.flags)?;
-    out.write_u32::<LittleEndian>(row.init_value)?;
+    out.write_u32::<LittleEndian>(row.init.0)?;
     out.write_u16::<LittleEndian>(0)?; // padding to 16
     Ok(())
 }

@@ -320,7 +320,8 @@ pub struct GlobalDefRow {
     pub name: u32,     // string heap offset
     pub type_sig: u32, // blob heap offset
     pub flags: u16,
-    pub init_value: u32, // blob heap offset
+    /// The method that gives the start value.
+    pub init: MetadataToken,
 }
 
 /// Table 16: Extern function/type declarations.

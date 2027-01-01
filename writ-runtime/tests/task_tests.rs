@@ -57,7 +57,12 @@ fn build_runtime_with_globals(
     };
     builder.add_method("main", &[0], 0, reg_count, body);
     for i in 0..global_count {
-        builder.add_global_def(&format!("g{}", i), &[0x01], 0, &[]);
+        builder.add_global_def(
+            &format!("g{}", i),
+            &[0x01],
+            0,
+            writ_module::MetadataToken::NULL,
+        );
     }
     let module = builder.build();
     RuntimeBuilder::new(module).build().unwrap()
@@ -97,7 +102,12 @@ fn build_multi_method_runtime_with_globals_and_params(
         builder.add_method(name, &signature, 0, *reg_count, body);
     }
     for i in 0..global_count {
-        builder.add_global_def(&format!("g{}", i), &[0x01], 0, &[]);
+        builder.add_global_def(
+            &format!("g{}", i),
+            &[0x01],
+            0,
+            writ_module::MetadataToken::NULL,
+        );
     }
     let module = builder.build();
     RuntimeBuilder::new(module).build().unwrap()
@@ -121,7 +131,12 @@ fn build_runtime_with_host<H: RuntimeHost>(
         builder.add_method(name, &[0], 0, *reg_count, body);
     }
     for i in 0..global_count {
-        builder.add_global_def(&format!("g{}", i), &[0x01], 0, &[]);
+        builder.add_global_def(
+            &format!("g{}", i),
+            &[0x01],
+            0,
+            writ_module::MetadataToken::NULL,
+        );
     }
     let module = builder.build();
     RuntimeBuilder::new(module).with_host(host).build().unwrap()

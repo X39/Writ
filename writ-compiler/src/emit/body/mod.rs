@@ -23,7 +23,7 @@ use writ_diagnostics::FileId;
 use writ_module::instruction::Instruction;
 
 use crate::check::copies;
-use crate::check::ir::{Equality, TypedAst, TypedDecl, TypedExpr, TypedLiteral, TypedStmt};
+use crate::check::ir::{Equality, TypedAst, TypedDecl, TypedExpr, TypedStmt};
 use crate::check::ty::{Ty, TyInterner, TyKind};
 use crate::emit::collect::ReflectableInfo;
 use crate::emit::module_builder::ModuleBuilder;
@@ -648,113 +648,42 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                     });
                 }
             }
-            TypedDecl::Const { def_id, value } => {
-                if expr_has_error(value) {
-                    let name = typed_ast
-                        .def_map
-                        .arena
-                        .get(*def_id)
-                        .map(|e| e.name.as_str())
-                        .unwrap_or("<unknown>");
-                    diags.push(
-                        writ_diagnostics::Diagnostic::error(
-                            "E9001",
-                            format!("Skipping const '{}' due to syntax errors in value", name),
-                        )
-                        .build(),
-                    );
-                    continue;
-                }
+            TypedDecl::Const { def_id, ty, value } | TypedDecl::Global { def_id, ty, value } => {
                 let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
                 emitter.lambda_ordinals = Some(&lambda_ordinals);
                 emitter.current_method_def_id = Some(*def_id);
-
-                // Try constant folding first — emit a single load instruction.
-                let r = if let Some(folded) = const_fold::const_fold(value, interner) {
-                    match &folded {
-                        TypedLiteral::Int(v) => {
-                            let r = emitter.alloc_reg(Ty(0)); // Int
-                            emitter.emit(Instruction::LoadInt {
-                                r_dst: r,
-                                value: *v,
-                            });
-                            r
-                        }
-                        TypedLiteral::Float(v) => {
-                            let r = emitter.alloc_reg(Ty(1)); // Float
-                            emitter.emit(Instruction::LoadFloat {
-                                r_dst: r,
-                                value: *v,
-                            });
-                            r
-                        }
-                        TypedLiteral::Bool(true) => {
-                            let r = emitter.alloc_reg(Ty(2)); // Bool
-                            emitter.emit(Instruction::LoadTrue { r_dst: r });
-                            r
-                        }
-                        TypedLiteral::Bool(false) => {
-                            let r = emitter.alloc_reg(Ty(2)); // Bool
-                            emitter.emit(Instruction::LoadFalse { r_dst: r });
-                            r
-                        }
-                        TypedLiteral::String(_) => {
-                            // String constants: emit via normal expr path (handles interning)
-                            expr::emit_expr(&mut emitter, value)
-                        }
-                    }
+                let declared = interner.kind(interner.resolve_infer(*ty));
+                emitter.returns_option = matches!(declared, TyKind::Option(_));
+                // A constant that can be worked out now needs only one instruction.
+                let folded = matches!(decl, TypedDecl::Const { .. })
+                    .then(|| const_fold::const_fold(value, interner))
+                    .flatten();
+                if expr_has_error(value) {
+                    let name = &typed_ast.def_map.get_entry(*def_id).name;
+                    let message = format!("Skipping the value of '{name}' due to errors in it");
+                    diags.push(writ_diagnostics::Diagnostic::error("E9001", message).build());
+                    emitter.emit(Instruction::RetVoid);
                 } else {
-                    // Non-foldable: emit the full expression
-                    expr::emit_expr(&mut emitter, value)
-                };
-
-                emitter.emit(Instruction::Ret { r_src: r });
-
-                let reg_count = emitter.regs.reg_count();
-                let reg_types = emitter.regs.types().to_vec();
-                bodies.push(EmittedBody {
-                    method_def_id: Some(*def_id),
-                    file: file_of(*def_id),
-                    instructions: emitter.instructions,
-                    reg_count,
-                    reg_types,
-                    source_spans: emitter.source_spans,
-                    debug_locals: emitter.debug_locals,
-                    pending_strings: emitter.pending_strings,
-                    label_allocator: emitter.labels,
-                });
-            }
-            TypedDecl::Global { def_id, value } => {
-                if expr_has_error(value) {
-                    let name = typed_ast
-                        .def_map
-                        .arena
-                        .get(*def_id)
-                        .map(|e| e.name.as_str())
-                        .unwrap_or("<unknown>");
-                    diags.push(
-                        writ_diagnostics::Diagnostic::error(
-                            "E9001",
-                            format!("Skipping global '{}' due to syntax errors in value", name),
-                        )
-                        .build(),
-                    );
-                    continue;
+                    let r = match folded {
+                        Some(folded) => expr::emit_expr(
+                            &mut emitter,
+                            &TypedExpr::Literal {
+                                ty: value.ty(),
+                                span: value.span(),
+                                value: folded,
+                            },
+                        ),
+                        None => expr::emit_expr(&mut emitter, value),
+                    };
+                    let r_src = stmt::coerce_option_return(&mut emitter, value.ty(), r);
+                    emitter.emit(Instruction::Ret { r_src });
                 }
-                // Global initializers: emit without const folding (may be non-constant).
-                let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
-                emitter.lambda_ordinals = Some(&lambda_ordinals);
-                emitter.current_method_def_id = Some(*def_id);
-                let r = expr::emit_expr(&mut emitter, value);
-                emitter.emit(Instruction::Ret { r_src: r });
-                let reg_count = emitter.regs.reg_count();
-                let reg_types = emitter.regs.types().to_vec();
                 bodies.push(EmittedBody {
                     method_def_id: Some(*def_id),
                     file: file_of(*def_id),
+                    reg_count: emitter.regs.reg_count(),
+                    reg_types: emitter.regs.types().to_vec(),
                     instructions: emitter.instructions,
-                    reg_count,
-                    reg_types,
                     source_spans: emitter.source_spans,
                     debug_locals: emitter.debug_locals,
                     pending_strings: emitter.pending_strings,
@@ -968,7 +897,7 @@ fn collect_lambda_exprs_from_ast<'a>(
                     collect(*def_id, body);
                 }
             }
-            TypedDecl::Const { def_id, value } | TypedDecl::Global { def_id, value } => {
+            TypedDecl::Const { def_id, value, .. } | TypedDecl::Global { def_id, value, .. } => {
                 collect(*def_id, value);
             }
             TypedDecl::FieldDefault { owner, value, .. } => collect(*owner, value),

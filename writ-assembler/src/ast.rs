@@ -168,7 +168,8 @@ pub struct AsmGlobal {
     pub name: String,
     pub type_ref: AsmTypeRef,
     pub flags: u16,
-    pub init_value: Option<Vec<u8>>,
+    /// The token of the method that returns the start value: `init MethodTokenInt`.
+    pub init: Option<u32>,
 }
 
 /// External function definition: `.extern fn "name" signature "import_name"`.

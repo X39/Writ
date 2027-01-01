@@ -33,7 +33,7 @@ use encoding::{
     collect_locale_defs,
 };
 use functions::{collect_component, collect_extern_fn, collect_fn};
-use globals::{collect_const, collect_global};
+use globals::collect_global;
 use types::{collect_class, collect_entity, collect_enum, collect_struct};
 use walker::{collect_addressable_generic_types, collect_called_def_ids};
 
@@ -289,11 +289,8 @@ pub fn collect_defs(
                     diags,
                 );
             }
-            TypedDecl::Const { def_id, .. } => {
-                collect_const(*def_id, def_map, asts, interner, builder, diags);
-            }
-            TypedDecl::Global { def_id, .. } => {
-                collect_global(*def_id, def_map, asts, interner, builder, diags);
+            TypedDecl::Const { def_id, ty, .. } | TypedDecl::Global { def_id, ty, .. } => {
+                collect_global(*def_id, *ty, def_map, asts, interner, builder);
             }
             TypedDecl::FieldDefault {
                 owner,
