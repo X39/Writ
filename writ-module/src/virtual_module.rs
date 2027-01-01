@@ -347,6 +347,27 @@ fn call_equality(eq_contract: MetadataToken, r_dst: u16, r_base: u16) -> Instruc
     }
 }
 
+/// Code that compares the fields of two structs in order, up to the first that differs.
+fn equal_fields(eq_contract: MetadataToken, fields: &[MetadataToken]) -> Vec<Instruction> {
+    let differs = Instruction::Ret { r_src: 4 };
+    let branch = |offset| Instruction::BrTrue { r_cond: 4, offset };
+    let skipped = encoded(&[branch(0), differs.clone()]).len();
+    let mut code = Vec::new();
+    for field in fields {
+        if !code.is_empty() {
+            code.extend([branch(skipped as i32), differs.clone()]);
+        }
+        code.extend([0, 1].map(|r_obj| Instruction::GetField {
+            r_dst: 2 + r_obj,
+            r_obj,
+            field_token: field.0,
+        }));
+        code.push(call_equality(eq_contract, 4, 2));
+    }
+    code.push(Instruction::Ret { r_src: 4 });
+    code
+}
+
 /// `Option`, `Result` and `Range` have the `==` of every enum and struct.
 fn add_equality_of_core_types(
     builder: &mut ModuleBuilder,
@@ -388,22 +409,8 @@ fn add_equality_of_core_types(
     let ty = generic_type("Result", vec![param(0), param(1)]);
     add_equality(builder, result, ty, 5, &code);
 
-    let mut code = vec![Instruction::LoadTrue { r_dst: 5 }];
-    for field in range_fields {
-        code.extend([0, 1].map(|r_obj| Instruction::GetField {
-            r_dst: 2 + r_obj,
-            r_obj,
-            field_token: field.0,
-        }));
-        code.push(call_equality(eq_contract, 4, 2));
-        code.push(Instruction::BitAnd {
-            r_dst: 5,
-            r_a: 5,
-            r_b: 4,
-        });
-    }
-    code.push(Instruction::Ret { r_src: 5 });
-    add_equality(builder, range, range_of(param(0)), 6, &code);
+    let code = equal_fields(eq_contract, &range_fields);
+    add_equality(builder, range, range_of(param(0)), 5, &code);
 }
 
 /// Build the complete `writ-runtime` virtual module.

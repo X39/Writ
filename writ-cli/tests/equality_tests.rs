@@ -127,6 +127,21 @@ fn options_and_results_look_inside() {
 }
 
 #[test]
+fn ranges_are_equal_if_every_part_is() {
+    check(
+        "",
+        &[
+            ("even(1..4, 1..4)", true),
+            ("even(1..4, 1..5)", false),
+            ("even(1..4, 0..4)", false),
+            ("even(1..4, 1..=4)", false),
+            ("even(0.5..2.5, 0.5..2.5)", true),
+            ("even(0.5..2.5, 0.5..3.5)", false),
+        ],
+    );
+}
+
+#[test]
 fn classes_arrays_and_functions_are_themselves() {
     let setup = "let bo = guard(); let also = bo; let list = [1, 2]; let same = list;
         let call = fn(a: int) -> int { a }; let again = call;";
