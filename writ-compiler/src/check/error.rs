@@ -160,6 +160,13 @@ pub enum TypeError {
         span: SimpleSpan,
         file: FileId,
     },
+    /// A method with `self` is called on its type.
+    NeedsValue {
+        name: String,
+        method: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
     PatternBindsTwice {
         name: String,
         span: SimpleSpan,
@@ -643,6 +650,15 @@ impl From<TypeError> for Diagnostic {
                     .with_help("write `new` before the type of a struct, a class or an entity")
                     .build()
             }
+            TypeError::NeedsValue {
+                name,
+                method,
+                span,
+                file,
+            } => Diagnostic::error(code::E0110, format!("`{name}` needs a value"))
+                .with_primary(file, span, "this function takes `self`")
+                .with_help(format!("call it on a value: `value.{method}(...)`"))
+                .build(),
             TypeError::PatternBindsTwice { name, span, file } => {
                 let message = format!("the pattern binds `{name}` more than once");
                 Diagnostic::error(code::E0144, message)

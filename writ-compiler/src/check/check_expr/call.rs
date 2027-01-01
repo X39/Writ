@@ -13,7 +13,7 @@ use super::check_expr;
 use super::{find_fn_candidates, find_fn_def_id};
 use crate::ast::expr::{AstArg, AstExpr};
 use crate::ast::types::AstType;
-use crate::resolve::def_map::DefId;
+use crate::resolve::def_map::{DefId, DefKind};
 use writ_diagnostics::{Diagnostic, code};
 
 pub(super) fn check_call(
@@ -90,6 +90,15 @@ pub(super) fn check_call(
         return result;
     }
 
+    if let AstExpr::Path {
+        segments,
+        span: path_span,
+    } = callee
+        && let Some(result) = check_static_call(ctx, segments, args, span, *path_span)
+    {
+        return result;
+    }
+
     // General case: check callee expression. For an overloaded method, resolve
     // the candidate from the call arguments before collapsing member access to
     // a single function type.
@@ -108,6 +117,7 @@ pub(super) fn check_call(
             args,
             span,
             *member_span,
+            Methods::All,
         ) {
             return call;
         }
@@ -220,6 +230,85 @@ pub(super) fn check_call(
 /// identity. Keeping the selected declaration's open signature on the callee
 /// lets metadata lookup distinguish generic methods even when other modules
 /// contribute same-name rows; the call result still uses inferred types.
+/// A function of a type that takes no `self`, such as `Merchant::create("Tim")`. Nothing if
+/// the path does not lead to a function of a type.
+fn check_static_call(
+    ctx: &mut CheckCtx,
+    segments: &[String],
+    args: &[AstArg],
+    span: SimpleSpan,
+    path_span: SimpleSpan,
+) -> Option<TypedExpr> {
+    let (name, type_path) = segments.split_last()?;
+    if type_path.is_empty() {
+        return None;
+    }
+    let def_id = ctx.def_map.find(&type_path.join("::"), ctx.place())?;
+    let variants = ctx.type_env.enum_variants.get(&def_id);
+    if variants.is_some_and(|all| all.iter().any(|variant| variant.name == *name)) {
+        return None;
+    }
+    let entry = ctx.def_map.get_entry(def_id);
+    let base = match entry.kind {
+        DefKind::Struct => TyKind::Struct(def_id),
+        DefKind::Class => TyKind::Class(def_id),
+        DefKind::Entity => TyKind::Entity(def_id),
+        DefKind::Enum => TyKind::Enum(def_id),
+        _ => return None,
+    };
+    let base = ctx.interner.intern(base);
+    let type_args: Vec<_> = (0..entry.generics.len())
+        .map(|_| {
+            let var = ctx.unify.new_var();
+            ctx.interner.intern(TyKind::Infer(var))
+        })
+        .collect();
+    let ty = match type_args.is_empty() {
+        true => base,
+        false => {
+            let (namespace, name) = (entry.namespace.clone(), entry.name.clone());
+            ctx.interner
+                .generic_instance(base, namespace, name, type_args)
+        }
+    };
+    // Only the type of the receiver counts: nothing is given to the function.
+    let receiver = TypedExpr::Path {
+        ty,
+        span: path_span,
+        segments: type_path.to_vec(),
+    };
+    let methods = Methods::OfType;
+    let call = resolve_overloaded_method_call(ctx, receiver, name, args, span, path_span, methods)?;
+    if let TypedExpr::Call {
+        callee_has_receiver: Some(true),
+        ..
+    } = &call
+    {
+        let ty = ctx.emit_error(TypeError::NeedsValue {
+            name: segments.join("::"),
+            method: name.clone(),
+            span: path_span,
+            file: ctx.current_file,
+        });
+        return Some(TypedExpr::Error { ty, span });
+    }
+    Some(call)
+}
+
+fn is_open(ctx: &CheckCtx, ty: Ty) -> bool {
+    matches!(ctx.interner.kind(ty), TyKind::Infer(_))
+}
+
+/// Which methods a name can mean.
+#[derive(PartialEq)]
+enum Methods {
+    All,
+    /// Those of an `impl` for this contract.
+    Of(Ty),
+    /// The name stands after a type. So it cannot be a field.
+    OfType,
+}
+
 fn resolve_overloaded_method_call(
     ctx: &mut CheckCtx,
     typed_receiver: TypedExpr,
@@ -227,6 +316,7 @@ fn resolve_overloaded_method_call(
     args: &[AstArg],
     call_span: SimpleSpan,
     member_span: SimpleSpan,
+    methods: Methods,
 ) -> Option<TypedExpr> {
     let receiver_ty = typed_receiver.ty();
     let receiver_def_id = match ctx.interner.kind(receiver_ty) {
@@ -246,11 +336,12 @@ fn resolve_overloaded_method_call(
         .or_else(|| ctx.type_env.component_fields.get(&receiver_def_id))
         .or_else(|| ctx.type_env.entity_fields.get(&receiver_def_id))
         .is_some_and(|fields| fields.iter().any(|field| field.name == method_name));
-    if has_field {
+    if has_field && methods != Methods::OfType {
         return None;
     }
 
     let mut candidates = Vec::new();
+    let mut open_arguments = Vec::new();
     for implementation in ctx.type_env.impl_index.get(&receiver_def_id)? {
         let Some(bindings) = super::super::infer::match_type_pattern(
             implementation.target_ty,
@@ -259,6 +350,12 @@ fn resolve_overloaded_method_call(
         ) else {
             continue;
         };
+        // Type arguments that are not known yet follow from the arguments.
+        let (open, bindings): (Vec<_>, Vec<_>) =
+            bindings.into_iter().partition(|(_, ty)| is_open(ctx, *ty));
+        if matches!(methods, Methods::Of(ty) if implementation.contract_ty != Some(ty)) {
+            continue;
+        }
         for (_, signature) in implementation
             .methods
             .iter()
@@ -271,6 +368,7 @@ fn resolve_overloaded_method_call(
                 bindings.clone(),
                 signature.clone(),
             ));
+            open_arguments.clone_from(&open);
         }
     }
     if candidates
@@ -410,6 +508,16 @@ fn resolve_overloaded_method_call(
             });
         }
     };
+
+    for (ordinal, open) in open_arguments {
+        match bindings.iter_mut().find(|(other, _)| *other == ordinal) {
+            Some((_, found)) => {
+                let _ = ctx.unify.unify(open, *found, &mut ctx.interner);
+                *found = ctx.unify.resolve_ty_deep(open, &mut ctx.interner);
+            }
+            None => bindings.push((ordinal, open)),
+        }
+    }
 
     // The receiver fixes impl-level generic parameters before method-level
     // inference begins. Preserve that specialization in the callee signature
@@ -898,6 +1006,36 @@ pub(super) fn check_generic_call(
                 callee_def_id: None,
                 callee_has_receiver: None,
             };
+        }
+        // A type of the program says itself how it is converted.
+        if let Some(into) = ctx.def_map.get("writ::Into") {
+            let base = ctx.interner.contract(into);
+            let (namespace, name) = ("writ".to_string(), "Into".to_string());
+            let into = ctx
+                .interner
+                .generic_instance(base, namespace, name, vec![target_ty]);
+            let (receiver, into) = (typed_obj.clone(), Methods::Of(into));
+            if let Some(call) =
+                resolve_overloaded_method_call(ctx, receiver, field, args, span, *member_span, into)
+            {
+                return call;
+            }
+            let is_own = matches!(
+                src_kind,
+                TyKind::Struct(_) | TyKind::Class(_) | TyKind::Entity(_) | TyKind::Enum(_)
+            );
+            if is_own {
+                let target = ctx.display_ty(target_ty);
+                let ty_name = ctx.interner.display_named(typed_obj.ty(), ctx.def_map);
+                let ty = ctx.emit_error(TypeError::MissingContractImpl {
+                    suggestion: format!("add `impl Into<{target}> for {ty_name}`"),
+                    ty_name,
+                    contract_name: format!("Into<{target}>"),
+                    span: *member_span,
+                    file: ctx.current_file,
+                });
+                return TypedExpr::Error { ty, span };
+            }
         }
         // If the pair is unsupported, fall through to the error path below
         // (which will call check_expr on callee and emit the unknown-field error)

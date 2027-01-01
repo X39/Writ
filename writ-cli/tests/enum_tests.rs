@@ -311,6 +311,85 @@ fn enums_hold_themselves() {
     assert_eq!(number(program), 4999950000);
 }
 
+/// Spec 1.13.5.2: a function without `self` is called on its type.
+#[test]
+fn a_type_has_functions_without_a_value() {
+    let program = "
+        enum Way { Left, Right(int) }
+        impl Way {
+            fn of(by: int) -> Way { if by == 0 { Way::Left } else { Way::Right(by) } }
+            fn of(by: bool) -> Way { if by { Way::Right(7) } else { Way::Left } }
+            fn by(self) -> int { match self { Way::Left => { 0 } Way::Right(by) => { by } } }
+        }
+        struct Merchant { pub gold: int }
+        impl Merchant { fn gold() -> Merchant { new Merchant { gold: 1000 } } }
+        class Chest { pub gold: int }
+        impl Chest { fn full() -> Chest { new Chest { gold: 20000 } } }
+        enum Slot<T> { Free, Full(T) }
+        impl<T> Slot<T> {
+            fn with(value: T) -> Slot<T> { Slot::Full(value) }
+            fn free() -> Slot<T> { Slot::Free }
+            fn or(self, other: T) -> T {
+                match self { Slot::Free => { other } Slot::Full(value) => { value } }
+            }
+        }
+        pub fn main() -> int {
+            let free: Slot<int> = Slot::free();
+            if free.or(1) != 1 { return 0; }
+            Way::of(3).by() + Way::of(0).by() + Way::of(true).by() * 10 + Merchant::gold().gold
+                + Chest::full().gold + Slot::with(300000).or(1)
+        }
+    ";
+    assert_eq!(number(program), 321073);
+    let found =
+        errors("impl Shape { fn size(self) -> int { 1 } } pub fn main() { Shape::size(); }");
+    assert!(found.contains("`Shape::size` needs a value"), "{found}");
+    assert!(errors("pub fn main() { Shape::nothing(1); }").contains("`Shape::nothing`"));
+}
+
+#[test]
+fn a_library_has_functions_without_a_value() {
+    let library = "
+        pub enum Way { Left, Right(int) }
+        impl Way {
+            pub fn of(by: int) -> Way { Way::Right(by) }
+            pub fn by(self) -> int { match self { Way::Left => { 0 } Way::Right(by) => { by } } }
+        }
+    ";
+    let library = compile(&[library]).unwrap();
+    let module = compile_with(&["pub fn main() -> int { Way::of(5).by() }"], &[&library]);
+    let mut runtime = writ_runtime::RuntimeBuilder::new(module.expect("it compiles"))
+        .with_library(library.clone())
+        .build()
+        .unwrap();
+    let main = runtime.find_method("main").unwrap();
+    assert_eq!(runtime.call_sync(main, vec![]).unwrap(), Value::Int(5));
+}
+
+/// Spec 1.4 and 1.11.2: a type with `Into<string>` stands in a text.
+#[test]
+fn a_value_stands_in_a_text_with_into_string() {
+    let program = "
+        impl Into<string> for Shape {
+            fn into(self) -> string { match self { Shape::Empty => { \"nothing\" } _ => { \"a shape\" } } }
+        }
+        struct Coin { pub worth: int }
+        impl Into<string> for Coin { fn into(self) -> string { $\"{self.worth} gold\" } }
+        impl Into<int> for Coin { fn into(self) -> int { self.worth } }
+        pub fn main() -> int {
+            let coin = new Coin { worth: 5 };
+            let text = $\"{Shape::Empty}, {Shape::Circle(1)}, {coin}\";
+            if text == \"nothing, a shape, 5 gold\" { coin.into<int>() } else { 0 }
+        }
+    ";
+    assert_eq!(number(program), 5);
+    let found = errors("pub fn main() -> string { $\"{Shape::Empty}\" }");
+    assert!(
+        found.contains("`Shape` does not implement contract `Into<string>`"),
+        "{found}"
+    );
+}
+
 #[test]
 fn nested_values_survive_the_garbage_collector() {
     let program = "
