@@ -9,7 +9,7 @@ use writ_module::heap::read_string;
 use writ_module::instruction::{ArrayDefaultKind, Instruction};
 
 use super::write::changes_entity;
-use super::{FORMAT, MARK, RestoreError, checksum, digests, module_name};
+use super::{FORMAT, MARK, Program, RestoreError, checksum, module_name};
 use crate::dispatch::INITIAL_VALUE_SINK;
 use crate::entity::{ComponentType, ComponentValues, EntitySlot, EntityState, EntityType};
 use crate::error::{CrashInfo, StackFrame};
@@ -55,8 +55,8 @@ pub(super) fn restore<H: RuntimeHost>(runtime: &mut Runtime<H>, bytes: &[u8]) ->
         return Err(RestoreError::OtherFormat);
     }
     sure(checksum(body) == u64::from_le_bytes(*sum))?;
-    let digests = || digests(&runtime.domain.modules);
-    from.same_modules(runtime.digests.get_or_init(digests))?;
+    let program = || Program::new(&runtime.domain.modules);
+    from.same_modules(&runtime.program.get_or_init(program).digests)?;
     if from.bool()? != runtime.uses_gc {
         return Err(RestoreError::OtherHeap);
     }

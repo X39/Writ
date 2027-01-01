@@ -522,3 +522,140 @@ fn changed_bytes_never_break_the_runtime() {
     }
     assert!(restored > 200, "only {restored} were accepted");
 }
+
+// ── `on serialize` and `on deserialize` ────────────────────────
+
+/// Parks something of the host in a number, and takes it back.
+const SOUND: &str = "
+    class Sound {
+        mut handle: int,
+        mut parked: int = 0,
+        on serialize { self.parked = self.handle; tell(self.handle); self.handle = 0; }
+        on deserialize { self.handle = ask(self.parked); tell(self.handle); self.parked = 0; }
+    }
+    entity Horn {
+        mut sound: Sound,
+        mut times: int = 0,
+        on serialize { self.times += 10; }
+        on deserialize { self.times += 1; }
+    }
+";
+
+/// Run `main` until it has asked for the first time, and answer.
+fn asked_once(source: &str) -> (Module, Runtime<World>, TaskId) {
+    let module = program(source);
+    let (mut runtime, main) = start(&module, true);
+    while !runtime.host().asked.iter().any(|one| one.contains("calls")) {
+        answer_all(&mut runtime);
+        runtime.tick(0.0, ExecutionLimit::None);
+    }
+    answer_all(&mut runtime);
+    runtime.host_mut().waits = false;
+    (module, runtime, main)
+}
+
+fn finish(runtime: &mut Runtime<World>, main: TaskId) -> Option<Value> {
+    runtime.run_task(main, ExecutionLimit::None);
+    runtime.return_value(main)
+}
+
+#[test]
+fn the_hooks_around_saving_run_on_what_is_saved() {
+    let (module, mut runtime, main) = asked_once(&format!(
+        "{SOUND}
+         pub fn main() -> int {{
+             let first = ask(gone());
+             let one = new Sound {{ handle: 30 }};
+             let same = one;
+             let horn = new Horn {{ sound: one }};
+             let other = new Horn {{ sound: new Sound {{ handle: 40 }} }};
+             wait();
+             same.handle * 1000 + other.sound.handle * 10 + horn.times + other.times
+         }}
+         fn gone() -> int {{ let sound = new Sound {{ handle: 1 }}; sound.handle }}
+         fn wait() {{ let now = ask(5); }}"
+    ));
+    while runtime.host().host.numbers != [1, 5] {
+        runtime.run_task(main, ExecutionLimit::Instructions(1));
+    }
+    let before = runtime.host().asked.len();
+    runtime.host_mut().host.numbers.clear();
+    let bytes = runtime.save().unwrap();
+    let calls = runtime.host().asked.len() - before;
+    let numbers = std::mem::take(&mut runtime.host_mut().host.numbers);
+    assert_eq!(calls, 2, "{:?}", runtime.host().asked);
+    assert_eq!(numbers, [30, 40], "each object once, the oldest first");
+
+    let mut restored = builder(&module, World::default(), true)
+        .restore(&bytes)
+        .unwrap();
+    assert_eq!(restored.host().host.numbers, [30, 31, 40, 41]);
+    let value = finish(&mut restored, main);
+    assert_eq!(value, Some(Value::Int(31_000 + 410 + 22)));
+    // The one that was saved has still what it had.
+    assert_eq!(finish(&mut runtime, main), Some(Value::Int(30_400)));
+}
+
+#[test]
+fn no_hook_runs_if_the_state_cannot_be_saved() {
+    let module = program(&format!(
+        "{SOUND} pub fn main() {{ let one = new Sound {{ handle: 1 }}; let now = ask(one.handle); }}"
+    ));
+    let (mut runtime, _) = start(&module, true);
+    until_asked(&mut runtime, 1);
+    assert!(matches!(runtime.save(), Err(SaveError::RequestOpen(_))));
+    assert_eq!(runtime.host().asked.len(), 1);
+}
+
+#[test]
+fn a_failed_on_serialize_saves_nothing_and_changes_nothing() {
+    let source = "
+        global mut wrong: int = 1;
+        class Sound { number: int, on serialize { wrong = 9; defer { tell(8); } let all = [ask(1)]; tell(all[0]); tell(all[3]); } }
+        pub fn main() -> int { let one = new Sound { number: 5 }; let now = ask(0); one.number + wrong }
+    ";
+    for waits in [false, true] {
+        let (_, mut runtime, main) = asked_once(source);
+        runtime.host_mut().waits = waits;
+        let Err(SaveError::Hook { type_name, reason }) = runtime.save() else {
+            panic!("it cannot be saved");
+        };
+        assert_eq!(type_name, "Sound");
+        let expected = if waits {
+            "wait"
+        } else {
+            "on_serialize (line 5"
+        };
+        assert!(reason.contains(expected), "{reason}");
+        let errors = &runtime.host().host.errors;
+        assert_eq!(errors.is_empty(), waits, "{errors:?}");
+        runtime.host_mut().waits = false;
+        assert_eq!(finish(&mut runtime, main), Some(Value::Int(6)));
+        assert_eq!(runtime.pending_requests().len(), 0);
+    }
+}
+
+#[test]
+fn a_failed_on_deserialize_is_logged_and_the_object_stays() {
+    let source = "
+        class Sound { mut number: int, on deserialize { self.number += 1; let all = [ask(1)]; tell(all[2]); } }
+        pub fn main() -> int { let one = new Sound { number: 5 }; let now = ask(0); one.number }
+    ";
+    for waits in [false, true] {
+        let (module, mut runtime, main) = asked_once(source);
+        let bytes = runtime.save().unwrap();
+        let host = World {
+            waits,
+            ..World::default()
+        };
+        let mut restored = builder(&module, host, true).restore(&bytes).unwrap();
+        let errors = restored.host().host.errors.join("\n");
+        assert!(
+            errors.contains("on deserialize") && errors.contains("Sound"),
+            "{errors}"
+        );
+        assert!(restored.pending_requests().is_empty());
+        restored.host_mut().waits = false;
+        assert_eq!(finish(&mut restored, main), Some(Value::Int(6)));
+    }
+}

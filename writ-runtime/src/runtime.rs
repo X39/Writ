@@ -6,6 +6,7 @@ use crate::gc::{GcHeap, GcStats, MarkSweepHeap};
 use crate::heap::{BumpHeap, HeapObject};
 use crate::host::{HostRequest, HostResponse, NullHost, RequestId, RuntimeHost};
 use crate::reflection::ReflectionIndex;
+use crate::save::Program;
 use crate::scheduler::Scheduler;
 use crate::task::{SuspendReason, TaskState};
 use crate::value::{EntityId, HeapRef, TaskId, Value};
@@ -150,23 +151,17 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
         // Build dispatch table
         let dispatch_table = domain.build_dispatch_table();
 
-        let heap: Box<dyn GcHeap> = if self.use_gc {
-            Box::new(MarkSweepHeap::new())
-        } else {
-            Box::new(BumpHeap::new())
-        };
-
         Ok(Runtime {
             domain,
             dispatch_table,
             user_module_idx: user_idx,
             scheduler: Scheduler::new(),
-            heap,
+            heap: new_heap(self.use_gc),
             host: self.host,
             next_request_id: 1,
             reflection: ReflectionIndex::new(),
             uses_gc: self.use_gc,
-            digests: OnceLock::new(),
+            program: OnceLock::new(),
         })
     }
 }
@@ -183,8 +178,15 @@ pub struct Runtime<H: RuntimeHost = NullHost> {
     pub(crate) next_request_id: u32,
     pub(crate) reflection: ReflectionIndex,
     pub(crate) uses_gc: bool,
-    /// What the modules contain, in a few bytes each. Worked out with the first `save`.
-    pub(crate) digests: OnceLock<Vec<Option<u128>>>,
+    /// What `save` has to know about the modules. Worked out once, with the first one.
+    pub(crate) program: OnceLock<Program>,
+}
+
+pub(crate) fn new_heap(uses_gc: bool) -> Box<dyn GcHeap> {
+    match uses_gc {
+        true => Box::new(MarkSweepHeap::new()),
+        false => Box::new(BumpHeap::new()),
+    }
 }
 
 impl<H: RuntimeHost> Runtime<H> {

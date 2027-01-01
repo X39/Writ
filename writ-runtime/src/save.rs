@@ -11,16 +11,21 @@
 //! So `restore` trusts nothing that it reads: whatever could lead outside of a table, of
 //! the code or of the heap is an error.
 
+mod hooks;
 mod read;
 mod write;
 
+use std::mem::{replace, take};
+
+use rustc_hash::FxHashMap;
 use thiserror::Error;
+use writ_module::HookKind;
 use writ_module::heap::read_string;
 
 use crate::error::RuntimeError;
 use crate::host::{RequestId, RuntimeHost};
 use crate::loader::LoadedModule;
-use crate::runtime::{Runtime, RuntimeBuilder};
+use crate::runtime::{Runtime, RuntimeBuilder, new_heap};
 
 const MARK: &[u8; 8] = b"WRITSAVE";
 /// Changes with every change of what `write` writes.
@@ -48,13 +53,16 @@ pub enum SaveError {
     /// gone.
     #[error("the host holds objects of the scripts")]
     HostHoldsObjects,
-    /// The program has an `on serialize` or an `on deserialize`, which nothing calls yet.
-    #[error("the type `{0}` has an `on serialize` or an `on deserialize`")]
-    Hook(String),
+    /// The `on serialize` of an object has crashed, or it would have to wait for the host.
+    #[error("the `on serialize` of `{type_name}` failed: {reason}")]
+    Hook { type_name: String, reason: String },
     /// A value names an object that is not there. The host can cause this if it gives a
     /// script an object that it kept without `RuntimeHost::held_values`.
     #[error("a value names an object that is not there any more")]
     LostObject,
+    /// The runtime cannot read its own bytes, which the hooks need. This is a fault in it.
+    #[error("the state was written, but cannot be read")]
+    Unreadable,
     /// A module that was not read from bytes, and that cannot be written.
     #[error("the module `{0}` cannot be written")]
     Module(String),
@@ -88,6 +96,14 @@ impl<H: RuntimeHost> Runtime<H> {
     /// wait for another task, or whose instruction limit has ended, also inside of an
     /// atomic section. Nothing changes, and the runtime can go on.
     ///
+    /// An `on serialize` runs for every object and every living entity that is written, if
+    /// its type has one: the oldest object first, and after them the entities in the order
+    /// of their handles. It works on a copy of the whole state. What it changes is in the
+    /// bytes, but not in this runtime, which goes on with what it had. What it asks the host
+    /// for is real, and the host has to answer at once. If a hook crashes or has to wait,
+    /// nothing is saved. The fields of components, and entities without script fields, belong
+    /// to the host, so no hook runs for them.
+    ///
     /// What is saved: every task that is not done, with its calls; the end of the tasks that
     /// the host has started, or whose handle a script still has; the globals; the script
     /// fields of the entities; objects that wait for their `on finalize`, and the
@@ -97,11 +113,26 @@ impl<H: RuntimeHost> Runtime<H> {
     /// What is not saved: the program, the entities and components of the host, and the
     /// registers in the stack trace of a crash. Handles of entities are written as they are.
     pub fn save(&mut self) -> Result<Vec<u8>, SaveError> {
-        write::save(self)
+        let bytes = write::save(self)?;
+        if self.program().serialize.is_empty() {
+            return Ok(bytes);
+        }
+        let heap = replace(&mut self.heap, new_heap(self.uses_gc));
+        let scheduler = take(&mut self.scheduler);
+        let reflection = take(&mut self.reflection);
+        let result = read::restore(self, &bytes)
+            .map_err(|_| SaveError::Unreadable)
+            .and_then(|()| hooks::before_saving(self))
+            .and_then(|()| write::save(self));
+        self.heap = heap;
+        self.scheduler = scheduler;
+        self.reflection = reflection;
+        result
     }
 
-    pub(crate) fn digests(&self) -> &[Option<u128>] {
-        self.digests.get_or_init(|| digests(&self.domain.modules))
+    fn program(&self) -> &Program {
+        self.program
+            .get_or_init(|| Program::new(&self.domain.modules))
     }
 }
 
@@ -112,6 +143,11 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
     /// is asked for nothing: only `RuntimeHost::on_module_load` is called. The handles of
     /// tasks, and those of entities, are the same as before.
     ///
+    /// Only an `on deserialize` can ask it for something. It runs here for the same objects
+    /// as `on serialize`, and in the same order, before any task goes on. The host has to
+    /// answer at once. If a hook crashes or has to wait, the log says so, and everything else
+    /// goes on.
+    ///
     /// The bytes can come from anywhere. Damaged ones give an error. If somebody has
     /// changed them so that they still fit the program, the scripts go on with what they
     /// say: they may then crash, which is the crash of a task as always, or run for ever, as
@@ -119,12 +155,38 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
     pub fn restore(self, bytes: &[u8]) -> Result<Runtime<H>, RestoreError> {
         let mut runtime = self.load()?;
         read::restore(&mut runtime, bytes)?;
+        hooks::after_restoring(&mut runtime);
         Ok(runtime)
     }
 }
 
-fn digests(modules: &[LoadedModule]) -> Vec<Option<u128>> {
-    modules.iter().map(digest).collect()
+/// What is the same for every state of a loaded program.
+pub(crate) struct Program {
+    digests: Vec<Option<u128>>,
+    /// The hooks by the keys of their types: the module and the method.
+    serialize: FxHashMap<u32, (usize, usize)>,
+    deserialize: FxHashMap<u32, (usize, usize)>,
+}
+
+impl Program {
+    fn new(modules: &[LoadedModule]) -> Self {
+        let hooks = |kind| {
+            let types = modules.iter().enumerate().flat_map(|(module_idx, loaded)| {
+                let rows = 0..loaded.module.type_defs.len();
+                rows.map(move |row| (module_idx, row, &loaded.module))
+            });
+            let hooks = types.filter_map(|(module_idx, row, module)| {
+                let hook = module.type_hook_index(row, kind)?;
+                Some((((module_idx as u32) << 16) | row as u32, (module_idx, hook)))
+            });
+            hooks.collect()
+        };
+        Self {
+            digests: modules.iter().map(digest).collect(),
+            serialize: hooks(HookKind::Serialize),
+            deserialize: hooks(HookKind::Deserialize),
+        }
+    }
 }
 
 /// What a module contains, in 16 bytes. `None` for one that cannot be written.

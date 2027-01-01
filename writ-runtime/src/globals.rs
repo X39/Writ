@@ -1,10 +1,8 @@
 //! The global variables of the loaded modules, and how they get their start values.
 
 use crate::error::RuntimeError;
-use crate::gc::{GcHeap, GcStats};
-use crate::host::{HostRequest, HostResponse, LogLevel, RequestId, RuntimeHost};
+use crate::host::RuntimeHost;
 use crate::runtime::Runtime;
-use crate::task::TaskState;
 use crate::value::Value;
 
 /// The values of all globals, by module and by row of the GlobalDef table.
@@ -71,75 +69,7 @@ impl<H: RuntimeHost> Runtime<H> {
         let method = method.and_then(|row| (row as usize).checked_sub(1));
         let method = method.filter(|method| *method < module.decoded_bodies.len());
         let method = method.ok_or("its method is not there")?;
-        let task_id = self.scheduler.create_task(method, vec![], None, module);
-        self.set_module(task_id, module_idx);
-        let end = loop {
-            match self.scheduler.task_state(task_id) {
-                Some(TaskState::Completed) => {
-                    let task = self.scheduler.tasks.get(&task_id);
-                    break Ok(task
-                        .and_then(|task| task.return_value)
-                        .unwrap_or(Value::Void));
-                }
-                Some(TaskState::Cancelled) | None => {
-                    let crash = self.crash_info(task_id);
-                    break Err(
-                        crash.map_or("it was cancelled".into(), |crash| crash.format_stacktrace())
-                    );
-                }
-                Some(_) => {}
-            }
-            let ran = self.scheduler.run_one_task(
-                &self.domain.modules,
-                self.user_module_idx,
-                &self.dispatch_table,
-                self.heap.as_mut(),
-                &mut WithoutDebugger(&mut self.host),
-                0,
-                &mut self.next_request_id,
-                &mut self.reflection,
-            );
-            if ran.is_none() && self.scheduler.ready_queue.is_empty() {
-                break Err("it waits, but the host has to answer at once while it loads".into());
-            }
-        };
-        // Whatever it started has ended with it.
-        self.scheduler.tasks.clear();
-        self.scheduler.ready_queue.clear();
-        end
-    }
-}
-
-/// The host without its debugger, which could not stop here: there is no runtime yet.
-struct WithoutDebugger<'a, H>(&'a mut H);
-
-impl<H: RuntimeHost> RuntimeHost for WithoutDebugger<'_, H> {
-    fn on_request(&mut self, id: RequestId, request: &HostRequest) -> HostResponse {
-        self.0.on_request(id, request)
-    }
-
-    fn held_values(&self) -> Vec<Value> {
-        self.0.held_values()
-    }
-
-    fn on_log(&mut self, level: LogLevel, message: &str) {
-        self.0.on_log(level, message);
-    }
-
-    fn on_extern_call_with_heap(
-        &mut self,
-        id: RequestId,
-        request: &HostRequest,
-        heap: &mut dyn GcHeap,
-    ) -> Option<HostResponse> {
-        self.0.on_extern_call_with_heap(id, request, heap)
-    }
-
-    fn on_gc_complete(&mut self, stats: &GcStats) {
-        self.0.on_gc_complete(stats);
-    }
-
-    fn debug_enabled(&self) -> bool {
-        false
+        let value = self.run_aside(module_idx, method, vec![]);
+        value.map_err(|failure| failure.reason)
     }
 }

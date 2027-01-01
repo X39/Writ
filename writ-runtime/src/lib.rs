@@ -20,6 +20,7 @@
 //! - `virtual_module` -- writ-runtime built-in module (Option, Result, Range, contracts)
 //! - `extern_registry`-- ExternRegistry builder for game-engine extern dispatch
 
+mod aside;
 pub(crate) mod dispatch;
 pub mod domain;
 mod domain_dispatch;

@@ -35,8 +35,9 @@ pub(super) fn save<H: RuntimeHost>(runtime: &Runtime<H>) -> Result<Vec<u8>, Save
         objects: numbers.map(|(object, number)| (*object, number)).collect(),
     };
     out.u16(FORMAT);
-    out.list(runtime.digests().iter().zip(&runtime.domain.modules));
-    for (digest, loaded) in runtime.digests().iter().zip(&runtime.domain.modules) {
+    let digests = &runtime.program().digests;
+    out.list(digests);
+    for (digest, loaded) in digests.iter().zip(&runtime.domain.modules) {
         let name = module_name(loaded);
         let digest = digest.ok_or_else(|| SaveError::Module(name.clone()))?;
         out.text(&name);
@@ -103,19 +104,6 @@ pub(super) fn save<H: RuntimeHost>(runtime: &Runtime<H>) -> Result<Vec<u8>, Save
 /// Whether the state can be saved at all.
 fn check<H: RuntimeHost>(runtime: &Runtime<H>) -> Result<(), SaveError> {
     let modules = &runtime.domain.modules;
-    for loaded in modules {
-        let module = &loaded.module;
-        for (at, type_def) in module.type_defs.iter().enumerate() {
-            let hooks = [HookKind::Serialize, HookKind::Deserialize];
-            if hooks
-                .iter()
-                .any(|&kind| module.type_hook_index(at, kind).is_some())
-            {
-                let name = writ_module::heap::read_string(&module.string_heap, type_def.name);
-                return Err(SaveError::Hook(name.unwrap_or("?").to_string()));
-            }
-        }
-    }
     let scheduler = &runtime.scheduler;
     let mut tasks: Vec<_> = scheduler.tasks.values().collect();
     tasks.retain(|task| !task.is_done());
