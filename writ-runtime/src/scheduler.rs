@@ -102,6 +102,7 @@ impl Scheduler {
             next_request_id,
             reflection,
         );
+        self.entity_registry.finalizing = None;
         Some((task_id, result))
     }
 
@@ -121,6 +122,7 @@ impl Scheduler {
     ) -> ExecutionResult {
         let task = self.tasks.get_mut(&task_id).unwrap();
         task.state = TaskState::Running;
+        self.entity_registry.finalizing = task.finalizes;
         if task.waits_for_children {
             // All of them are done, and the task can end.
             let end = self.go_on(

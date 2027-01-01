@@ -291,7 +291,8 @@ destroyed entity. If a script drops all references to a live entity, the host de
 
 1. `on destroy` — deterministic cleanup (loot drops, deregistration, game logic).
 2. The entity is marked destroyed. Accessing a destroyed entity handle crashes the task.
-3. Eventually, when the GC determines the entity is unreachable: `on finalize` — native resource cleanup.
+3. Eventually, when the GC determines the entity is unreachable: `on finalize` — native resource cleanup. Here `self`
+   still has its script fields, but nothing that needs the entity of the host.
 4. Runtime removes the entity from internal bookkeeping.
 
 This ordering ensures `on finalize` always runs after `on destroy`, which is the expected pattern: `on destroy` handles

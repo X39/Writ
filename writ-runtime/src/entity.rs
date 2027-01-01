@@ -18,6 +18,8 @@ pub enum EntityState {
     Alive,
     /// Its `on destroy` runs, or the host is about to destroy it.
     Destroying,
+    /// It is gone. Its script fields wait for `on finalize`, and only this hook sees them.
+    Destroyed,
 }
 
 /// An entity type of a loaded program: which module declares it, and which of the types
@@ -91,6 +93,10 @@ struct EntitySlot {
     entity_type: Option<EntityType>,
     /// The script fields. `None` if the type has none.
     fields: Option<HeapRef>,
+    /// Whether the type has an `on finalize`, which follows the end.
+    finalizes: bool,
+    /// The task that runs `on finalize`.
+    finalizer: Option<TaskId>,
 }
 
 /// The script fields of entities by the handles of the host.
@@ -104,6 +110,8 @@ pub struct EntityRegistry {
     singletons: FxHashMap<EntityType, (TaskId, Vec<TaskId>)>,
     /// The tasks that have waited long enough.
     pub(crate) awake: Vec<TaskId>,
+    /// The entity whose `on finalize` runs right now.
+    pub(crate) finalizing: Option<EntityId>,
 }
 
 impl EntityRegistry {
@@ -156,6 +164,8 @@ impl EntityRegistry {
             state: EntityState::Pending,
             entity_type: Some(entity_type),
             fields,
+            finalizes: false,
+            finalizer: None,
         };
         self.entities.insert(entity, slot);
     }
@@ -185,19 +195,63 @@ impl EntityRegistry {
         }
     }
 
-    /// The end of an entity begins. Its script fields stay until `end`.
-    pub(crate) fn begin_destroy(&mut self, entity: EntityId, entity_type: Option<EntityType>) {
+    /// The end of an entity begins. Its script fields stay until `end`, or until its
+    /// `on finalize` is done if the type has one.
+    pub(crate) fn begin_destroy(
+        &mut self,
+        entity: EntityId,
+        entity_type: Option<EntityType>,
+        finalizes: bool,
+    ) {
         let slot = self.entities.entry(entity).or_insert(EntitySlot {
             state: EntityState::Destroying,
             entity_type,
             fields: None,
+            finalizes,
+            finalizer: None,
         });
         slot.state = EntityState::Destroying;
+        slot.finalizes = finalizes;
     }
 
-    /// The entity is gone, and its script fields with it.
+    /// The entity is gone, and its script fields with it, unless they are for `on finalize`.
     pub(crate) fn end(&mut self, entity: EntityId) {
-        self.entities.remove(&entity);
+        match self.entities.get_mut(&entity) {
+            Some(slot) if slot.finalizes => slot.state = EntityState::Destroyed,
+            _ => {
+                self.entities.remove(&entity);
+            }
+        }
+    }
+
+    /// The destroyed entities whose `on finalize` did not start yet.
+    pub(crate) fn to_finalize(&self) -> Vec<(EntityId, EntityType)> {
+        let slots = self.entities.iter();
+        let mut found: Vec<_> = slots
+            .filter(|(_, slot)| slot.state == EntityState::Destroyed && slot.finalizer.is_none())
+            .filter_map(|(entity, slot)| Some((*entity, slot.entity_type.clone()?)))
+            .collect();
+        found.sort_by_key(|(entity, _)| (entity.index, entity.generation));
+        found
+    }
+
+    pub(crate) fn begin_finalize(&mut self, entity: EntityId, task: TaskId) {
+        if let Some(slot) = self.entities.get_mut(&entity) {
+            slot.finalizer = Some(task);
+        }
+    }
+
+    /// Forget the entities whose `on finalize` is done.
+    pub(crate) fn drop_finalized(&mut self, is_done: impl Fn(TaskId) -> bool) {
+        self.entities
+            .retain(|_, slot| !slot.finalizer.is_some_and(&is_done));
+    }
+
+    /// What is known about an entity that is not gone. For its `on finalize`, it is not.
+    fn slot(&self, entity: EntityId) -> Option<&EntitySlot> {
+        let slot = self.entities.get(&entity)?;
+        let is_there = slot.state != EntityState::Destroyed || self.finalizing == Some(entity);
+        is_there.then_some(slot)
     }
 
     /// A script meets an entity of the host for the first time: these are its fields now.
@@ -206,6 +260,8 @@ impl EntityRegistry {
             state: EntityState::Alive,
             entity_type: Some(entity_type),
             fields: None,
+            finalizes: false,
+            finalizer: None,
         });
         slot.fields = Some(fields);
     }
@@ -213,17 +269,17 @@ impl EntityRegistry {
     /// In which part of its life an entity is. `None` if the runtime keeps nothing about
     /// it: then only the host knows whether it lives.
     pub fn state(&self, entity: EntityId) -> Option<EntityState> {
-        self.entities.get(&entity).map(|slot| slot.state)
+        self.slot(entity).map(|slot| slot.state)
     }
 
     /// The type of an entity that the runtime keeps something about.
     pub fn entity_type(&self, entity: EntityId) -> Option<&EntityType> {
-        self.entities.get(&entity)?.entity_type.as_ref()
+        self.slot(entity)?.entity_type.as_ref()
     }
 
     /// The script fields of an entity, also while it is made or destroyed.
     pub fn fields(&self, entity: EntityId) -> Option<HeapRef> {
-        self.entities.get(&entity)?.fields
+        self.slot(entity)?.fields
     }
 
     /// The script fields of all entities, for the garbage collection.
@@ -257,7 +313,7 @@ mod tests {
         registry.commit_init(GUARD);
         assert_eq!(registry.state(GUARD), Some(EntityState::Alive));
         assert!(registry.pending_type(GUARD).is_err());
-        registry.begin_destroy(GUARD, Some(guard));
+        registry.begin_destroy(GUARD, Some(guard), false);
         assert_eq!(registry.state(GUARD), Some(EntityState::Destroying));
         assert_eq!(registry.fields(GUARD), Some(HeapRef(5)));
         assert_eq!(registry.field_roots().count(), 1);
@@ -273,7 +329,7 @@ mod tests {
         assert_eq!(registry.len(), 1);
         registry.commit_init(GUARD);
         assert!(registry.is_empty());
-        registry.begin_destroy(GUARD, Some(cat.clone()));
+        registry.begin_destroy(GUARD, Some(cat.clone()), false);
         assert_eq!(registry.entity_type(GUARD), Some(&cat));
         registry.end(GUARD);
         assert!(registry.is_empty());

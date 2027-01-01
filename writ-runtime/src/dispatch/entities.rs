@@ -314,6 +314,17 @@ fn init(ctx: &mut ExecContext<'_>, entity: EntityId) -> Result<(), ExecutionResu
     Ok(())
 }
 
+/// The `on finalize` of an entity type, if it declares one.
+pub(crate) fn finalize_hook(
+    entity_type: Option<&EntityType>,
+    modules: &[LoadedModule],
+) -> Option<Method> {
+    let entity_type = entity_type?;
+    let hooks = &modules[entity_type.module_idx].finalize_hooks;
+    let hook = hooks.get(entity_type.type_def_idx).copied().flatten()?;
+    Some((entity_type.module_idx, hook))
+}
+
 /// Start a lifecycle hook, if the type declares it.
 fn run_hook(ctx: &mut ExecContext<'_>, entity_type: &EntityType, kind: HookKind, entity: EntityId) {
     let module = &ctx.modules[entity_type.module_idx].module;
@@ -443,12 +454,16 @@ pub(super) fn exec_destroy_entity(ctx: &mut ExecContext<'_>, r_entity: u16) -> E
     if state == Some(EntityState::Pending) {
         return ExecutionResult::Crash("DestroyEntity: the entity is not alive yet".into());
     }
+    if state == Some(EntityState::Destroyed) {
+        return ExecutionResult::Crash("DestroyEntity: the entity is destroyed already".into());
+    }
 
     let entity_type = or_end!(entity_type(ctx, entity));
     // DESTROY_ENTITY runs again after the hook.
     ctx.task.call_stack.last_mut().unwrap().pc -= 1;
+    let finalizes = finalize_hook(entity_type.as_ref(), ctx.modules).is_some();
     ctx.entity_registry
-        .begin_destroy(entity, entity_type.clone());
+        .begin_destroy(entity, entity_type.clone(), finalizes);
     if let Some(entity_type) = entity_type {
         run_hook(ctx, &entity_type, HookKind::Destroy, entity);
     }

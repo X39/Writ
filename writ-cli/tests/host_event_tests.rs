@@ -153,3 +153,97 @@ fn an_object_that_nothing_reaches_is_finalized_once() {
     assert_eq!(runtime.host().numbers, [5]);
     assert_eq!(runtime.heap().heap_size(), 0);
 }
+
+const FILES: &str = "
+    extern fn tell(number: int);
+    extern component Shown { pub mut size: int = 1 }
+    entity File {
+        handle: int = 5,
+        mut left: int[] = [7],
+        use Shown {},
+        fn close(mut self) { self.left.resize(self.left.len() + 1); self.left[self.left.len() - 1] = self.handle; tell(self.left.len()); }
+        on destroy { tell(1); }
+        on finalize { self.close(); self.left = [8, 9]; tell(self.left[1] + self.handle); }
+    }
+    entity Needy {
+        reason: int = 0,
+        use Shown {},
+        on finalize {
+            tell(100);
+            if self.reason == 0 { Entity.destroy(self); }
+            if self.reason == 1 { tell(self[Shown].size); }
+            tell(200);
+        }
+    }
+    pub fn needy(reason: int) { Entity.destroy(new Needy { reason: reason }); }
+    pub fn end_it() { Entity.destroy(new File {}); }
+    pub fn file() -> File { return new File {}; }
+    pub fn use_it(file: File) -> int { return file.handle; }
+    pub fn keep() { let all = [new File {}]; }
+";
+
+fn with_gc(source: &str) -> Runtime<Host> {
+    let module = compile(&[source]).unwrap();
+    let builder = RuntimeBuilder::new(module).with_host(Host::default());
+    builder.with_gc().build().unwrap()
+}
+
+fn collect_and_run(runtime: &mut Runtime<Host>) {
+    for _ in 0..3 {
+        runtime.collect_garbage();
+        runtime.tick(0.0, ExecutionLimit::None);
+    }
+}
+
+/// Spec 1.15.6.2: `on finalize` follows `on destroy`, and can still read the script fields.
+#[test]
+fn a_destroyed_entity_is_finalized_once() {
+    let mut runtime = with_gc(FILES);
+    let end_it = runtime.find_method("end_it").unwrap();
+    runtime.call_sync(end_it, vec![]).unwrap();
+    assert_eq!(runtime.host().numbers, [1]);
+    runtime.collect_garbage();
+    assert_eq!(runtime.host().numbers, [1], "not while collecting");
+    collect_and_run(&mut runtime);
+    assert_eq!(runtime.host().numbers, [1, 2, 14]);
+    runtime.collect_garbage();
+    assert!(runtime.entity_registry().is_empty());
+    assert_eq!(runtime.host().errors, [""; 0]);
+
+    // One that lives is not finalized, and neither hook sees it.
+    let keep = runtime.find_method("keep").unwrap();
+    runtime.call_sync(keep, vec![]).unwrap();
+    collect_and_run(&mut runtime);
+    assert_eq!(runtime.host().numbers, [1, 2, 14]);
+}
+
+#[test]
+fn an_entity_that_the_host_ends_is_finalized() {
+    let mut runtime = with_gc(FILES);
+    let file = made(&mut runtime, "file");
+    let use_it = runtime.find_method("use_it").unwrap();
+    runtime.fire_event(file, HookKind::Destroy, vec![]).unwrap();
+    runtime.host_mut().entities.remove(file);
+    runtime.tick(0.0, ExecutionLimit::None);
+    runtime.collect_garbage();
+    // Everybody else still meets an entity that is gone.
+    let error = runtime.call_sync(use_it, vec![Value::Entity(file)]);
+    let message = error.unwrap_err().message;
+    assert!(message.contains("not alive"), "{message}");
+    collect_and_run(&mut runtime);
+    assert_eq!(runtime.host().numbers, [1, 2, 14]);
+}
+
+#[test]
+fn on_finalize_cannot_use_what_needs_the_entity() {
+    for reason in 0..2 {
+        let mut runtime = with_gc(FILES);
+        let needy = runtime.find_method("needy").unwrap();
+        runtime.call_sync(needy, vec![Value::Int(reason)]).unwrap();
+        collect_and_run(&mut runtime);
+        assert_eq!(runtime.host().numbers, [100], "{reason}");
+        assert!(!runtime.host().errors.is_empty(), "{reason}");
+        runtime.collect_garbage();
+        assert!(runtime.entity_registry().is_empty(), "{reason}");
+    }
+}

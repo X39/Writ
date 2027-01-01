@@ -83,6 +83,9 @@ pub struct Task {
     /// The entity that is gone once this task ends, because the task runs its
     /// `on destroy` for the host.
     pub destroys: Option<EntityId>,
+    /// The destroyed entity whose `on finalize` the task runs. It alone can still use the
+    /// script fields of the entity.
+    pub(crate) finalizes: Option<EntityId>,
     pub(crate) questions: Questions,
 }
 
@@ -104,6 +107,7 @@ impl Task {
             suspend_count: 0,
             atomic_locks: Vec::new(),
             destroys: None,
+            finalizes: None,
             cancelled: false,
             waits_for_children: false,
             questions: Questions::default(),

@@ -1,4 +1,4 @@
-use crate::dispatch::{DispatchTable, type_of_answer};
+use crate::dispatch::{DispatchTable, finalize_hook, type_of_answer};
 use crate::domain::Domain;
 use crate::entity::{EntityRegistry, EntityState, EntityType};
 use crate::error::{CrashInfo, RuntimeError};
@@ -448,15 +448,16 @@ impl<H: RuntimeHost> Runtime<H> {
         }
 
         let registry = &mut self.scheduler.entity_registry;
+        if event == HookKind::Destroy {
+            let finalizes = finalize_hook(entity_type.as_ref(), &self.domain.modules).is_some();
+            registry.begin_destroy(entity, entity_type, finalizes);
+        }
         let Some((module_idx, method_idx)) = hook else {
             if event == HookKind::Destroy {
                 registry.end(entity);
             }
             return Ok(None);
         };
-        if event == HookKind::Destroy {
-            registry.begin_destroy(entity, entity_type);
-        }
         let mut values = vec![Value::Entity(entity)];
         values.extend(args);
         let module = &self.domain.modules[module_idx];
@@ -672,8 +673,17 @@ impl<H: RuntimeHost> Runtime<H> {
     /// Collects roots from all task registers, globals, and entity data_refs.
     /// Calls `heap.collect(roots)`, reports stats via `host.on_gc_complete()`,
     /// and starts a task for every object with an `on finalize` hook that nothing reaches
-    /// any more. The hooks run in the next ticks.
+    /// any more, and for every destroyed entity with one. The hooks run in the next ticks.
     pub fn collect_garbage(&mut self) -> GcStats {
+        let tasks = &self.scheduler.tasks;
+        let is_done = |task| {
+            let task: Option<&crate::task::Task> = tasks.get(&task);
+            task.is_none_or(|task| {
+                matches!(task.state, TaskState::Completed | TaskState::Cancelled)
+            })
+        };
+        self.scheduler.entity_registry.drop_finalized(is_done);
+
         let roots = self.collect_roots();
         let stats = self.heap.collect(&roots);
 
@@ -695,6 +705,23 @@ impl<H: RuntimeHost> Runtime<H> {
                     .schedule_finalizer(*method_idx, value, module);
                 self.set_module(task, module_idx);
             }
+        }
+        // A script cannot reach a destroyed entity, even if it still has the handle.
+        for (entity, entity_type) in self.scheduler.entity_registry.to_finalize() {
+            let hook = finalize_hook(Some(&entity_type), &self.domain.modules);
+            let Some((module_idx, method_idx)) = hook else {
+                continue;
+            };
+            let module = &self.domain.modules[module_idx];
+            let value = Value::Entity(entity);
+            let task_id = self.scheduler.schedule_finalizer(method_idx, value, module);
+            self.set_module(task_id, module_idx);
+            if let Some(task) = self.scheduler.tasks.get_mut(&task_id) {
+                task.finalizes = Some(entity);
+            }
+            self.scheduler
+                .entity_registry
+                .begin_finalize(entity, task_id);
         }
 
         stats
