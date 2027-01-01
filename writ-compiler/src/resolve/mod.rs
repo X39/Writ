@@ -18,6 +18,7 @@ pub mod prelude;
 pub(crate) mod resolver;
 pub(crate) mod scope;
 pub(crate) mod suggest;
+pub(crate) mod type_arguments;
 pub(crate) mod validate;
 
 use crate::ast::Ast;

@@ -27,7 +27,7 @@ use crate::resolve::impls::{hooks_of_class, hooks_of_entity};
 use crate::resolve::ir::{ResolvedDecl, ResolvedType};
 use crate::resolve::prelude;
 use crate::resolve::scope::{LookupResult, ScopeChain};
-use crate::resolve::suggest;
+use crate::resolve::{suggest, type_arguments};
 
 /// Resolve all bodies across all files, producing resolved declarations.
 pub fn resolve_bodies(
@@ -616,13 +616,19 @@ pub fn resolve_ast_type(
 ) -> ResolvedType {
     match ty {
         AstType::Named { name, span } => match scope.resolve_type(name) {
-            LookupResult::Def(def_id) => ResolvedType::Named {
-                def_id,
-                type_args: Vec::new(),
-            },
+            LookupResult::Def(def_id) => {
+                check_type_arguments(name, 0, *span, scope, diags);
+                ResolvedType::Named {
+                    def_id,
+                    type_args: Vec::new(),
+                }
+            }
             LookupResult::Primitive(tag) => ResolvedType::Primitive(tag),
             LookupResult::GenericParam(name) => ResolvedType::GenericParam(name),
-            LookupResult::PreludeType(name) => ResolvedType::PreludeType(name),
+            LookupResult::PreludeType(name) => {
+                check_type_arguments(&name, 0, *span, scope, diags);
+                ResolvedType::PreludeType(name)
+            }
             LookupResult::PreludeContract(name) => ResolvedType::PreludeContract(name),
             LookupResult::Ambiguous(candidates) => {
                 let cand_info: Vec<(FileId, SimpleSpan, String)> = candidates
@@ -681,6 +687,7 @@ pub fn resolve_ast_type(
                 _ => None,
             };
 
+            check_type_arguments(name, args.len(), *span, scope, diags);
             let resolved_args: Vec<ResolvedType> = args
                 .iter()
                 .map(|a| resolve_ast_type(a, scope, diags))
@@ -716,6 +723,26 @@ pub fn resolve_ast_type(
         }
         AstType::Void { .. } => ResolvedType::Void,
     }
+}
+
+fn check_type_arguments(
+    name: &str,
+    given: usize,
+    span: SimpleSpan,
+    scope: &ScopeChain<'_>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let place = Place {
+        file: scope.current_file,
+        namespace: &scope.current_ns,
+    };
+    diags.extend(type_arguments::check(
+        name,
+        given,
+        span,
+        scope.def_map,
+        place,
+    ));
 }
 
 /// Check if any generic parameter shadows an existing type and emit W0003.

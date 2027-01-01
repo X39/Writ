@@ -19,6 +19,7 @@ use crate::ast::expr::{AstExpr, PostfixOp};
 use crate::ast::stmt::AstStmt;
 use crate::resolve::def_map::{DefId, DefKind, DefMap, Found, Place};
 use crate::resolve::error::ResolutionError;
+use crate::resolve::type_arguments;
 
 use super::env::{LocalEnv, TypeEnv};
 use super::error::TypeError;
@@ -137,6 +138,13 @@ impl CheckCtx<'_> {
     /// Resolve an annotation using the active declaration's generic scope.
     pub fn resolve_ast_type(&mut self, ty: &crate::ast::types::AstType) -> Ty {
         let generics = self.current_generics.clone();
+        let mut found = Vec::new();
+        let is_parameter = |name: &str| generics.contains_key(name);
+        type_arguments::check_all(ty, self.def_map, self.place(), &is_parameter, &mut found);
+        if !found.is_empty() {
+            self.diags.extend(found);
+            return self.interner.error();
+        }
         super::env::resolve_ast_type_at(
             ty,
             self.def_map,
