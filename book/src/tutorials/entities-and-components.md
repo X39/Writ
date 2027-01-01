@@ -52,7 +52,7 @@ Entities can have methods. Use `self` to access the entity's properties:
 ```writ
 entity Guard {
     name: string = "Guard",
-    health: int = 80,
+    mut health: int = 80,
     maxHealth: int = 80,
 
     fn greet(self) -> string {
@@ -72,7 +72,7 @@ entity Guard {
 }
 ```
 
-Use `mut self` when the method modifies the entity's properties.
+Use `mut self` when the method modifies the entity's properties. Only a property that is declared with `mut` can change.
 
 ## Components
 

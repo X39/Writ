@@ -1,10 +1,12 @@
 fn swap(arr: int[], a: int, b: int) {
+    let mut arr: int[] = arr;
     let tmp: int = arr[a];
     arr[a] = arr[b];
     arr[b] = tmp;
 }
 
 fn partition(arr: int[], lo: int, hi: int) -> int {
+    let mut arr: int[] = arr;
     let mid: int = lo + (hi - lo) / 2;
     if arr[lo] > arr[mid] { swap(arr, lo, mid); }
     if arr[lo] > arr[hi] { swap(arr, lo, hi); }
@@ -38,10 +40,11 @@ fn quicksort(arr: int[], lo: int, hi: int) {
 
 fn main() {
     let mut arr: int[] = [];
-    let mut i: int = 100000;
-    while i >= 1 {
-        arr.push(i);
-        i = i - 1;
+    arr.resize(100000);
+    let mut i: int = 0;
+    while i < 100000 {
+        arr[i] = 100000 - i;
+        i = i + 1;
     }
     quicksort(arr, 0, 99999);
     let first: int = arr[0];

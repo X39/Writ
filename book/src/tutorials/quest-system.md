@@ -105,6 +105,7 @@ fn complete_quest(status: QuestStatus, base_xp: int, quest_type: QuestType) -> Q
 Connect quest logic to the dialogue system using entities and `say`:
 
 ```writ
+[Singleton]
 entity Narrator {}
 
 fn announce_quest(speaker: Entity, quest_type: QuestType) {

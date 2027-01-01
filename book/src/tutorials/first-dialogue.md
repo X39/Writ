@@ -7,6 +7,7 @@ Writ's flagship feature is `dlg` -- dialogue blocks where plain text is the defa
 Dialogue blocks use `@` to attribute lines to a speaker:
 
 ```writ
+[Singleton]
 entity Narrator {}
 
 dlg greet {
