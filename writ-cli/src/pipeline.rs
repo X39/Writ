@@ -204,6 +204,30 @@ mod tests {
         );
     }
 
+    /// An import that only an expression or a pattern needs is used.
+    #[test]
+    fn an_import_for_a_value_is_used() {
+        let unused = "warnings treated as errors";
+        for (code, is_used) in [
+            ("Way::Left == Way::Left", true),
+            (
+                "if let Way::Left = lib::some() { true } else { false }",
+                true,
+            ),
+            ("lib::some() == lib::some()", false),
+        ] {
+            let source = format!(
+                "namespace lib {{ pub enum Way {{ Left, Right }} pub fn some() -> Way {{ Way::Left }} }}
+                namespace test {{ using lib::Way; pub fn main() -> bool {{ {code} }} }}"
+            );
+            let result = compile(&source, true).map(|_| ());
+            match is_used {
+                true => assert_eq!(result, Ok(()), "{code}"),
+                false => assert!(result.unwrap_err().contains(unused), "{code}"),
+            }
+        }
+    }
+
     /// DIAG-03: --deny-warnings=false does not fail on warning.
     #[test]
     fn deny_warnings_false_allows_warning() {

@@ -149,6 +149,7 @@ pub fn typecheck(
     //    collect diagnostics and extract the interner.
     ctx.unify.record_resolutions(&mut ctx.interner);
     all_diags.append(&mut ctx.diags);
+    all_diags.extend(resolved.def_map.unused_imports());
     let interner = std::mem::take(&mut ctx.interner);
     let changeable_structs = copies::changeable_structs(&resolved.def_map, &type_env);
     copies::add_copies(

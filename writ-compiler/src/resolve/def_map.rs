@@ -3,6 +3,8 @@
 //! All top-level declarations are collected into the DefMap during Pass 1.
 //! Each definition gets a unique `DefId` from an arena allocator.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use chumsky::span::SimpleSpan;
 use id_arena::Arena;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -37,6 +39,8 @@ pub struct DefMap {
     pub library_variants: FxHashMap<DefId, Vec<String>>,
     /// What the `using` declarations of all files bring into scope.
     pub imports: Vec<Import>,
+    /// The imports that `look_up` needed for a name.
+    used_imports: Mutex<FxHashSet<usize>>,
 }
 
 /// A `using` declaration, or one variant of a `using Enum::*`.
@@ -113,6 +117,7 @@ impl DefMap {
             dialogue_defs: FxHashSet::default(),
             library_variants: FxHashMap::default(),
             imports: Vec::new(),
+            used_imports: Mutex::default(),
         }
     }
 
@@ -248,7 +253,10 @@ impl DefMap {
             }
             match found[..] {
                 [] => {}
-                [(def_id, at)] => return Found::One(def_id, Some(at)),
+                [(def_id, at)] => {
+                    self.used().insert(at);
+                    return Found::One(def_id, Some(at));
+                }
                 _ => return Found::Several(found.into_iter().map(|(def_id, _)| def_id).collect()),
             }
         }
@@ -266,6 +274,31 @@ impl DefMap {
             Found::One(def_id, _) => Some(def_id),
             Found::Several(found) => found.first().copied(),
         }
+    }
+
+    fn used(&self) -> MutexGuard<'_, FxHashSet<usize>> {
+        let used = self.used_imports.lock();
+        used.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A warning (W0001) for each `using` that no name needed. It is complete once the
+    /// types are checked: only then all names have been looked up.
+    pub fn unused_imports(&self) -> Vec<Diagnostic> {
+        let used = self.used();
+        let imports = self.imports.iter().enumerate();
+        let unused = imports.filter(|(at, import)| !import.is_variant && !used.contains(at));
+        unused
+            .map(|(_, import)| {
+                let last = import.target.rsplit("::").next();
+                let alias = import.alias.as_deref().or(last).unwrap_or_default();
+                ResolutionError::UnusedImport {
+                    alias: alias.to_string(),
+                    span: import.span,
+                    file: import.file,
+                }
+                .into()
+            })
+            .collect()
     }
 
     /// The full name of the variant that `using Enum::*` gives this name.

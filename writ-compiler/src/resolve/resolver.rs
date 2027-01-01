@@ -49,9 +49,6 @@ pub fn resolve_bodies(
 
         // Resolve all declarations
         resolve_decl_list(&ast.items, &mut scope, &mut all_decls, &mut all_diags);
-
-        // Emit unused import warnings
-        scope.emit_unused_import_warnings(&mut all_diags);
     }
 
     (all_decls, all_diags)

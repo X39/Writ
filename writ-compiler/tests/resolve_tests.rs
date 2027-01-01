@@ -668,7 +668,7 @@ pub fn use_helper(h: PrivateHelper) {}
 
 #[test]
 fn scope_unused_import_warning() {
-    let (_, diags) = resolve_multi(&[
+    let (resolved, _) = resolve_multi(&[
         (
             "src/survival/items.writ",
             r#"
@@ -686,6 +686,7 @@ pub fn hello() {}
             "test",
         ),
     ]);
+    let diags = resolved.def_map.unused_imports();
     assert!(
         has_error_code(&diags, "W0001"),
         "unused using survival should produce W0001"
@@ -694,7 +695,7 @@ pub fn hello() {}
 
 #[test]
 fn scope_used_import_no_warning() {
-    let (_, diags) = resolve_multi(&[
+    let (resolved, _) = resolve_multi(&[
         (
             "src/survival/items.writ",
             r#"
@@ -712,6 +713,7 @@ pub fn use_it(p: HealthPotion) {}
             "test",
         ),
     ]);
+    let diags = resolved.def_map.unused_imports();
     assert!(
         !has_error_code(&diags, "W0001"),
         "used import should NOT produce W0001: {:?}",
