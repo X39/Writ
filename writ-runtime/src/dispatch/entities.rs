@@ -293,7 +293,9 @@ fn spawn(
     if ctx.entity_registry.state(entity).is_none() {
         let fields =
             (!fields.is_empty()).then(|| ctx.heap.alloc_struct_initialized(u32::MAX, None, fields));
-        ctx.entity_registry.begin_spawn(entity, entity_type, fields);
+        let maker = ctx.task.id;
+        ctx.entity_registry
+            .begin_spawn(entity, entity_type, fields, maker);
     }
     Ok(entity)
 }
@@ -673,7 +675,7 @@ pub(super) fn exec_entity_is_alive(
 pub(super) const HOOK_RETURN_SINK: u16 = u16::MAX;
 
 /// A sentinel return_register value meaning "one more value for `CallFrame::initial`".
-pub(super) const INITIAL_VALUE_SINK: u16 = u16::MAX - 1;
+pub(crate) const INITIAL_VALUE_SINK: u16 = u16::MAX - 1;
 
 /// Push a lifecycle hook call frame onto the task's call stack.
 pub(super) fn push_hook_frame(

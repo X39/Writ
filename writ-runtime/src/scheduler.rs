@@ -367,7 +367,7 @@ impl Scheduler {
         reflection: &mut ReflectionIndex,
     ) {
         let task = self.tasks.get_mut(&task_id).unwrap();
-        self.entity_registry.drop_singletons_of(task_id);
+        self.entity_registry.give_up_making(task_id);
         // Before anything is unwound, so that it shows where the task was.
         let registry = &self.entity_registry;
         let info = crash_info(task, message.clone(), modules, root_module_idx, registry);
@@ -603,17 +603,17 @@ impl Scheduler {
         next_request_id: &mut u32,
         reflection: &mut crate::reflection::ReflectionIndex,
     ) {
-        // Get children first (depth-first)
-        let children = self
-            .tasks
-            .get(&task_id)
-            .map(|t| t.scoped_children.clone())
-            .unwrap_or_default();
-
-        // Cancel children first
-        for child_id in children {
-            self.cancel_task_tree(
-                child_id,
+        // The children of a task end before it. There can be very many generations.
+        let mut open = vec![task_id];
+        let mut order = vec![];
+        while let Some(task_id) = open.pop() {
+            order.push(task_id);
+            let children = self.tasks.get(&task_id).map(|task| &task.scoped_children);
+            open.extend(children.into_iter().flatten());
+        }
+        for task_id in order.into_iter().rev() {
+            self.cancel_task(
+                task_id,
                 modules,
                 current_module_idx,
                 dispatch_table,
@@ -623,8 +623,21 @@ impl Scheduler {
                 reflection,
             );
         }
+    }
 
-        // Cancel this task
+    /// Cancel a task whose children have ended or are about to.
+    #[allow(clippy::too_many_arguments)] // as above
+    fn cancel_task(
+        &mut self,
+        task_id: TaskId,
+        modules: &[LoadedModule],
+        current_module_idx: usize,
+        dispatch_table: &DispatchTable,
+        heap: &mut dyn GcHeap,
+        host: &mut dyn RuntimeHost,
+        next_request_id: &mut u32,
+        reflection: &mut crate::reflection::ReflectionIndex,
+    ) {
         {
             let task = match self.tasks.get_mut(&task_id) {
                 Some(t) => t,
@@ -639,7 +652,7 @@ impl Scheduler {
                 return; // It ends already, and one of its handlers waits
             }
 
-            self.entity_registry.drop_singletons_of(task_id);
+            self.entity_registry.give_up_making(task_id);
             let registry = &self.entity_registry;
             let message = "task cancelled".to_string();
             let info = crash_info(task, message, modules, current_module_idx, registry);
@@ -715,7 +728,11 @@ impl Scheduler {
         self_arg: Value,
         module: &LoadedModule,
     ) -> TaskId {
-        self.create_task(method_idx, vec![self_arg], None, module)
+        let id = self.create_task(method_idx, vec![self_arg], None, module);
+        if let Some(task) = self.tasks.get_mut(&id) {
+            task.is_finalizer = true;
+        }
+        id
     }
 }
 

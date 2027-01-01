@@ -37,6 +37,19 @@ pub enum HeapObject {
     Boxed(Value),
 }
 
+impl HeapObject {
+    /// The values in the object itself.
+    pub(crate) fn values(&self) -> &[Value] {
+        match self {
+            Self::String(_) => &[],
+            Self::Struct { fields, .. } | Self::Enum { fields, .. } => fields,
+            Self::Array { elements, .. } => elements,
+            Self::Delegate { target, .. } => target.as_slice(),
+            Self::Boxed(value) => std::slice::from_ref(value),
+        }
+    }
+}
+
 /// Simple bump allocator for heap objects.
 ///
 /// Objects are stored in a flat `Vec<HeapObject>` indexed by `HeapRef(u32)`.

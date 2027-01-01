@@ -64,9 +64,19 @@ pub trait GcHeap: Send + Sync {
         Vec::new()
     }
 
+    /// The objects that still wait for their `on finalize`.
+    fn finalizable(&self) -> Vec<HeapRef> {
+        Vec::new()
+    }
+
     // ── Inspection ────────────────────────────────────────────
     fn heap_size(&self) -> usize;
     fn object_count(&self) -> usize;
+
+    /// A number that is higher for an object that was made later.
+    fn birth(&self, href: HeapRef) -> u64 {
+        u64::from(href.0)
+    }
 }
 
 /// Collect all HeapRefs directly reachable from a Value. For Struct, pushes the heap ref;
@@ -83,31 +93,8 @@ pub fn collect_value_refs(val: &Value, refs: &mut Vec<HeapRef>) {
 /// Uses collect_value_refs to find direct heap references in each field value.
 pub fn trace_refs(obj: &HeapObject) -> Vec<HeapRef> {
     let mut refs = Vec::new();
-    match obj {
-        HeapObject::String(_) => {}
-        HeapObject::Struct { fields, .. } => {
-            for v in fields {
-                collect_value_refs(v, &mut refs);
-            }
-        }
-        HeapObject::Array { elements, .. } => {
-            for v in elements {
-                collect_value_refs(v, &mut refs);
-            }
-        }
-        HeapObject::Delegate { target, .. } => {
-            if let Some(t) = target {
-                collect_value_refs(t, &mut refs);
-            }
-        }
-        HeapObject::Enum { fields, .. } => {
-            for v in fields {
-                collect_value_refs(v, &mut refs);
-            }
-        }
-        HeapObject::Boxed(v) => {
-            collect_value_refs(v, &mut refs);
-        }
+    for value in obj.values() {
+        collect_value_refs(value, &mut refs);
     }
     refs
 }
@@ -119,6 +106,9 @@ pub struct MarkSweepHeap {
     free_list: Vec<u32>,
     has_finalizer: Vec<bool>,
     finalization_queue: Vec<HeapRef>,
+    /// When each object was made. A place is used again, so its number does not say it.
+    births: Vec<u64>,
+    next_birth: u64,
 }
 
 impl MarkSweepHeap {
@@ -129,21 +119,27 @@ impl MarkSweepHeap {
             free_list: Vec::new(),
             has_finalizer: Vec::new(),
             finalization_queue: Vec::new(),
+            births: Vec::new(),
+            next_birth: 0,
         }
     }
 
     fn alloc_slot(&mut self, obj: HeapObject) -> HeapRef {
+        let birth = self.next_birth;
+        self.next_birth += 1;
         if let Some(idx) = self.free_list.pop() {
             let i = idx as usize;
             self.objects[i] = Some(obj);
             self.marks[i] = false;
             self.has_finalizer[i] = false;
+            self.births[i] = birth;
             HeapRef(idx)
         } else {
             let idx = self.objects.len() as u32;
             self.objects.push(Some(obj));
             self.marks.push(false);
             self.has_finalizer.push(false);
+            self.births.push(birth);
             HeapRef(idx)
         }
     }
@@ -359,11 +355,14 @@ impl GcHeap for MarkSweepHeap {
         let mut newly_queued: Vec<HeapRef> = Vec::new();
         for i in 0..self.objects.len() {
             if !self.marks[i] && self.objects[i].is_some() && self.has_finalizer[i] {
-                self.finalization_queue.push(HeapRef(i as u32));
                 self.has_finalizer[i] = false; // Clear so it can be freed next cycle
                 newly_queued.push(HeapRef(i as u32));
             }
         }
+
+        // The oldest object comes first, wherever it lies.
+        newly_queued.sort_by_key(|href| self.births[href.0 as usize]);
+        self.finalization_queue.extend(&newly_queued);
 
         // Re-mark newly queued finalizable objects and everything they reference
         for href in newly_queued {
@@ -418,6 +417,19 @@ impl GcHeap for MarkSweepHeap {
 
     fn drain_finalization_queue(&mut self) -> Vec<HeapRef> {
         std::mem::take(&mut self.finalization_queue)
+    }
+
+    fn finalizable(&self) -> Vec<HeapRef> {
+        let marked = (0..self.objects.len()).filter(|&at| self.has_finalizer[at]);
+        let marked = marked.filter(|&at| self.objects[at].is_some());
+        let marked = marked.map(|at| HeapRef(at as u32));
+        marked
+            .chain(self.finalization_queue.iter().copied())
+            .collect()
+    }
+
+    fn birth(&self, href: HeapRef) -> u64 {
+        self.births.get(href.0 as usize).copied().unwrap_or(0)
     }
 
     fn heap_size(&self) -> usize {

@@ -16,6 +16,7 @@
 //! - `dispatch`       -- Instruction dispatch loop
 //! - `scheduler`      -- Multi-task round-robin scheduler
 //! - `runtime`        -- Top-level Runtime API and RuntimeBuilder
+//! - `save`           -- Saving the state of all scripts, and going on with it later
 //! - `virtual_module` -- writ-runtime built-in module (Option, Result, Range, contracts)
 //! - `extern_registry`-- ExternRegistry builder for game-engine extern dispatch
 
@@ -35,6 +36,7 @@ pub mod host_entities;
 pub mod loader;
 pub mod reflection;
 pub mod runtime;
+mod save;
 pub mod scheduler;
 mod shown;
 pub mod task;
@@ -61,6 +63,7 @@ pub use host_entities::HostEntities;
 pub use loader::LoadedModule;
 pub use reflection::ReflectionIndex;
 pub use runtime::{ExecutionLimit, PendingRequest, Runtime, RuntimeBuilder, TickResult};
+pub use save::{RestoreError, SaveError};
 pub use shown::{Shown, ShownValue};
 pub use task::{SuspendReason, Task, TaskState};
 pub use value::{EntityId, GenHandle, HeapRef, TaskId, Value};

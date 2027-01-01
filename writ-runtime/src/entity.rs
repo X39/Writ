@@ -87,16 +87,18 @@ pub struct ComponentValues {
 
 /// What the runtime keeps about one entity.
 #[derive(Debug)]
-struct EntitySlot {
-    state: EntityState,
+pub(crate) struct EntitySlot {
+    pub(crate) state: EntityState,
+    /// The task that makes it, as long as it is pending.
+    pub(crate) maker: Option<TaskId>,
     /// `None` for an entity without a type of its own in Writ.
-    entity_type: Option<EntityType>,
+    pub(crate) entity_type: Option<EntityType>,
     /// The script fields. `None` if the type has none.
-    fields: Option<HeapRef>,
+    pub(crate) fields: Option<HeapRef>,
     /// Whether the type has an `on finalize`, which follows the end.
-    finalizes: bool,
+    pub(crate) finalizes: bool,
     /// The task that runs `on finalize`.
-    finalizer: Option<TaskId>,
+    pub(crate) finalizer: Option<TaskId>,
 }
 
 /// The script fields of entities by the handles of the host.
@@ -104,7 +106,7 @@ struct EntitySlot {
 /// An entity without script fields is only here while a script makes or destroys it.
 #[derive(Debug, Default)]
 pub struct EntityRegistry {
-    entities: FxHashMap<EntityId, EntitySlot>,
+    pub(crate) entities: FxHashMap<EntityId, EntitySlot>,
     /// The types of which a task looks for the one entity, or makes it, and the tasks that
     /// want the same meanwhile. There would be two if they did not wait.
     singletons: FxHashMap<EntityType, (TaskId, Vec<TaskId>)>,
@@ -140,8 +142,10 @@ impl EntityRegistry {
         }
     }
 
-    /// A task has crashed or is cancelled, and no other one waits for it.
-    pub(crate) fn drop_singletons_of(&mut self, task: TaskId) {
+    /// A task has crashed or is cancelled, and no other one waits for it. What it has begun
+    /// to make never becomes complete.
+    pub(crate) fn give_up_making(&mut self, task: TaskId) {
+        self.entities.retain(|_, slot| slot.maker != Some(task));
         let awake = &mut self.awake;
         self.singletons.retain(|_, (owner, waiting)| {
             waiting.retain(|one| *one != task);
@@ -153,15 +157,22 @@ impl EntityRegistry {
         awake.retain(|one| *one != task);
     }
 
+    /// Whether a task looks for the one entity of a type, or makes it.
+    pub(crate) fn has_singletons(&self) -> bool {
+        !self.singletons.is_empty() || !self.awake.is_empty()
+    }
+
     /// The host made an entity for a script. It is pending until `commit_init`.
     pub(crate) fn begin_spawn(
         &mut self,
         entity: EntityId,
         entity_type: EntityType,
         fields: Option<HeapRef>,
+        maker: TaskId,
     ) {
         let slot = EntitySlot {
             state: EntityState::Pending,
+            maker: Some(maker),
             entity_type: Some(entity_type),
             fields,
             finalizes: false,
@@ -189,6 +200,7 @@ impl EntityRegistry {
     pub(crate) fn commit_init(&mut self, entity: EntityId) {
         if let Some(slot) = self.entities.get_mut(&entity) {
             slot.state = EntityState::Alive;
+            slot.maker = None;
             if slot.fields.is_none() {
                 self.entities.remove(&entity);
             }
@@ -205,6 +217,7 @@ impl EntityRegistry {
     ) {
         let slot = self.entities.entry(entity).or_insert(EntitySlot {
             state: EntityState::Destroying,
+            maker: None,
             entity_type,
             fields: None,
             finalizes,
@@ -258,6 +271,7 @@ impl EntityRegistry {
     pub(crate) fn adopt(&mut self, entity: EntityId, entity_type: EntityType, fields: HeapRef) {
         let slot = self.entities.entry(entity).or_insert(EntitySlot {
             state: EntityState::Alive,
+            maker: None,
             entity_type: Some(entity_type),
             fields: None,
             finalizes: false,
@@ -307,7 +321,7 @@ mod tests {
     fn script_fields_stay_until_the_end() {
         let mut registry = EntityRegistry::new();
         let guard = EntityType::new(1, 2);
-        registry.begin_spawn(GUARD, guard.clone(), Some(HeapRef(5)));
+        registry.begin_spawn(GUARD, guard.clone(), Some(HeapRef(5)), TaskId::new(0, 0));
         assert_eq!(registry.state(GUARD), Some(EntityState::Pending));
         assert_eq!(registry.pending_type(GUARD).ok(), Some(guard.clone()));
         registry.commit_init(GUARD);
@@ -325,7 +339,7 @@ mod tests {
     fn without_script_fields_only_the_making_and_the_end_are_kept() {
         let mut registry = EntityRegistry::new();
         let cat = EntityType::new(1, 0);
-        registry.begin_spawn(GUARD, cat.clone(), None);
+        registry.begin_spawn(GUARD, cat.clone(), None, TaskId::new(0, 0));
         assert_eq!(registry.len(), 1);
         registry.commit_init(GUARD);
         assert!(registry.is_empty());
@@ -338,7 +352,12 @@ mod tests {
     #[test]
     fn another_generation_is_another_entity() {
         let mut registry = EntityRegistry::new();
-        registry.begin_spawn(GUARD, EntityType::new(1, 0), Some(HeapRef(5)));
+        registry.begin_spawn(
+            GUARD,
+            EntityType::new(1, 0),
+            Some(HeapRef(5)),
+            TaskId::new(0, 0),
+        );
         assert_eq!(registry.state(EntityId::new(7, 4)), None);
     }
 }

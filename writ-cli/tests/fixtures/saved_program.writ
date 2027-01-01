@@ -1,0 +1,141 @@
+extern fn tell(number: int);
+extern fn say_it(text: string);
+extern fn ask(number: int) -> int;
+extern component Light { pub mut strength: float = 0.5, pub max: int = 1 + 1 }
+
+global mut total: int = ask(100);
+global mut names: string[] = ["start"];
+
+enum Look { Plain, Framed(width: int), Named { name: string, depth: int } }
+struct Inner { mut x: int, text: string }
+struct Spot { mut x: int, mut inner: Inner }
+struct Pair<A, B> { first: A, second: B }
+
+class Node {
+    number: int,
+    mut next: Node? = null,
+    on create { total += self.number; }
+}
+class File {
+    number: int,
+    on finalize { tell(ask(self.number)); }
+}
+class Cell<T> { mut held: T, mut times: int = 0 }
+
+contract Shape { fn area(self) -> int; }
+impl Shape for Spot { fn area(self) -> int { self.x * self.inner.x } }
+impl Shape for Node { fn area(self) -> int { self.number + 1000 } }
+
+entity Lamp {
+    mut number: int = ask(7),
+    mut tags: string[] = ["a", "b"],
+    use Light { max: ask(3) },
+    on create { self.number += 1; }
+    on destroy { tell(self.number * 3); }
+    on finalize { tell(self.number * 5); }
+}
+
+fn measure(shape: Shape) -> int { ask(shape.area()) }
+
+fn looks(look: Look) -> int {
+    match look {
+        Look::Plain => { ask(1) }
+        Look::Framed(width) => { width * ask(2) }
+        Look::Named { name, depth } => { say_it(name); depth }
+    }
+}
+
+fn hold<T>(value: T) -> Cell<T> { new Cell<T> { held: value } }
+
+fn deep(level: int) -> int {
+    defer { tell(level); }
+    if level == 0 { return ask(0); }
+    let rest = deep(level - 1);
+    return rest * 2 + ask(level);
+}
+
+fn work(number: int) -> int {
+    defer { tell(number * 100); }
+    let mut sum = 0;
+    for turn in 0..3 { sum += ask(turn * number); }
+    atomic { total += sum; total += 1; }
+    sum
+}
+
+fn crashes(number: int) -> int {
+    let list = [1, 2];
+    let at = ask(number);
+    list[at]
+}
+
+fn endless() { defer { tell(-1); } while true { let one = ask(5); } }
+
+pub fn main() -> string {
+    let mut list = [1, 2, 3];
+    let mut same = list;
+    let mut count = 0;
+    let add = fn(by: int) -> int { count += by; same[0] += ask(by); count };
+    for turn in 0..5 {
+        list[1] += ask(turn);
+        add(turn);
+    }
+    tell(list[0] * 1000 + list[1] + count);
+
+    let mut first = new Node { number: 1 };
+    let second = new Node { number: 2, next: Option::Some(first) };
+    first.next = Option::Some(second);
+    let back = second.next!;
+    say_it($"{back.next!.number} {total}");
+
+    let mut spot = new Spot { x: 2, inner: new Inner { x: 3, text: "in" } };
+    let mut copy = spot;
+    copy.inner.x = ask(9);
+    tell(spot.inner.x * 100 + copy.inner.x);
+    tell(measure(spot) + measure(first));
+
+    let all = [Look::Plain, Look::Framed(4), Look::Named { name: "frame", depth: 6 }];
+    let mut sum = 0;
+    for look in all { sum += looks(look); }
+    let pair = new Pair<Look, float> { first: all[1], second: 0.25 };
+    sum += looks(pair.first);
+    say_it($"{pair.second * 2.0} {sum}");
+
+    let mut held = hold("text");
+    held.times += deep(3);
+    say_it(held.held + $"{held.times}");
+
+    for turn in 0..2 { let gone = new File { number: turn + 40 }; }
+    let kind = typeof(first);
+    tell(ask(1));
+    say_it($"{kind == typeof(second)} {typeof(list) == typeof(same)}");
+
+    let mut lamp = new Lamp { number: 5 };
+    let other = new Lamp {};
+    lamp[Light].strength = lamp[Light].strength + 1.5;
+    lamp.tags[0] = "c";
+    say_it($"{lamp[Light].strength} {lamp.tags[0]} {other.number} {other[Light].max}");
+    Entity.destroy(lamp);
+    say_it($"{Entity.isAlive(lamp)} {Entity.isAlive(other)}");
+
+    let one = spawn work(1);
+    let two = spawn work(2);
+    let never = spawn endless();
+    let bad = spawn crashes(7);
+    let early = join one;
+    tell(early + join two);
+    cancel never;
+    names = ["end", names[0]];
+    say_it(names[1] + names[0]);
+    talk();
+    say_it($"{total}");
+    "done"
+}
+
+dlg talk {
+    $ let mut times = 0;
+    $ choice {
+        "One" { $ times += ask(1); }
+        "Two" #two { $ times += ask(2); }
+    }
+    $ tell(times);
+}

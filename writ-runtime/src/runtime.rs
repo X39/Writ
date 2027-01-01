@@ -2,7 +2,6 @@ use crate::dispatch::{DispatchTable, finalize_hook, type_of_answer};
 use crate::domain::Domain;
 use crate::entity::{EntityRegistry, EntityState, EntityType};
 use crate::error::{CrashInfo, RuntimeError};
-use crate::frame::Ending;
 use crate::gc::{GcHeap, GcStats, MarkSweepHeap};
 use crate::heap::{BumpHeap, HeapObject};
 use crate::host::{HostRequest, HostResponse, NullHost, RequestId, RuntimeHost};
@@ -10,6 +9,7 @@ use crate::reflection::ReflectionIndex;
 use crate::scheduler::Scheduler;
 use crate::task::{SuspendReason, TaskState};
 use crate::value::{EntityId, HeapRef, TaskId, Value};
+use std::sync::OnceLock;
 use writ_module::HookKind;
 
 /// Execution budget for a tick.
@@ -117,7 +117,14 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
 
     /// Build the Runtime, loading the virtual module, libraries, and user module into a Domain.
     /// The globals get their start values, which can ask the host for something.
-    pub fn build(mut self) -> Result<Runtime<H>, RuntimeError> {
+    pub fn build(self) -> Result<Runtime<H>, RuntimeError> {
+        let mut runtime = self.load()?;
+        runtime.start_globals()?;
+        Ok(runtime)
+    }
+
+    /// Load the modules. The globals have no values yet.
+    pub(crate) fn load(mut self) -> Result<Runtime<H>, RuntimeError> {
         let mut domain = Domain::new();
 
         // Add virtual module at index 0
@@ -149,7 +156,7 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
             Box::new(BumpHeap::new())
         };
 
-        let mut runtime = Runtime {
+        Ok(Runtime {
             domain,
             dispatch_table,
             user_module_idx: user_idx,
@@ -158,9 +165,9 @@ impl<H: RuntimeHost> RuntimeBuilder<H> {
             host: self.host,
             next_request_id: 1,
             reflection: ReflectionIndex::new(),
-        };
-        runtime.start_globals()?;
-        Ok(runtime)
+            uses_gc: self.use_gc,
+            digests: OnceLock::new(),
+        })
     }
 }
 
@@ -175,6 +182,9 @@ pub struct Runtime<H: RuntimeHost = NullHost> {
     pub(crate) host: H,
     pub(crate) next_request_id: u32,
     pub(crate) reflection: ReflectionIndex,
+    pub(crate) uses_gc: bool,
+    /// What the modules contain, in a few bytes each. Worked out with the first `save`.
+    pub(crate) digests: OnceLock<Vec<Option<u128>>>,
 }
 
 impl<H: RuntimeHost> Runtime<H> {
@@ -722,28 +732,9 @@ impl<H: RuntimeHost> Runtime<H> {
         use crate::gc::collect_value_refs;
         let mut roots = Vec::new();
 
-        // Task registers (all frames in all tasks)
+        // What the tasks have, also the results of those that are done
         for task in self.scheduler.tasks.values() {
-            for frame in &task.call_stack {
-                for reg in &frame.registers {
-                    collect_value_refs(reg, &mut roots);
-                }
-                for value in &frame.initial {
-                    collect_value_refs(value, &mut roots);
-                }
-                match &frame.ending {
-                    Some(Ending::Return(value)) => collect_value_refs(value, &mut roots),
-                    Some(Ending::TailCall { args, .. }) => {
-                        args.iter()
-                            .for_each(|value| collect_value_refs(value, &mut roots));
-                    }
-                    Some(Ending::Unwind) | None => {}
-                }
-            }
-            // Also check return_value for completed tasks
-            if let Some(ref rv) = task.return_value {
-                collect_value_refs(rv, &mut roots);
-            }
+            task.for_each_value(|value| collect_value_refs(value, &mut roots));
         }
 
         // Globals

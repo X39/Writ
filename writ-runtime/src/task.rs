@@ -1,5 +1,5 @@
 use crate::error::CrashInfo;
-use crate::frame::CallFrame;
+use crate::frame::{CallFrame, Ending};
 use crate::host::{HostRequest, HostResponse, RequestId};
 use crate::value::{EntityId, TaskId, Value};
 
@@ -89,6 +89,8 @@ pub struct Task {
     /// The destroyed entity whose `on finalize` the task runs. It alone can still use the
     /// script fields of the entity.
     pub(crate) finalizes: Option<EntityId>,
+    /// The task runs an `on finalize`, so nobody asks for it once it is done.
+    pub(crate) is_finalizer: bool,
     pub(crate) questions: Questions,
 }
 
@@ -111,6 +113,7 @@ impl Task {
             atomic_locks: Vec::new(),
             destroys: None,
             finalizes: None,
+            is_finalizer: false,
             cancelled: false,
             waits_for_children: false,
             questions: Questions::default(),
@@ -128,6 +131,48 @@ impl Task {
         }
         if let Some(frame) = self.call_stack.last_mut() {
             frame.pc -= 1;
+        }
+    }
+
+    /// The answers that the instruction finds when it runs again.
+    pub(crate) fn answers(&self) -> &[(HostRequest, HostResponse)] {
+        match self.questions.waits || self.questions.run > self.instructions_executed {
+            true => &self.questions.answered,
+            false => &[],
+        }
+    }
+
+    pub(crate) fn is_done(&self) -> bool {
+        matches!(self.state, TaskState::Completed | TaskState::Cancelled)
+    }
+
+    /// Every value that the task still has.
+    pub(crate) fn for_each_value(&self, mut found: impl FnMut(&Value)) {
+        for frame in &self.call_stack {
+            frame.registers.iter().for_each(&mut found);
+            frame.initial.iter().for_each(&mut found);
+            match &frame.ending {
+                Some(Ending::Return(value)) => found(value),
+                Some(Ending::TailCall { args, .. }) => args.iter().for_each(&mut found),
+                Some(Ending::Unwind) | None => {}
+            }
+        }
+        self.return_value.iter().for_each(&mut found);
+        for (request, answer) in self.answers() {
+            match request {
+                HostRequest::EntitySpawn {
+                    fields, components, ..
+                } => {
+                    fields.iter().for_each(&mut found);
+                    let values = components.iter().flat_map(|one| &one.fields);
+                    values.for_each(|(_, value)| found(value));
+                }
+                HostRequest::FieldWrite { value, .. } => found(value),
+                _ => {}
+            }
+            if let HostResponse::Value(value) = answer {
+                found(value);
+            }
         }
     }
 
