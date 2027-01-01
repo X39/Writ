@@ -107,7 +107,7 @@ impl Shown {
 
 /// How deep a value is shown. What lies deeper is opaque: a host does not draw it, and a
 /// list of many thousand nested values would overflow the stack.
-const SHOWN_DEPTH: usize = 128;
+pub(crate) const SHOWN_DEPTH: usize = 128;
 
 /// Reads the value that a script gives to `choice`.
 pub(crate) struct Reader<'a> {

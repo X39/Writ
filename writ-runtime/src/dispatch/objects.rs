@@ -904,7 +904,7 @@ pub(super) fn exec_array_slice(
 const OPTION: u32 = 0;
 const RESULT: u32 = 1;
 
-pub(super) fn alloc_some(heap: &mut dyn GcHeap, value: Value) -> HeapRef {
+pub(crate) fn alloc_some(heap: &mut dyn GcHeap, value: Value) -> HeapRef {
     heap.alloc_enum(OPTION, 1, vec![value]) // tag 1 = Some
 }
 

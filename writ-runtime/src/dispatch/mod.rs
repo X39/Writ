@@ -1,4 +1,5 @@
 pub(crate) use entities::{INITIAL_VALUE_SINK, finalize_hook, type_of_answer};
+pub(crate) use objects::alloc_some;
 use rustc_hash::FxHashMap;
 use writ_module::Instruction;
 

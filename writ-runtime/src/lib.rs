@@ -25,6 +25,7 @@ pub(crate) mod dispatch;
 pub mod domain;
 mod domain_dispatch;
 pub mod entity;
+mod entity_fields;
 pub mod error;
 pub mod extern_registry;
 pub mod frame;
@@ -50,6 +51,7 @@ pub use domain::{
     Domain, DomainAttributeMatch, ResolvedField, ResolvedMethod, ResolvedRefs, ResolvedType,
 };
 pub use entity::{ComponentType, ComponentValues, EntityRegistry, EntityState, EntityType};
+pub use entity_fields::FieldsError;
 pub use error::{CrashInfo, HostError, RuntimeError, StackFrame};
 pub use extern_registry::{DeferredCall, ExternHandler, ExternHost, ExternRegistry};
 pub use frame::{CallFrame, FrameLocation, RegisterPool};
