@@ -55,11 +55,15 @@ pub fn check(
         "Result" => 2,
         _ => {
             let entry = def_map.get_entry(def_map.find(name, place)?);
-            let has_values = matches!(
+            let is_type = matches!(
                 entry.kind,
-                DefKind::Class | DefKind::Struct | DefKind::Enum | DefKind::Entity
+                DefKind::Class
+                    | DefKind::Struct
+                    | DefKind::Enum
+                    | DefKind::Entity
+                    | DefKind::Contract
             );
-            has_values.then_some(entry.generics.len())?
+            is_type.then_some(entry.generics.len())?
         }
     };
     (needed != given).then(|| wrong_count(name, given, needed, span, place.file))

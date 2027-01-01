@@ -109,7 +109,7 @@ impl<'def> ScopeChain<'def> {
         }
     }
 
-    fn place(&self) -> Place<'_> {
+    pub(super) fn place(&self) -> Place<'_> {
         Place {
             file: self.current_file,
             namespace: &self.current_ns,

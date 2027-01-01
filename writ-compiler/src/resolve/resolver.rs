@@ -17,8 +17,8 @@ use writ_diagnostics::{Diagnostic, FileId};
 
 use crate::ast::Ast;
 use crate::ast::decl::{
-    AstComponentMember, AstContractMember, AstDecl, AstExternDecl, AstFnParam, AstImplDecl,
-    AstImplMember, AstNamespaceDecl, AstStructMember,
+    AstComponentMember, AstContractMember, AstDecl, AstExternDecl, AstFnParam, AstGenericParam,
+    AstImplDecl, AstImplMember, AstNamespaceDecl, AstStructMember,
 };
 use crate::ast::types::AstType;
 use crate::resolve::def_map::{DefEntry, DefId, DefKind, DefMap, Import, Place, full_name};
@@ -270,15 +270,7 @@ fn resolve_decl_list(
                         .get_fn_by_span(&fqn, scope.current_file, f.name_span)
                 {
                     // Push generics
-                    let generic_names: Vec<(String, SimpleSpan)> = f
-                        .generics
-                        .iter()
-                        .map(|g| (g.name.clone(), g.name_span))
-                        .collect();
-                    if !generic_names.is_empty() {
-                        check_generic_shadows(&generic_names, scope, diags);
-                        scope.push_generics(generic_names);
-                    }
+                    enter_generics(&f.generics, scope, diags);
 
                     // Resolve param types
                     let params: Vec<ResolvedType> = f
@@ -311,15 +303,7 @@ fn resolve_decl_list(
             AstDecl::Struct(s) => {
                 let fqn = full_name(&scope.current_ns, &s.name);
                 if let Some(def_id) = scope.def_map.declared(&fqn, scope.current_file) {
-                    let generic_names: Vec<(String, SimpleSpan)> = s
-                        .generics
-                        .iter()
-                        .map(|g| (g.name.clone(), g.name_span))
-                        .collect();
-                    if !generic_names.is_empty() {
-                        check_generic_shadows(&generic_names, scope, diags);
-                        scope.push_generics(generic_names);
-                    }
+                    enter_generics(&s.generics, scope, diags);
 
                     // Resolve field types
                     for member in &s.members {
@@ -339,15 +323,7 @@ fn resolve_decl_list(
             AstDecl::Class(c) => {
                 let fqn = full_name(&scope.current_ns, &c.name);
                 if let Some(def_id) = scope.def_map.declared(&fqn, scope.current_file) {
-                    let generic_names: Vec<(String, SimpleSpan)> = c
-                        .generics
-                        .iter()
-                        .map(|g| (g.name.clone(), g.name_span))
-                        .collect();
-                    if !generic_names.is_empty() {
-                        check_generic_shadows(&generic_names, scope, diags);
-                        scope.push_generics(generic_names);
-                    }
+                    enter_generics(&c.generics, scope, diags);
 
                     // Resolve field types
                     for member in &c.members {
@@ -372,15 +348,7 @@ fn resolve_decl_list(
             AstDecl::Entity(e) => {
                 let fqn = full_name(&scope.current_ns, &e.name);
                 if let Some(def_id) = scope.def_map.declared(&fqn, scope.current_file) {
-                    let generic_names: Vec<(String, SimpleSpan)> = e
-                        .generics
-                        .iter()
-                        .map(|g| (g.name.clone(), g.name_span))
-                        .collect();
-                    if !generic_names.is_empty() {
-                        check_generic_shadows(&generic_names, scope, diags);
-                        scope.push_generics(generic_names);
-                    }
+                    enter_generics(&e.generics, scope, diags);
 
                     // Resolve property types
                     for prop in &e.properties {
@@ -448,15 +416,7 @@ fn resolve_decl_list(
             AstDecl::Enum(e) => {
                 let fqn = full_name(&scope.current_ns, &e.name);
                 if let Some(def_id) = scope.def_map.declared(&fqn, scope.current_file) {
-                    let generic_names: Vec<(String, SimpleSpan)> = e
-                        .generics
-                        .iter()
-                        .map(|g| (g.name.clone(), g.name_span))
-                        .collect();
-                    if !generic_names.is_empty() {
-                        check_generic_shadows(&generic_names, scope, diags);
-                        scope.push_generics(generic_names);
-                    }
+                    enter_generics(&e.generics, scope, diags);
 
                     let names = e.variants.iter().map(|one| (&one.name, one.name_span));
                     reject_repeated(names, scope.current_file, diags);
@@ -487,15 +447,7 @@ fn resolve_decl_list(
             AstDecl::Contract(c) => {
                 let fqn = full_name(&scope.current_ns, &c.name);
                 if let Some(def_id) = scope.def_map.declared(&fqn, scope.current_file) {
-                    let generic_names: Vec<(String, SimpleSpan)> = c
-                        .generics
-                        .iter()
-                        .map(|g| (g.name.clone(), g.name_span))
-                        .collect();
-                    if !generic_names.is_empty() {
-                        check_generic_shadows(&generic_names, scope, diags);
-                        scope.push_generics(generic_names);
-                    }
+                    enter_generics(&c.generics, scope, diags);
 
                     // Resolve member signatures
                     for member in &c.members {
@@ -535,15 +487,7 @@ fn resolve_decl_list(
             AstDecl::Impl(imp) => {
                 // Push impl-level generic params BEFORE resolving the target type so that
                 // `impl<T> Box<T>` resolves `T` in `Box<T>` correctly.
-                let generic_names: Vec<(String, SimpleSpan)> = imp
-                    .generics
-                    .iter()
-                    .map(|g| (g.name.clone(), g.name_span))
-                    .collect();
-                if !generic_names.is_empty() {
-                    check_generic_shadows(&generic_names, scope, diags);
-                    scope.push_generics(generic_names);
-                }
+                enter_generics(&imp.generics, scope, diags);
 
                 // Resolve target type (T must already be in scope for `impl<T> Box<T>`)
                 let target_result = resolve_ast_type(&imp.target, scope, diags);
@@ -661,7 +605,10 @@ pub fn resolve_ast_type(
                 check_type_arguments(&name, 0, *span, scope, diags);
                 ResolvedType::PreludeType(name)
             }
-            LookupResult::PreludeContract(name) => ResolvedType::PreludeContract(name),
+            LookupResult::PreludeContract(name) => {
+                check_type_arguments(&name, 0, *span, scope, diags);
+                ResolvedType::PreludeContract(name)
+            }
             LookupResult::Ambiguous(candidates) => {
                 let cand_info: Vec<(FileId, SimpleSpan, String)> = candidates
                     .iter()
@@ -785,6 +732,31 @@ fn get_suggestion(name: &str, scope: &ScopeChain<'_>) -> Option<String> {
     suggest::format_suggestions(&suggestions)
 }
 
+/// Bring the type parameters of a declaration into scope, if it has any, and check the
+/// contracts after them.
+fn enter_generics(
+    generics: &[AstGenericParam],
+    scope: &mut ScopeChain,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if generics.is_empty() {
+        return;
+    }
+    let names = generics.iter();
+    let names: Vec<_> = names.map(|one| (one.name.clone(), one.name_span)).collect();
+    check_generic_shadows(&names, scope, diags);
+    scope.push_generics(names);
+    let place = scope.place();
+    let is_parameter =
+        |name: &str| matches!(scope.resolve_type(name), LookupResult::GenericParam(_));
+    for bound in generics.iter().flat_map(|one| &one.bounds) {
+        // `T: Eq` is enough, whatever it can be compared with (spec 1.12).
+        if !matches!(bound, AstType::Named { .. }) {
+            type_arguments::check_all(bound, scope.def_map, place, &is_parameter, diags);
+        }
+    }
+}
+
 fn check_generic_shadows(
     generic_names: &[(String, SimpleSpan)],
     scope: &ScopeChain<'_>,
@@ -822,15 +794,7 @@ fn resolve_impl_signatures(imp: &AstImplDecl, scope: &mut ScopeChain, diags: &mu
     for member in &imp.members {
         match member {
             AstImplMember::Fn(f) => {
-                let method_generics: Vec<(String, SimpleSpan)> = f
-                    .generics
-                    .iter()
-                    .map(|generic| (generic.name.clone(), generic.name_span))
-                    .collect();
-                if !method_generics.is_empty() {
-                    check_generic_shadows(&method_generics, scope, diags);
-                    scope.push_generics(method_generics);
-                }
+                enter_generics(&f.generics, scope, diags);
                 for param in &f.params {
                     match param {
                         AstFnParam::Regular(p) => {
