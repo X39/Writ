@@ -5,13 +5,15 @@
 //! prelude shadow checks, and namespace/path mismatch warnings.
 
 use crate::ast::Ast;
-use crate::ast::decl::{AstDecl, AstExternDecl, AstImplDecl, AstNamespaceDecl, AstVisibility};
+use crate::ast::decl::{
+    AstDecl, AstExternDecl, AstImplDecl, AstImplMember, AstNamespaceDecl, AstVisibility,
+};
 use crate::resolve::def_map::{DefEntry, DefKind, DefMap, DefVis};
 use crate::resolve::error::ResolutionError;
 use crate::resolve::impls::{hooks_of_class, hooks_of_entity};
 use crate::resolve::prelude::{is_builtin_attribute_name, is_prelude_name};
 use chumsky::span::SimpleSpan;
-use writ_diagnostics::{Diagnostic, FileId};
+use writ_diagnostics::{Diagnostic, FileId, code};
 
 /// Collect all top-level declarations from multiple files into a DefMap.
 ///
@@ -78,6 +80,34 @@ fn insert_impl(
         span: imp.span,
     };
     def_map.insert(fqn, entry, diags);
+}
+
+/// Add the lifecycle hooks of a type. Each is one function of the runtime, so a type has
+/// each of them only once.
+fn insert_hooks(
+    hooks: &AstImplDecl,
+    ctx: &mut CollectorContext<'_>,
+    def_map: &mut DefMap,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let mut seen: Vec<(&str, SimpleSpan)> = Vec::new();
+    for member in &hooks.members {
+        let AstImplMember::Fn(hook) = member else {
+            continue;
+        };
+        let Some((_, first)) = seen.iter().find(|(name, _)| *name == hook.name) else {
+            seen.push((&hook.name, hook.name_span));
+            continue;
+        };
+        let event = hook.name.trim_start_matches("on_").trim_start_matches("On");
+        let message = format!("duplicate definition of `on {}`", event.to_lowercase());
+        let error = Diagnostic::error(code::E0001, message)
+            .with_primary(ctx.file_id, hook.name_span, "defined again here")
+            .with_secondary(ctx.file_id, *first, "first defined here")
+            .with_help("a type has each hook only once: put the code of both into one");
+        diags.push(error.build());
+    }
+    insert_impl(hooks, ctx, def_map, diags);
 }
 
 fn collect_items(
@@ -169,7 +199,7 @@ fn collect_items(
                     diags,
                 );
                 if let Some(hooks) = hooks_of_class(c) {
-                    insert_impl(&hooks, ctx, def_map, diags);
+                    insert_hooks(&hooks, ctx, def_map, diags);
                 }
             }
 
@@ -191,7 +221,7 @@ fn collect_items(
                     insert_impl(methods, ctx, def_map, diags);
                 }
                 if let Some(hooks) = hooks_of_entity(e) {
-                    insert_impl(&hooks, ctx, def_map, diags);
+                    insert_hooks(&hooks, ctx, def_map, diags);
                 }
             }
 

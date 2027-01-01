@@ -177,3 +177,28 @@ fn only_types_that_have_a_hook_accept_it() {
         assert_eq!(compile(&[source]).is_ok(), fits, "{source}");
     }
 }
+
+#[test]
+fn a_type_has_each_hook_only_once() {
+    for (code, hook) in [
+        (
+            "class One { on create {} on finalize {} on create {} }",
+            "on create",
+        ),
+        (
+            "entity One { on destroy {} on create {} on destroy {} }",
+            "on destroy",
+        ),
+        (
+            "entity One { on interact(who: Entity) {} on interact(who: Entity) {} }",
+            "on interact",
+        ),
+    ] {
+        let errors = compile(&[code]).expect_err(code);
+        assert_eq!(
+            errors,
+            [format!("duplicate definition of `{hook}`")],
+            "{code}"
+        );
+    }
+}
