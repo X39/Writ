@@ -602,7 +602,7 @@ pub(super) fn build_enum_variants(
             EnumVariantSig {
                 name: v.name.clone(),
                 fields,
-                braces: false,
+                braces: v.braces && v.fields.is_some(),
             }
         })
         .collect()

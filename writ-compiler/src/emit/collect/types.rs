@@ -139,7 +139,11 @@ pub(super) fn collect_enum(
                 builder.add_fielddef(handle, &field.name, type_blob, flags);
             }
             let count = variant.fields.as_ref().map_or(0, Vec::len) as u16;
-            builder.add_enum_variant(handle, &variant.name, count, 0);
+            let flags = match variant.braces && count > 0 {
+                true => writ_module::tables::VARIANT_FLAG_BRACES,
+                false => 0,
+            };
+            builder.add_enum_variant(handle, &variant.name, count, flags);
         }
 
         emit_generics_for_typedef(def_id, &entry.generics, handle, builder);

@@ -12,7 +12,7 @@ use super::Span;
 /// 1. Literal patterns: 42, "key", true, false, null
 /// 2. Wildcard: _
 /// 3. Variable binding: x
-/// 4. Enum destructuring: Result::Ok(val)
+/// 4. Enum destructuring: Result::Ok(val), Shape::Label { text, .. }
 /// 5. Nested destructuring (via recursive enum patterns)
 /// 6. Or-patterns: A | B | C
 /// 7. Range patterns: 1..=5
@@ -25,7 +25,11 @@ pub(super) fn pattern<'tokens, 'src: 'tokens, I>() -> impl Parser<
 where
     I: ValueInput<'tokens, Token = Token<'src>, Span = Span>,
 {
-    recursive(|pattern| {
+    recursive(|whole| {
+        // What can stand between parentheses: a pattern, or `..` for the fields left out.
+        let rest = just(Token::DotDot).map_with(|_, e| (cst::Pattern::Rest, e.span()));
+        let pattern = whole.clone().or(rest);
+
         // Literal patterns: 42, 3.14, "key", true, false, null
         let literal_pat = select! {
             Token::IntLit(n) => cst::Expr::IntLit(n),
@@ -85,6 +89,28 @@ where
                 )
             });
 
+        // Fields in braces: Shape::Label { text, size: 1, .. }
+        let field = select! { Token::Ident(name) => name }
+            .map_with(|n, e| (n, e.span()))
+            .then(just(Token::Colon).ignore_then(whole).or_not());
+        let named_fields = select! { Token::Ident(name) => name }
+            .map_with(|n, e| (n, e.span()))
+            .separated_by(just(Token::ColonColon))
+            .at_least(1)
+            .collect::<Vec<_>>()
+            .then(
+                field
+                    .separated_by(just(Token::Comma))
+                    .allow_trailing()
+                    .collect::<Vec<_>>()
+                    .then(just(Token::DotDot).or_not())
+                    .delimited_by(just(Token::LBrace), just(Token::RBrace)),
+            )
+            .map_with(|(path, (fields, rest)), e| {
+                let pattern = cst::Pattern::VariantFields(path, fields, rest.is_some());
+                (pattern, e.span())
+            });
+
         // Single-segment enum destructure: Variant(patterns)
         // e.g., Some(v), Ok(val) -- single identifier with mandatory parenthesised args.
         // This is distinct from a variable binding because it MUST have the arg list.
@@ -118,6 +144,7 @@ where
             range_pat,
             wildcard,
             literal_pat,
+            named_fields,
             enum_destruct,
             enum_destruct_single,
             variable,

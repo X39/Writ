@@ -139,6 +139,42 @@ pub enum TypeError {
         duplicate_span: SimpleSpan,
         file: FileId,
     },
+    /// A variant is made or matched in another form than the one of its declaration.
+    VariantForm {
+        variant: String,
+        /// How it has to be written.
+        form: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    /// An argument names another field of a variant than the one at its place.
+    VariantArgument {
+        found: String,
+        expected: Option<String>,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    /// Something else than a variant before braces with fields.
+    NoVariant {
+        name: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    PatternBindsTwice {
+        name: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    PatternMissesFields {
+        fields: Vec<String>,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    /// More than one `..` between parentheses, or one that is not there.
+    MisplacedRest {
+        span: SimpleSpan,
+        file: FileId,
+    },
     GetOrCreateWithoutDefault {
         type_name: String,
         field_name: String,
@@ -574,6 +610,59 @@ impl From<TypeError> for Diagnostic {
             .with_primary(file, duplicate_span, "duplicate initializer")
             .with_secondary(file, first_span, "first initialized here")
             .build(),
+            TypeError::VariantForm {
+                variant,
+                form,
+                span,
+                file,
+            } => {
+                let message = format!("`{variant}` is not declared in this form");
+                Diagnostic::error(code::E0143, message)
+                    .with_primary(file, span, format!("this is written `{form}`"))
+                    .build()
+            }
+            TypeError::VariantArgument {
+                found,
+                expected,
+                span,
+                file,
+            } => {
+                let message = format!("this argument is not for the field `{found}`");
+                let place = match expected {
+                    Some(expected) => format!("the field at this place is `{expected}`"),
+                    None => "the field at this place has no name".to_string(),
+                };
+                Diagnostic::error(code::E0143, message)
+                    .with_primary(file, span, place)
+                    .build()
+            }
+            TypeError::NoVariant { name, span, file } => {
+                let message = format!("`{name}` is no variant of an enum");
+                Diagnostic::error(code::E0143, message)
+                    .with_primary(file, span, "only a variant can stand before the fields")
+                    .with_help("write `new` before the type of a struct, a class or an entity")
+                    .build()
+            }
+            TypeError::PatternBindsTwice { name, span, file } => {
+                let message = format!("the pattern binds `{name}` more than once");
+                Diagnostic::error(code::E0144, message)
+                    .with_primary(file, span, "the names have to differ")
+                    .build()
+            }
+            TypeError::PatternMissesFields { fields, span, file } => {
+                let fields: Vec<_> = fields.iter().map(|name| format!("`{name}`")).collect();
+                let message = format!("the pattern does not name {}", fields.join(", "));
+                Diagnostic::error(code::E0144, message)
+                    .with_primary(file, span, "fields are missing here")
+                    .with_help("write `..` at the end to leave out the other fields")
+                    .build()
+            }
+            TypeError::MisplacedRest { span, file } => {
+                let message = "`..` can stand once between the parentheses of a variant";
+                Diagnostic::error(code::E0144, message)
+                    .with_primary(file, span, "another one cannot be here")
+                    .build()
+            }
             TypeError::ValueNotConstant { reason, span, file } => {
                 let message = "the value of a constant must be known while compiling";
                 Diagnostic::error(code::E0136, message)

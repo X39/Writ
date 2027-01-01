@@ -350,7 +350,15 @@ fn declare_bindings(pattern: &Pattern<'_>, state: &mut DlgLowerState) {
                 declare_bindings(pattern, state);
             }
         }
-        Pattern::Literal(_) | Pattern::Wildcard | Pattern::Range(..) => {}
+        Pattern::VariantFields(_, fields, _) => {
+            for ((name, _), pattern) in fields {
+                match pattern {
+                    Some((pattern, _)) => declare_bindings(pattern, state),
+                    None => state.locals.push(name.to_string()),
+                }
+            }
+        }
+        Pattern::Literal(_) | Pattern::Wildcard | Pattern::Range(..) | Pattern::Rest => {}
     }
 }
 

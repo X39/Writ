@@ -58,6 +58,8 @@ pub const E0139: &str = "E0139"; // a value for a field that the compiler fills 
 pub const E0140: &str = "E0140"; // a localization key for something else than a Text
 pub const E0141: &str = "E0141"; // ^n or an open range without an array or a string
 pub const E0142: &str = "E0142"; // a type with too few or too many type arguments
+pub const E0143: &str = "E0143"; // a variant in another form than the declared one
+pub const E0144: &str = "E0144"; // a pattern that binds a name twice or misses a field
 
 // Warning codes
 pub const W0001: &str = "W0001"; // unused import

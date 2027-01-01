@@ -162,6 +162,8 @@ pub(super) fn check_call(
                 };
             }
 
+            super::path::check_argument_names(ctx, &typed_callee, args);
+
             // Check each argument type
             for (i, (arg, &param_ty)) in typed_args.iter().zip(params.iter()).enumerate() {
                 let arg_ty = arg.ty();

@@ -543,6 +543,9 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
             fields,
             span,
         } => check_new_construction(ctx, ast_ty, fields, *span),
+        AstExpr::Variant { path, fields, span } => {
+            path::check_variant_in_braces(ctx, path, fields, *span)
+        }
         AstExpr::Choice(choice) => choice::check_choice(ctx, choice),
         AstExpr::ArrayLit { elements, span } => check_array_lit(ctx, elements, *span),
         AstExpr::Assign {

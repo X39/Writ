@@ -198,6 +198,14 @@ pub enum AstExpr {
         span: SimpleSpan,
     },
 
+    /// A variant with its fields in braces: `Type::Name { field: value }`. The path is an
+    /// `Ident` or a `Path`.
+    Variant {
+        path: Box<AstExpr>,
+        fields: Vec<AstNewField>,
+        span: SimpleSpan,
+    },
+
     // --- Reflection ---
     /// typeof expression: `typeof(expr)` — static compile-time type query.
     /// NOT a function call — lowers directly from CST::TypeOf.
@@ -260,6 +268,7 @@ impl AstExpr {
             | AstExpr::Try { span, .. }
             | AstExpr::ArrayLit { span, .. }
             | AstExpr::New { span, .. }
+            | AstExpr::Variant { span, .. }
             | AstExpr::TypeOf { span, .. }
             | AstExpr::Assign { span, .. }
             | AstExpr::Error { span, .. } => *span,
@@ -407,6 +416,21 @@ pub struct AstMatchArm {
     pub span: SimpleSpan,
 }
 
+impl AstPattern {
+    pub fn span(&self) -> SimpleSpan {
+        match self {
+            Self::Literal { span, .. }
+            | Self::Wildcard { span }
+            | Self::Variable { span, .. }
+            | Self::EnumDestructure { span, .. }
+            | Self::VariantFields { span, .. }
+            | Self::Rest { span }
+            | Self::Or { span, .. }
+            | Self::Range { span, .. } => *span,
+        }
+    }
+}
+
 /// Pattern forms for match arms and if-let.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AstPattern {
@@ -425,6 +449,16 @@ pub enum AstPattern {
         fields: Vec<AstPattern>,
         span: SimpleSpan,
     },
+    /// A variant with its fields in braces: `Shape::Label { text, size: 1, .. }`
+    VariantFields {
+        path: Vec<String>,
+        fields: Vec<(String, SimpleSpan, AstPattern)>,
+        /// Whether a `..` leaves out the other fields.
+        rest: bool,
+        span: SimpleSpan,
+    },
+    /// The fields in parentheses that are left out: `..`
+    Rest { span: SimpleSpan },
     /// Or-pattern: `A | B | C`
     Or {
         patterns: Vec<AstPattern>,

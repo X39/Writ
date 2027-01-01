@@ -210,6 +210,30 @@ fn variants_of(asts: &[(FileId, &Ast)], entry: &DefEntry) -> Vec<String> {
     variants.iter().map(|one| one.name.clone()).collect()
 }
 
+/// Report each name that was there before.
+fn reject_repeated<'a>(
+    names: impl Iterator<Item = (&'a String, SimpleSpan)>,
+    file: FileId,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let mut seen: Vec<(&String, SimpleSpan)> = Vec::new();
+    for (name, span) in names {
+        if let Some((_, first_span)) = seen.iter().find(|(other, _)| *other == name) {
+            diags.push(
+                ResolutionError::DuplicateDefinition {
+                    name: name.clone(),
+                    first_file: file,
+                    first_span: *first_span,
+                    second_file: file,
+                    second_span: span,
+                }
+                .into(),
+            );
+        }
+        seen.push((name, span));
+    }
+}
+
 /// Resolve a list of declarations.
 fn resolve_decl_list(
     items: &[AstDecl],
@@ -435,6 +459,15 @@ fn resolve_decl_list(
                     if !generic_names.is_empty() {
                         check_generic_shadows(&generic_names, scope, diags);
                         scope.push_generics(generic_names);
+                    }
+
+                    let names = e.variants.iter().map(|one| (&one.name, one.name_span));
+                    reject_repeated(names, scope.current_file, diags);
+                    for variant in &e.variants {
+                        let fields = variant.fields.iter().flatten();
+                        let names = fields.map(|field| (&field.name, field.name_span));
+                        let names = names.filter(|(name, _)| !name.is_empty());
+                        reject_repeated(names, scope.current_file, diags);
                     }
 
                     // Resolve variant field types

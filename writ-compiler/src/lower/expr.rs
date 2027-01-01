@@ -247,15 +247,13 @@ pub(crate) fn lower_expr(spanned: Spanned<Expr<'_>>, ctx: &mut LoweringContext) 
         // --- New construction ---
         Expr::New { ty, fields } => AstExpr::New {
             ty: lower_type(*ty),
-            fields: fields
-                .into_iter()
-                .map(|(nf, nf_span)| AstNewField {
-                    name: nf.name.0.to_string(),
-                    name_span: nf.name.1,
-                    value: lower_expr(nf.value, ctx),
-                    span: nf_span,
-                })
-                .collect(),
+            fields: lower_new_fields(fields, ctx),
+            span,
+        },
+
+        Expr::Variant { path, fields } => AstExpr::Variant {
+            path: Box::new(lower_expr(*path, ctx)),
+            fields: lower_new_fields(fields, ctx),
             span,
         },
 
@@ -400,6 +398,19 @@ fn lower_arg(spanned: Spanned<Arg<'_>>, ctx: &mut LoweringContext) -> AstArg {
     }
 }
 
+fn lower_new_fields(
+    fields: Vec<Spanned<writ_parser::cst::NewField<'_>>>,
+    ctx: &mut LoweringContext,
+) -> Vec<AstNewField> {
+    let fields = fields.into_iter().map(|(field, span)| AstNewField {
+        name: field.name.0.to_string(),
+        name_span: field.name.1,
+        value: lower_expr(field.value, ctx),
+        span,
+    });
+    fields.collect()
+}
+
 // =========================================================
 // Helper: lower_lambda_param
 // =========================================================
@@ -456,6 +467,28 @@ pub(crate) fn lower_pattern(
             fields: fields.into_iter().map(|p| lower_pattern(p, ctx)).collect(),
             span,
         },
+
+        Pattern::VariantFields(path_segs, fields, rest) => AstPattern::VariantFields {
+            path: path_segs.into_iter().map(|(s, _)| s.to_string()).collect(),
+            fields: fields
+                .into_iter()
+                .map(|((name, span), pattern)| {
+                    let name = name.to_string();
+                    let pattern = match pattern {
+                        Some(pattern) => lower_pattern(pattern, ctx),
+                        None => AstPattern::Variable {
+                            name: name.clone(),
+                            span,
+                        },
+                    };
+                    (name, span, pattern)
+                })
+                .collect(),
+            rest,
+            span,
+        },
+
+        Pattern::Rest => AstPattern::Rest { span },
 
         Pattern::Or(patterns) => AstPattern::Or {
             patterns: patterns

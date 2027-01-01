@@ -323,13 +323,15 @@ pub struct AstEnumDecl {
     pub span: SimpleSpan,
 }
 
-/// An enum variant: `Name` or `Name(fields)`
+/// An enum variant: `Name`, `Name(fields)` or `Name { fields }`
 #[derive(Debug, Clone, PartialEq)]
 pub struct AstEnumVariant {
     pub name: String,
     pub name_span: SimpleSpan,
-    /// Optional tuple fields (named, using Param struct).
+    /// The data, if there is any. A field without a name has an empty one.
     pub fields: Option<Vec<AstParam>>,
+    /// Whether the fields are in braces.
+    pub braces: bool,
     pub span: SimpleSpan,
 }
 

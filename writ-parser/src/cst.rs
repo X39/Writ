@@ -315,13 +315,15 @@ pub struct EnumDecl<'src> {
     pub variants: Vec<Spanned<EnumVariant<'src>>>,
 }
 
-/// An enum variant: `Name` or `Name(fields)`
+/// An enum variant: `Name`, `Name(fields)` or `Name { fields }`
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumVariant<'src> {
     /// Variant name.
     pub name: Spanned<&'src str>,
-    /// Optional tuple fields (named, using Param struct).
+    /// The data. A field without a name has an empty one.
     pub fields: Option<Vec<Spanned<Param<'src>>>>,
+    /// Whether the fields are in braces.
+    pub braces: bool,
 }
 
 /// Contract declaration: `[attrs] [vis] contract Name [<generics>] { members }`
@@ -601,6 +603,12 @@ pub enum Expr<'src> {
         fields: Vec<Spanned<NewField<'src>>>,
     },
 
+    /// A variant with its fields in braces: `Type::Name { field: value, ... }`
+    Variant {
+        path: Box<Spanned<Expr<'src>>>,
+        fields: Vec<Spanned<NewField<'src>>>,
+    },
+
     // Control flow (expression forms)
     /// If expression: `if cond { } else { }`
     If {
@@ -812,6 +820,15 @@ pub enum Pattern<'src> {
     Variable(&'src str),
     /// Enum destructuring: `Result::Ok(val)`, `QuestStatus::InProgress(step)`
     EnumDestructure(Vec<Spanned<&'src str>>, Vec<Spanned<Pattern<'src>>>),
+    /// A variant with its fields in braces: `Shape::Label { text, size: 1, .. }`. A name
+    /// alone stands for a variable of this name. The flag tells of a `..` at the end.
+    VariantFields(
+        Vec<Spanned<&'src str>>,
+        Vec<(Spanned<&'src str>, Option<Spanned<Pattern<'src>>>)>,
+        bool,
+    ),
+    /// The fields in parentheses that are left out: `..`
+    Rest,
     /// Or-pattern: `A | B | C`
     Or(Vec<Spanned<Pattern<'src>>>),
     /// Range pattern: `1..=5`

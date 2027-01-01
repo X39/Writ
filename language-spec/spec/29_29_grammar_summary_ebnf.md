@@ -34,7 +34,8 @@ class_decl     = 'class' IDENT [ generic_params ] '{'
 class_member   = [ visibility ] property | on_decl ;
 enum_decl      = 'enum' IDENT [ generic_params ] '{'
                  { variant sep } '}' ;
-variant        = IDENT [ '(' { IDENT ':' type sep } ')' ] ;
+variant        = IDENT [ '(' { [ IDENT ':' ] type sep } ')'
+                       | '{' { IDENT ':' type sep } '}' ] ;
 sep            = ',' ;            /* may be left out before a closing '}' or ')' */
 
 contract_decl  = 'contract' IDENT [ generic_params ] '{'
@@ -61,6 +62,10 @@ global_decl    = 'global' 'mut' IDENT ':' type '=' expr ';' ;
 /* Construction expression — works for both structs (inline, no heap) and classes (GC heap) */
 new_expr       = 'new' rooted_name [ '<' type { ',' type } '>' ]
                  '{' { IDENT ':' expr sep } '}' ;
+
+/* A variant with its fields in braces. No block begins with a name and a
+   colon, so this can also stand before one, as in `if x == E::V { a: 1 } { }` */
+variant_expr   = rooted_name '{' IDENT ':' expr { ',' IDENT ':' expr } [ ',' ] '}' ;
 
 /* Lambdas (anonymous functions) */
 lambda         = 'fn' '(' [ lambda_params ] ')' [ '->' type ] block ;
@@ -114,7 +119,9 @@ pattern        = literal_pat | wildcard_pat | enum_pat | or_pat
 literal_pat    = INT_LIT | STRING_LIT | 'true' | 'false' | 'null' ;
 wildcard_pat   = '_' ;
 binding_pat    = IDENT ;          /* matches anything, binds to name */
-enum_pat       = rooted_name '(' [ pattern { ',' pattern } ] ')' ;
+enum_pat       = rooted_name [ '(' { ( pattern | '..' ) sep } ')'  /* '..' once */
+                             | '{' { field_pat sep } [ '..' ] '}' ] ;
+field_pat      = IDENT [ ':' pattern ] ;
 or_pat         = pattern '|' pattern { '|' pattern } ;
 range_pat      = INT_LIT '..=' INT_LIT ;
 
@@ -135,7 +142,7 @@ while_stmt     = 'while' expr block ;
 expression     = literal | IDENT | unary_expr | binary_expr | call_expr
                | member_expr | index_expr | if_expr | match_expr
                | lambda | block | range_expr | array_literal
-               | new_expr | typeof_expr ;
+               | new_expr | variant_expr | typeof_expr ;
 call_expr      = expr [ '<' type { ',' type } '>' ] '(' [ args ] ')' ;
 args           = arg { ',' arg } ;
 arg            = [ IDENT ':' ] expr ;     /* positional or named */

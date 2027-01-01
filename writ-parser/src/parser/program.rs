@@ -396,6 +396,13 @@ where
                             Token::KwNew => "new",
                         };
 
+                        // A field and its value: name: value
+                        let new_field = select! { Token::Ident(name) => name }
+                            .map_with(|n, e| (n, e.span()))
+                            .then_ignore(just(Token::Colon))
+                            .then(expr.clone())
+                            .map_with(|(name, value), e| (cst::NewField { name, value }, e.span()));
+
                         // Identifier (may be start of path a::b::c or root path ::a::b)
                         let ident_or_path = just(Token::ColonColon)
                             .or_not()
@@ -425,6 +432,28 @@ where
                                     }
                                 },
                             );
+
+                        // A variant with its fields in braces: Type::Name { field: value }.
+                        // No block begins with a name and a colon, so this can stand before
+                        // one: `if x == Type::Name { field: 1 } { ... }`.
+                        let ident_or_path = ident_or_path
+                            .then(
+                                new_field
+                                    .clone()
+                                    .separated_by(just(Token::Comma))
+                                    .at_least(1)
+                                    .allow_trailing()
+                                    .collect::<Vec<_>>()
+                                    .delimited_by(just(Token::LBrace), just(Token::RBrace))
+                                    .or_not(),
+                            )
+                            .map_with(|(path, fields), e| match fields {
+                                Some(fields) => {
+                                    let path = Box::new(path);
+                                    (cst::Expr::Variant { path, fields }, e.span())
+                                }
+                                None => path,
+                            });
 
                         // Parenthesized expression: (expr)
                         let paren_expr = expr
@@ -627,16 +656,11 @@ where
                             .map_with(|e, extra| (cst::Expr::TypeOf(Box::new(e)), extra.span()));
 
                         // New construction: new Type { field: value, ... }
-                        let new_field = select! { Token::Ident(name) => name }
-                            .map_with(|n, e| (n, e.span()))
-                            .then_ignore(just(Token::Colon))
-                            .then(expr.clone())
-                            .map_with(|(name, value), e| (cst::NewField { name, value }, e.span()));
-
                         let new_expr = just(Token::KwNew)
                             .ignore_then(type_expr())
                             .then(
                                 new_field
+                                    .clone()
                                     .separated_by(just(Token::Comma))
                                     .allow_trailing()
                                     .collect::<Vec<_>>()
@@ -2182,11 +2206,41 @@ where
                 });
 
             // --- enum_decl parser ---
-            // [vis] enum Name [<generics>] { Variant, Variant(name: type, ...), ... }
+            // [vis] enum Name [<generics>] { Variant, Variant(type, name: type, ...),
+            //                                Variant { name: type, ... }, ... }
+            let unnamed_field = type_expr().map_with(|ty, e| {
+                let span: Span = e.span();
+                let name = ("", (span.start..span.start).into());
+                (cst::Param { name, ty }, span)
+            });
+            let variant_fields = fn_param
+                .clone()
+                .or(unnamed_field)
+                .separated_by(just(Token::Comma))
+                .allow_trailing()
+                .collect::<Vec<_>>()
+                .delimited_by(just(Token::LParen), just(Token::RParen))
+                .map(|fields| (fields, false));
+            let variant_fields_in_braces = fn_param
+                .clone()
+                .separated_by(just(Token::Comma))
+                .allow_trailing()
+                .collect::<Vec<_>>()
+                .delimited_by(just(Token::LBrace), just(Token::RBrace))
+                .map(|fields| (fields, true));
             let enum_variant = select! { Token::Ident(name) => name }
                 .map_with(|n, e| (n, e.span()))
-                .then(fn_param_list.clone().or_not())
-                .map_with(|(name, fields), e| (cst::EnumVariant { name, fields }, e.span()));
+                .then(variant_fields.or(variant_fields_in_braces).or_not())
+                .map_with(|(name, data), e| {
+                    let (fields, braces) = data.unzip();
+                    let braces = braces.unwrap_or(false);
+                    let variant = cst::EnumVariant {
+                        name,
+                        fields,
+                        braces,
+                    };
+                    (variant, e.span())
+                });
 
             let enum_decl = just(Token::KwEnum)
                 .ignore_then(select! { Token::Ident(name) => name }.map_with(|n, e| (n, e.span())))

@@ -500,12 +500,16 @@ fn lower_enum_variant(variant: EnumVariant<'_>, variant_span: SimpleSpan) -> Ast
     AstEnumVariant {
         name: variant.name.0.to_string(),
         name_span: variant.name.1,
-        fields: variant.fields.map(|fields| {
-            fields
-                .into_iter()
-                .map(|(param, param_span)| lower_param(param, param_span))
-                .collect()
-        }),
+        braces: variant.braces,
+        fields: variant
+            .fields
+            .filter(|fields| !fields.is_empty())
+            .map(|fields| {
+                fields
+                    .into_iter()
+                    .map(|(param, param_span)| lower_param(param, param_span))
+                    .collect()
+            }),
         span: variant_span,
     }
 }

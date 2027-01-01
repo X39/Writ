@@ -56,12 +56,14 @@ Ast {
                         name: "Red",
                         name_span: 49..52,
                         fields: None,
+                        braces: false,
                         span: 49..52,
                     },
                     AstEnumVariant {
                         name: "Green",
                         name_span: 54..59,
                         fields: None,
+                        braces: false,
                         span: 54..59,
                     },
                     AstEnumVariant {
@@ -80,6 +82,7 @@ Ast {
                                 },
                             ],
                         ),
+                        braces: false,
                         span: 61..81,
                     },
                 ],

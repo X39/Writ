@@ -3785,13 +3785,21 @@ fn new_construction_rooted_path() {
 }
 
 #[test]
-fn old_construction_syntax_rejected() {
-    // Without `new`, the brace construction should fail
-    let (_, errors) = parse("let p = Point { x: 1 };");
-    assert!(
-        !errors.is_empty(),
-        "Old construction syntax (without `new`) should produce parse errors"
-    );
+fn braces_without_new_make_a_variant() {
+    // Only the type checker knows that `Point` is no variant; see `enum_tests` in writ-cli.
+    for (source, count) in [
+        ("let p = Point { x: 1 };", 1),
+        ("let p = Shape::Label { size: 1, text: \"a\", };", 2),
+    ] {
+        match let_value(&parse_ok(source)[0]) {
+            Expr::Variant { fields, .. } => assert_eq!(fields.len(), count),
+            other => panic!("Expected Expr::Variant, got {:?}", other),
+        }
+    }
+    for source in ["let p = Shape::Label {};", "let p = Shape::Label { size };"] {
+        let (_, errors) = parse(source);
+        assert!(!errors.is_empty(), "{source}");
+    }
 }
 
 // ---------------------------------------------------------
