@@ -1,7 +1,7 @@
 //! `writ run` subcommand — execute a binary .writc module.
 
 use writ_module::{Module, heap::read_string};
-use writ_runtime::{ExecutionLimit, RuntimeBuilder, TickResult};
+use writ_runtime::{ExecutionLimit, RuntimeBuilder, TaskState, TickResult};
 
 use crate::cli_host::CliHost;
 
@@ -78,28 +78,36 @@ pub fn cmd_run(
         .map_err(|e| format!("runtime build error: {e:?}"))?;
 
     // Spawn the entry task
-    runtime
+    let task = runtime
         .spawn_task(method_idx, vec![])
         .map_err(|e| format!("spawn error: {e:?}"))?;
 
-    // Tick the runtime once — CliHost handles all requests synchronously in
-    // on_request, so a single tick drains all tasks without iteration.
-    match runtime.tick(0.0, ExecutionLimit::None) {
-        TickResult::AllCompleted | TickResult::Empty => {}
-        TickResult::TasksSuspended(pending) => {
-            // CliHost handles all requests synchronously in on_request.
-            // Tasks should never truly suspend. If they do, warn and exit.
-            eprintln!("warning: {} task(s) suspended unexpectedly", pending.len());
+    // Each tick gives every task that can go on one turn.
+    let end = loop {
+        match runtime.tick(0.0, ExecutionLimit::None) {
+            TickResult::ExecutionLimitReached => {}
+            // Nothing can go on. That is said again if all are done.
+            TickResult::AllCompleted => break runtime.tick(0.0, ExecutionLimit::None),
+            other => break other,
         }
-        TickResult::ExecutionLimitReached => {
-            // Should not occur with ExecutionLimit::None
-        }
-    }
+    };
 
     // Print stats if verbose
     if verbose {
         runtime.host().print_stats();
     }
 
-    Ok(())
+    if runtime.task_state(task) == Some(TaskState::Cancelled) {
+        let crash = runtime.crash_info(task);
+        let why = crash.map_or("it was cancelled", |crash| crash.message.as_str());
+        return Err(format!("`{entry}` did not finish: {why}"));
+    }
+    match end {
+        TickResult::AllCompleted => Ok(()),
+        TickResult::TasksSuspended(waiting) => Err(format!(
+            "the script did not finish: {} of its tasks wait for an answer that `writ run` does not give",
+            waiting.len()
+        )),
+        _ => Err("the script did not finish: its tasks wait for each other".to_string()),
+    }
 }

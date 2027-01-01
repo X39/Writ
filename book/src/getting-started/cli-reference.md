@@ -164,7 +164,8 @@ writ disasm hello.writc --verbose
 
 ## writ run
 
-Executes a compiled `.writc` binary module.
+Executes a compiled `.writc` binary module. The command ends when the entry method is done. If the entry method
+crashes, or tasks are left that can never go on, it says why and exits with an error.
 
 **Usage:**
 
