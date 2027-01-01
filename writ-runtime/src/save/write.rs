@@ -1,6 +1,6 @@
 //! What belongs to the state, and how it is written. `read` reads the same in the same order.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use writ_module::{HookKind, TypeDefKind};
 
 use super::{FORMAT, MARK, SaveError, checksum, module_name};
@@ -11,10 +11,11 @@ use crate::gc::collect_value_refs;
 use crate::heap::HeapObject;
 use crate::host::{HostError, HostRequest, HostResponse, RuntimeHost};
 use crate::loader::LoadedModule;
+use crate::reach::Reached;
 use crate::runtime::Runtime;
 use crate::shown::{Shown, ShownValue};
 use crate::task::{SuspendReason, Task, TaskState};
-use crate::value::{EntityId, HeapRef, TaskId, Value, unpack_task_id};
+use crate::value::{EntityId, HeapRef, TaskId, Value};
 
 pub(super) fn save<H: RuntimeHost>(runtime: &Runtime<H>) -> Result<Vec<u8>, SaveError> {
     check(runtime)?;
@@ -172,22 +173,7 @@ fn is_over(scheduler: &crate::scheduler::Scheduler, task: Option<TaskId>) -> boo
 /// the order in which they were made.
 fn kept<H: RuntimeHost>(runtime: &Runtime<H>) -> Result<(Vec<TaskId>, Vec<HeapRef>), SaveError> {
     let scheduler = &runtime.scheduler;
-    let mut found = Found {
-        tasks: &scheduler.tasks,
-        seen_tasks: FxHashSet::default(),
-        new_tasks: vec![],
-        seen_objects: FxHashSet::default(),
-        new_objects: vec![],
-    };
-    for task in scheduler.tasks.values() {
-        // The host can still ask how the tasks ended that it has started. Those that it has
-        // forgotten are not there any more.
-        if !task.is_done() || (task.parent_id.is_none() && !task.is_finalizer) {
-            found.task(task.id);
-        }
-    }
-    let globals = scheduler.globals.values.iter().flatten();
-    globals.for_each(|value| found.value(value));
+    let mut found = Reached::from(scheduler);
     for slot in scheduler.entity_registry.entities.values() {
         if let (Some(fields), false) = (slot.fields, is_over(scheduler, slot.finalizer)) {
             found.object(fields);
@@ -197,56 +183,14 @@ fn kept<H: RuntimeHost>(runtime: &Runtime<H>) -> Result<(Vec<TaskId>, Vec<HeapRe
     runtime.reflection.collect_roots(&mut roots);
     roots.into_iter().for_each(|object| found.object(object));
 
-    loop {
-        if let Some(task) = found.new_tasks.pop() {
-            scheduler.tasks[&task].for_each_value(|value| found.value(value));
-        } else if let Some(object) = found.new_objects.pop() {
-            let object = runtime.heap.get_object(object);
-            let object = object.map_err(|_| SaveError::LostObject)?;
-            object.values().iter().for_each(|value| found.value(value));
-        } else {
-            break;
-        }
-    }
-    let mut tasks: Vec<_> = found.seen_tasks.into_iter().collect();
+    // The fields of all entities are in it already.
+    let followed = found.follow(runtime.heap.as_ref(), |_| None);
+    followed.map_err(|_| SaveError::LostObject)?;
+    let mut tasks: Vec<_> = found.tasks.into_iter().collect();
     tasks.sort_by_key(|task| task.index);
-    let mut objects: Vec<_> = found.seen_objects.into_iter().collect();
+    let mut objects: Vec<_> = found.objects.into_iter().collect();
     objects.sort_by_key(|object| runtime.heap.birth(*object));
     Ok((tasks, objects))
-}
-
-struct Found<'a> {
-    tasks: &'a FxHashMap<TaskId, Task>,
-    seen_tasks: FxHashSet<TaskId>,
-    new_tasks: Vec<TaskId>,
-    seen_objects: FxHashSet<HeapRef>,
-    new_objects: Vec<HeapRef>,
-}
-
-impl Found<'_> {
-    fn task(&mut self, task: TaskId) {
-        if self.seen_tasks.insert(task) {
-            self.new_tasks.push(task);
-        }
-    }
-
-    fn object(&mut self, object: HeapRef) {
-        if self.seen_objects.insert(object) {
-            self.new_objects.push(object);
-        }
-    }
-
-    fn value(&mut self, value: &Value) {
-        match value {
-            Value::Ref(object) | Value::Struct { href: object, .. } => self.object(*object),
-            // The handle of a task looks like any other number.
-            Value::Int(_) => {
-                let task = unpack_task_id(value).filter(|task| self.tasks.contains_key(task));
-                task.into_iter().for_each(|task| self.task(task));
-            }
-            _ => {}
-        }
-    }
 }
 
 struct Writer {

@@ -12,16 +12,18 @@ use writ_module::signature::decode_type_signature;
 use writ_module::tables::TableId;
 use writ_module::{MetadataToken, TypeDefKind};
 
-use crate::entity::{EntityState, EntityType};
+use crate::entity::{EntitySlot, EntityState, EntityType};
 use crate::full_type::FullType;
 use crate::gc::GcHeap;
 use crate::heap::HeapObject;
 use crate::host::RuntimeHost;
 use crate::loader::LoadedModule;
+use crate::reach::Reached;
 use crate::runtime::Runtime;
 use crate::shown::{SHOWN_DEPTH, Shown, ShownValue};
+use crate::task::Task;
 use crate::type_specs::{NominalSpace, is_any_entity, is_entity_type, is_full};
-use crate::value::{EntityId, HeapRef, Value};
+use crate::value::{EntityId, HeapRef, TaskId, Value};
 
 /// How many bytes the fields of one entity can have, and for how many each value counts:
 /// at most 262,144 values. A struct that is in many others is there once for each of them,
@@ -150,6 +152,78 @@ impl<H: RuntimeHost> Runtime<H> {
         let registry = &mut self.scheduler.entity_registry;
         registry.adopt(entity, entity_type.clone(), fields);
         Ok(())
+    }
+}
+
+/// Why the entities cannot be forgotten now.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum ForgetError {
+    /// The task is not done. It could find an entity again, whose script fields would then
+    /// have their defaults.
+    #[error("task {} is not done", .0.index)]
+    TaskRuns(TaskId),
+    /// An entity is being made or destroyed, or its `on finalize` did not run yet.
+    #[error("an entity is being made or destroyed, or waits for its `on finalize`")]
+    EntityChanges,
+    /// The host gave back an object that it has kept without `RuntimeHost::held_values`. So
+    /// nobody knows which entities are in it.
+    #[error("a value names an object that is gone")]
+    LostObject,
+}
+
+impl<H: RuntimeHost> Runtime<H> {
+    /// Forget the types and script fields of all entities that nothing holds any more, so
+    /// that the same runtime can be used for the next run.
+    ///
+    /// Read `entity_fields` and call `forget_task` before. The entities live on for the
+    /// host, which is asked for nothing, and no hook runs. When a script meets a forgotten
+    /// one again, it is like the first time: the host says its type, and the fields start
+    /// with their defaults or with those of `set_entity_fields`.
+    ///
+    /// Gives the handles that something still holds, in their order: a global, an object
+    /// that one of them leads to or that waits for its `on finalize`, the result of a task
+    /// that is not forgotten, `RuntimeHost::held_values`, or a script field of an entity
+    /// that is held itself. Nothing changes for these entities. The runtime can name them
+    /// to the host at any time, so **none of these handles may be given to another entity**
+    /// (spec 2.14.4). If the list is empty, the runtime has no handle at all.
+    ///
+    /// After an error nothing has changed.
+    pub fn forget_entities(&mut self) -> std::result::Result<Vec<EntityId>, ForgetError> {
+        let scheduler = &self.scheduler;
+        let running = scheduler.tasks.values().filter(|task| !task.is_done());
+        if let Some(task) = running.map(|task| task.id).min_by_key(|id| id.index) {
+            return Err(ForgetError::TaskRuns(task));
+        }
+        let registry = &scheduler.entity_registry;
+        // The one whose `on finalize` is done is only there until the next collection.
+        let is_over = |slot: &EntitySlot| {
+            let task = slot.finalizer.map(|task| scheduler.tasks.get(&task));
+            task.is_some_and(|task| task.is_none_or(Task::is_done))
+        };
+        let mut slots = registry.entities.values();
+        if slots.any(|slot| slot.state != EntityState::Alive && !is_over(slot)) {
+            return Err(ForgetError::EntityChanges);
+        }
+
+        let mut held = Reached::from(scheduler);
+        let values = self.host.held_values();
+        values.iter().for_each(|value| held.value(value));
+        let waiting = self.heap.finalizable();
+        waiting.into_iter().for_each(|object| held.object(object));
+        let fields_of = |entity| {
+            let slot = registry.entities.get(&entity);
+            slot.filter(|slot| !is_over(slot))?.fields
+        };
+        let followed = held.follow(self.heap.as_ref(), fields_of);
+        followed.map_err(|_| ForgetError::LostObject)?;
+
+        let held = held.entities;
+        let entities = &mut self.scheduler.entity_registry.entities;
+        entities.retain(|entity, slot| slot.state == EntityState::Alive && held.contains(entity));
+        let mut held: Vec<_> = held.into_iter().collect();
+        held.sort_by_key(|entity| (entity.index, entity.generation));
+        Ok(held)
     }
 }
 

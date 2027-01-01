@@ -4,8 +4,8 @@ mod common;
 
 use common::{Host, compile, load};
 use writ_runtime::{
-    EntityId, ExecutionLimit, FieldsError, HookKind, Runtime, RuntimeBuilder, Shown, ShownValue,
-    Value,
+    EntityId, ExecutionLimit, FieldsError, ForgetError, HookKind, Runtime, RuntimeBuilder, Shown,
+    ShownValue, Value,
 };
 
 type Fields = Vec<(String, ShownValue)>;
@@ -489,4 +489,250 @@ fn a_refused_value_leaves_nothing_behind() {
     let mut ended = runtime.host().numbers.clone();
     ended.sort();
     assert_eq!(ended, [0, 1, 2]);
+}
+
+const CALM: &str = "
+    extern fn tell(number: int);
+    class Box { mut one: Entity? }
+    pub entity Guard { mut calm: int = 3, mut friend: Entity? = null,
+        on destroy { tell(9); }
+    }
+    pub entity Cat { mut name: string = \"cat\", }
+    global mut held: Entity? = null;
+    global mut boxes: Box[] = [];
+    fn child(one: Guard) -> Guard { one }
+    pub fn worry(it: Guard) -> int { let mut one = it; one.calm -= 1; one.calm }
+    pub fn calm(one: Guard) -> int { one.calm }
+    pub fn befriend(it: Guard, other: Entity) { let mut one = it; one.friend = Option::Some(other); }
+    pub fn hold(one: Entity) { held = Option::Some(one); }
+    pub fn pack(one: Entity) { boxes = [new Box { one: Option::Some(one) }]; }
+    pub fn drop() { held = null; boxes = []; }
+    pub fn give(one: Guard) -> Guard { one }
+    pub fn spawned(one: Guard) { let task = spawn child(one); let same = join task; }
+    pub fn slow(it: Guard) -> int { let mut one = it; one.calm = 7; for n in 0..50 { one.calm += 1; } one.calm }
+";
+
+/// A runtime of this program with each kind of heap.
+fn with_both_heaps(source: &str, check: impl Fn(&dyn Fn() -> RuntimeBuilder<Host>)) {
+    let module = compile(&[source]).unwrap_or_else(|errors| panic!("{errors:?}"));
+    for uses_gc in [false, true] {
+        check(&|| {
+            let builder = RuntimeBuilder::new(module.clone()).with_host(Host::default());
+            if uses_gc { builder.with_gc() } else { builder }
+        });
+    }
+}
+
+#[test]
+fn a_runtime_is_as_new_for_the_next_run() {
+    with_both_heaps(CALM, |builder| {
+        let mut runtime = builder().build().unwrap();
+        let mut calm = 1000;
+        for run in 0..500 {
+            // Each run has its own list of entities, and the same number is another one.
+            runtime.host_mut().entities = Default::default();
+            let name = if run % 2 == 0 { "Guard" } else { "Cat" };
+            let first = meet(&mut runtime, name);
+            let guard = meet(&mut runtime, "Guard");
+            assert_eq!(runtime.entity_fields(first), Ok(None));
+            assert_eq!(runtime.entity_fields(guard), Ok(None));
+            let fields = [
+                ("calm", ShownValue::Int(calm)),
+                ("friend", ShownValue::Null),
+            ];
+            give(&mut runtime, guard, "Guard", &given(&fields)).unwrap();
+            if name == "Guard" {
+                // Without fields from the host it starts with the defaults again.
+                let worry = call(&mut runtime, "worry", &[Value::Entity(first)]);
+                assert_eq!(worry, Value::Int(2));
+            } else {
+                let fields = given(&[("name", ShownValue::String("Tom".into()))]);
+                give(&mut runtime, first, "Cat", &fields).unwrap();
+            }
+            calm -= 1;
+            let worry = call(&mut runtime, "worry", &[Value::Entity(guard)]);
+            assert_eq!(worry, Value::Int(calm));
+            let kept = runtime.entity_fields(guard).unwrap().unwrap();
+            assert_eq!(kept[0].1, ShownValue::Int(calm));
+
+            assert_eq!(runtime.forget_entities(), Ok(vec![]));
+            assert!(runtime.entity_registry().is_empty());
+            runtime.collect_garbage();
+        }
+        // No `on destroy` has run, and nothing of a run is left in the saved state.
+        assert!(runtime.host().numbers.is_empty());
+        let mut fresh = builder().build().unwrap();
+        assert_eq!(runtime.save().unwrap().len(), fresh.save().unwrap().len());
+    });
+}
+
+#[test]
+fn what_something_still_holds_stays_as_it_is() {
+    with_both_heaps(CALM, |builder| {
+        for hold in ["hold", "pack"] {
+            let mut runtime = builder().build().unwrap();
+            let held = meet(&mut runtime, "Guard");
+            let friend = meet(&mut runtime, "Guard");
+            let plain = runtime.host_mut().entities.add(None);
+            let lost = meet(&mut runtime, "Guard");
+            let as_value = Value::Entity;
+            for guard in [held, friend, lost] {
+                call(&mut runtime, "worry", &[as_value(guard)]);
+            }
+            // What a field names is held like the entity itself, also without own fields.
+            call(
+                &mut runtime,
+                "befriend",
+                &[as_value(held), as_value(friend)],
+            );
+            call(
+                &mut runtime,
+                "befriend",
+                &[as_value(friend), as_value(plain)],
+            );
+            call(&mut runtime, hold, &[as_value(held)]);
+
+            let bytes = runtime.save().unwrap();
+            let mut restored = builder().restore(&bytes).unwrap();
+            assert_eq!(restored.forget_entities(), Ok(vec![held, friend, plain]));
+            assert_eq!(runtime.forget_entities(), Ok(vec![held, friend, plain]));
+            let after = runtime.save().unwrap();
+            assert_eq!(restored.save().unwrap(), after);
+            assert!(after.len() < bytes.len());
+            let mut again = builder().restore(&after).unwrap();
+            assert_eq!(again.forget_entities(), Ok(vec![held, friend, plain]));
+
+            runtime.collect_garbage();
+            for guard in [held, friend] {
+                assert_eq!(
+                    call(&mut runtime, "calm", &[as_value(guard)]),
+                    Value::Int(2)
+                );
+            }
+            assert_eq!(runtime.entity_fields(lost), Ok(None));
+            assert_eq!(call(&mut runtime, "calm", &[as_value(lost)]), Value::Int(3));
+
+            call(&mut runtime, "drop", &[]);
+            assert_eq!(runtime.forget_entities(), Ok(vec![]));
+            assert!(runtime.entity_registry().is_empty());
+        }
+    });
+}
+
+#[test]
+fn results_and_values_of_the_host_hold_an_entity() {
+    with_both_heaps(CALM, |builder| {
+        let mut runtime = builder().build().unwrap();
+        let guard = meet(&mut runtime, "Guard");
+        let method = runtime.find_method("give").unwrap();
+        let task = runtime
+            .spawn_task(method, vec![Value::Entity(guard)])
+            .unwrap();
+        runtime.tick(0.0, ExecutionLimit::None);
+        assert_eq!(runtime.forget_entities(), Ok(vec![guard]));
+        runtime.forget_task(task);
+        assert_eq!(runtime.forget_entities(), Ok(vec![]));
+
+        // A task that a script has started and that nobody can join any more holds nothing.
+        call(&mut runtime, "spawned", &[Value::Entity(guard)]);
+        assert_eq!(runtime.forget_entities(), Ok(vec![]));
+    });
+}
+
+#[test]
+fn nothing_is_forgotten_while_a_script_runs() {
+    with_both_heaps(CALM, |builder| {
+        let mut runtime = builder().build().unwrap();
+        let guard = meet(&mut runtime, "Guard");
+        let other = meet(&mut runtime, "Guard");
+        call(&mut runtime, "worry", &[Value::Entity(other)]);
+        let method = runtime.find_method("slow").unwrap();
+        let task = runtime
+            .spawn_task(method, vec![Value::Entity(guard)])
+            .unwrap();
+        for _ in 0..5 {
+            runtime.tick(0.0, ExecutionLimit::Instructions(20));
+            let before = runtime.save().unwrap();
+            assert_eq!(runtime.forget_entities(), Err(ForgetError::TaskRuns(task)));
+            assert_eq!(runtime.save().unwrap(), before);
+            runtime = {
+                let mut restored = builder().restore(&before).unwrap();
+                std::mem::swap(restored.host_mut(), runtime.host_mut());
+                restored
+            };
+        }
+        while runtime.return_value(task).is_none() {
+            runtime.tick(0.0, ExecutionLimit::None);
+        }
+        assert_eq!(runtime.return_value(task), Some(Value::Int(57)));
+        let worried = runtime.entity_fields(other).unwrap().unwrap();
+        assert_eq!(worried[0].1, ShownValue::Int(2));
+
+        let end = runtime
+            .fire_event(guard, HookKind::Destroy, vec![])
+            .unwrap();
+        let error = Err(ForgetError::TaskRuns(end.unwrap()));
+        assert_eq!(runtime.forget_entities(), error);
+        runtime.tick(0.0, ExecutionLimit::None);
+        assert_eq!(runtime.forget_entities(), Ok(vec![]));
+    });
+}
+
+/// The host may still have the handle, but a script that gets it finds no old fields.
+#[test]
+fn a_forgotten_entity_that_is_gone_is_an_error() {
+    with_both_heaps(CALM, |builder| {
+        let mut runtime = builder().build().unwrap();
+        let guard = meet(&mut runtime, "Guard");
+        call(&mut runtime, "worry", &[Value::Entity(guard)]);
+        assert_eq!(runtime.forget_entities(), Ok(vec![]));
+        assert!(runtime.host_mut().entities.remove(guard));
+        let other = meet(&mut runtime, "Guard");
+        assert_ne!(guard, other);
+        let calm = runtime.find_method("calm").unwrap();
+        let crash = runtime
+            .call_sync(calm, vec![Value::Entity(guard)])
+            .unwrap_err();
+        assert!(crash.message.contains("is not alive"), "{}", crash.message);
+        assert_eq!(
+            call(&mut runtime, "calm", &[Value::Entity(other)]),
+            Value::Int(3)
+        );
+    });
+}
+
+/// An `on finalize` that is still to come sees what it has seen before.
+#[test]
+fn an_on_finalize_that_waits_holds_its_entities() {
+    let source = "
+        extern fn tell(number: int);
+        pub entity Guard { mut calm: int = 3, on finalize { tell(self.calm); } }
+        class Note { one: Guard, on finalize { tell(self.one.calm); } }
+        pub fn note(it: Guard) { let mut one = it; one.calm = 5; let note = new Note { one: one }; }
+        pub fn destroy(one: Guard) { Entity.destroy(one); }
+    ";
+    let module = compile(&[source]).unwrap();
+    let builder = RuntimeBuilder::new(module).with_host(Host::default());
+    let mut runtime = builder.with_gc().build().unwrap();
+    let guard = meet(&mut runtime, "Guard");
+    call(&mut runtime, "note", &[Value::Entity(guard)]);
+    assert_eq!(runtime.forget_entities(), Ok(vec![guard]));
+    runtime.collect_garbage();
+    assert!(matches!(
+        runtime.forget_entities(),
+        Err(ForgetError::TaskRuns(_))
+    ));
+    runtime.tick(0.0, ExecutionLimit::None);
+    assert_eq!(runtime.host().numbers, [5]);
+    assert_eq!(runtime.forget_entities(), Ok(vec![]));
+
+    let calm = given(&[("calm", ShownValue::Int(6))]);
+    give(&mut runtime, guard, "Guard", &calm).unwrap();
+    call(&mut runtime, "destroy", &[Value::Entity(guard)]);
+    assert_eq!(runtime.forget_entities(), Err(ForgetError::EntityChanges));
+    runtime.collect_garbage();
+    runtime.tick(0.0, ExecutionLimit::None);
+    assert_eq!(runtime.host().numbers, [5, 6]);
+    assert_eq!(runtime.forget_entities(), Ok(vec![]));
+    assert!(runtime.entity_registry().is_empty());
 }

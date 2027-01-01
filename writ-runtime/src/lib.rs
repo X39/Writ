@@ -36,6 +36,7 @@ pub mod heap;
 pub mod host;
 pub mod host_entities;
 pub mod loader;
+mod reach;
 pub mod reflection;
 pub mod runtime;
 mod save;
@@ -51,7 +52,7 @@ pub use domain::{
     Domain, DomainAttributeMatch, ResolvedField, ResolvedMethod, ResolvedRefs, ResolvedType,
 };
 pub use entity::{ComponentType, ComponentValues, EntityRegistry, EntityState, EntityType};
-pub use entity_fields::FieldsError;
+pub use entity_fields::{FieldsError, ForgetError};
 pub use error::{CrashInfo, HostError, RuntimeError, StackFrame};
 pub use extern_registry::{DeferredCall, ExternHandler, ExternHost, ExternRegistry};
 pub use frame::{CallFrame, FrameLocation, RegisterPool};
