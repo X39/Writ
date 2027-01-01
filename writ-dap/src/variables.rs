@@ -61,6 +61,23 @@ pub fn format_value(val: &Value, module: &Module, heap: &dyn GcHeap) -> String {
     }
 }
 
+/// The value of a local variable. One that lambdas share is in an object that the compiler
+/// made for it, and this is what the object holds.
+pub fn local_value(val: &Value, module: &Module, heap: &dyn GcHeap) -> Value {
+    if let Value::Ref(href) = val
+        && let Ok(HeapObject::Struct {
+            type_key, fields, ..
+        }) = heap.get_object(*href)
+        && let Some(type_def) = module.type_defs.get((type_key & 0xFFFF) as usize)
+        && let Ok(name) = read_string(&module.string_heap, type_def.name)
+        && name.starts_with("__shared_")
+        && let [value] = fields[..]
+    {
+        return value;
+    }
+    *val
+}
+
 /// Decode a type-blob at `type_ref_offset` in the module's blob heap to a readable name.
 ///
 /// Returns `"?"` for an offset of 0, unknown tags, or any decode error.
@@ -113,6 +130,32 @@ mod tests {
 
     /// DAP reserves variablesReference=0 for "no children". make_variables_ref(0, 0)
     /// must return 1 (the +1 offset ensures this), and the roundtrip must recover (0, 0).
+    #[test]
+    fn a_shared_variable_shows_what_it_holds() {
+        let mut module = Module::new();
+        for name in ["__shared_0", "Point"] {
+            let name = intern_string(&mut module.string_heap, name);
+            module.type_defs.push(TypeDefRow {
+                kind: TypeDefKind::Class as u8,
+                name,
+                namespace: 0,
+                flags: 0,
+                field_list: 1,
+                method_list: 1,
+            });
+        }
+        let mut heap = BumpHeap::new();
+        for (row, held) in [(0, true), (1, false)] {
+            let object = heap.alloc_struct(row, 1);
+            if let Ok(HeapObject::Struct { fields, .. }) = heap.get_object_mut(object) {
+                fields[0] = Value::Int(7);
+            }
+            let value = Value::Ref(object);
+            let expected = if held { Value::Int(7) } else { value };
+            assert_eq!(local_value(&value, &module, &heap), expected);
+        }
+    }
+
     #[test]
     fn test_variables_ref_roundtrip_zero() {
         let r = make_variables_ref(0, 0);

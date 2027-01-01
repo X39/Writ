@@ -1,7 +1,7 @@
 .module "main" "0.1.0" {
     .extern "writ-runtime" "1.0.0"
     .type "__closure_0" class {
-        .field "x" int
+        .field "x" int readonly
         .method "__invoke_0" () -> int {
             .reg r0 void
             .reg r1 int

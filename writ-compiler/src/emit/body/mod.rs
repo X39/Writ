@@ -22,6 +22,7 @@ use writ_diagnostics::FileId;
 
 use writ_module::instruction::Instruction;
 
+use self::closure::SharedClass;
 use crate::check::copies;
 use crate::check::ir::{Equality, TypedAst, TypedDecl, TypedExpr, TypedStmt};
 use crate::check::ty::{Ty, TyInterner, TyKind};
@@ -75,6 +76,10 @@ pub struct BodyEmitter<'a> {
     pub labels: LabelAllocator,
     pub instructions: Vec<Instruction>,
     pub locals: FxHashMap<String, u16>,
+    /// The registers whose variable is in an object that lambdas share.
+    pub shared: FxHashMap<u16, SharedClass>,
+    /// The source file of the code.
+    pub file: Option<FileId>,
     /// The registers of variables that can get a new value.
     pub changing: FxHashSet<u16>,
     pub source_spans: Vec<(u32, SimpleSpan)>,
@@ -118,6 +123,8 @@ impl<'a> BodyEmitter<'a> {
             labels: LabelAllocator::new(),
             instructions: Vec::new(),
             locals: FxHashMap::default(),
+            shared: FxHashMap::default(),
+            file: None,
             changing: FxHashSet::default(),
             source_spans: Vec::new(),
             debug_locals: Vec::new(),
@@ -139,6 +146,24 @@ impl<'a> BodyEmitter<'a> {
     /// Allocate a new register with the given type.
     pub fn alloc_reg(&mut self, ty: Ty) -> u16 {
         self.regs.alloc(ty)
+    }
+
+    /// The value of a variable, by the register that `locals` has for it.
+    pub fn read_local(&mut self, ty: Ty, register: u16) -> u16 {
+        match self.shared.get(&register).copied() {
+            Some(class) => class.read(self, ty, register),
+            None => register,
+        }
+    }
+
+    /// Give a new variable its place. The first value is in a register of its own.
+    pub fn place_variable(&mut self, ty: Ty, declared: SimpleSpan, r_value: u16) -> u16 {
+        let file = self.file.unwrap_or(FileId(u32::MAX));
+        let declaration = (file, declared.start, declared.end);
+        match self.builder.shared_variables.get(&declaration).copied() {
+            Some(class) => class.make(self, ty, r_value),
+            None => r_value,
+        }
     }
 
     /// Whether a value of this type can be a struct that has a field to change.
@@ -539,6 +564,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                 let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
                 emitter.lambda_ordinals = Some(&lambda_ordinals);
                 emitter.current_method_def_id = Some(*def_id);
+emitter.file = file_of(*def_id);
                 emitter.returns_option = builder
                     .find_method_handle(*def_id)
                     .is_some_and(|handle| builder.method_returns_option(handle));
@@ -604,6 +630,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                     let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
                     emitter.lambda_ordinals = Some(&lambda_ordinals);
                     emitter.current_method_def_id = Some(*def_id);
+emitter.file = file_of(*def_id);
                     // Pre-allocate parameter registers r0..r(n-1) per IL spec section 2.16.2.
                     //
                     // BUG FIX: All impl methods share the same DefId (the impl block's DefId),
@@ -652,6 +679,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                 let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
                 emitter.lambda_ordinals = Some(&lambda_ordinals);
                 emitter.current_method_def_id = Some(*def_id);
+emitter.file = file_of(*def_id);
                 let declared = interner.kind(interner.resolve_infer(*ty));
                 emitter.returns_option = matches!(declared, TyKind::Option(_));
                 // A constant that can be worked out now needs only one instruction.
@@ -699,6 +727,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
             } => {
                 let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
                 emitter.lambda_ordinals = Some(&lambda_ordinals);
+                emitter.file = file_of(*owner);
                 emitter.returns_option = matches!(
                     interner.kind(interner.resolve_infer(*ty)),
                     TyKind::Option(_)
@@ -806,6 +835,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
 
         let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
         emitter.lambda_ordinals = Some(&lambda_ordinals);
+        emitter.file = file_of(*owner);
         emitter.returns_option = matches!(
             interner.kind(interner.resolve_infer(ret_ty)),
             TyKind::Option(_)
@@ -830,7 +860,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
         if !info.captures_info.is_empty() {
             let closure_name = format!("__closure_{}", info.closure_idx);
             let r_self = 0;
-            for (cap_name, cap_ty) in &info.captures_info {
+            for ((cap_name, cap_ty), shared) in info.captures_info.iter().zip(&info.shared) {
                 let r_cap = emitter.alloc_reg(*cap_ty);
                 let field_token = builder
                     .field_token_by_name_on_closure(&closure_name, cap_name)
@@ -843,6 +873,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                     field_token,
                 });
                 emitter.locals.insert(cap_name.clone(), r_cap);
+                emitter.shared.extend(shared.map(|class| (r_cap, class)));
             }
         }
 

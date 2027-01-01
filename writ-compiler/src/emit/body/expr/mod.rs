@@ -52,7 +52,7 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             // Return the register directly if we know it, otherwise alloc a new one.
             // For now, look up in locals map; if not found (e.g., forward ref), alloc.
             if let Some(&reg) = emitter.locals.get(name) {
-                reg
+                emitter.read_local(*ty, reg)
             } else if name == "None" {
                 // Standalone None (not a call) — emit LoadNull so the statement gets
                 // its own instruction and source span entry.
@@ -87,11 +87,8 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             r_dst
         }
 
-        TypedExpr::SelfRef { .. } => {
-            // self is always in r0
-            // Return r0 directly if it exists, otherwise it means we're outside a method
-            0
-        }
+        // `self` is in r0, except in a lambda, which has what it takes there.
+        TypedExpr::SelfRef { .. } => emitter.locals.get("self").copied().unwrap_or(0),
 
         // ── Binary operations ──────────────────────────────────────────────────
         TypedExpr::Binary {
@@ -258,6 +255,10 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             match target.as_ref() {
                 TypedExpr::Var { name, .. } => {
                     if let Some(&r_dst) = emitter.locals.get(name) {
+                        if let Some(class) = emitter.shared.get(&r_dst).copied() {
+                            class.write(emitter, r_dst, r_val);
+                            return r_val;
+                        }
                         emitter.move_into(r_dst, r_val);
                         r_dst
                     } else {
@@ -339,7 +340,7 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
         TypedExpr::Path { segments, ty, .. } => {
             let name = segments.last().cloned().unwrap_or_default();
             if let Some(&reg) = emitter.locals.get(&name) {
-                reg
+                emitter.read_local(*ty, reg)
             } else if name == "None" {
                 // Standalone Option::None path — emit LoadNull so the statement gets
                 // its own instruction and source span entry.

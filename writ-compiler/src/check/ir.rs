@@ -561,12 +561,14 @@ pub struct Capture {
     pub name: String,
     pub ty: Ty,
     pub mode: CaptureMode,
+    /// The declaration of the variable, which says which one it is.
     pub binding_span: SimpleSpan,
 }
 
 /// How a variable is captured by a closure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureMode {
+    /// The variable itself, which the lambda and the code around it share, is `ByRef`.
     ByValue,
     ByRef,
 }

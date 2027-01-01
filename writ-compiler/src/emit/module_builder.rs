@@ -166,6 +166,11 @@ fn type_signature_specificity(signature: &writ_module::signature::TypeSignature)
 /// Accumulates rows during collection, then assigns final row indices
 /// during `finalize()`.
 pub struct ModuleBuilder {
+    /// The class of each variable that lambdas share with the code around them.
+    pub shared_variables: FxHashMap<
+        crate::emit::body::closure::Declaration,
+        crate::emit::body::closure::SharedClass,
+    >,
     // Heaps
     pub string_heap: StringHeap,
     pub blob_heap: BlobHeap,
@@ -261,6 +266,7 @@ impl ModuleBuilder {
     /// Create a new empty ModuleBuilder.
     pub fn new() -> Self {
         Self {
+            shared_variables: FxHashMap::default(),
             string_heap: StringHeap::new(),
             blob_heap: BlobHeap::new(),
             module_def: None,
@@ -1678,10 +1684,7 @@ impl ModuleBuilder {
         None
     }
 
-    /// Look up a FieldDef token by closure struct name and field name.
-    ///
-    /// This is the closure-specific version of `field_token_by_name`. Since closure
-    /// TypeDefs use synthetic names (not DefIds), we look up the parent by name.
+    /// Look up a field of a type that the compiler made for a lambda.
     pub fn field_token_by_name_on_closure(
         &self,
         closure_type_name: &str,
@@ -1692,8 +1695,11 @@ impl ModuleBuilder {
             .type_defs
             .iter()
             .position(|td| self.string_heap.get_str(td.name) == closure_type_name)?;
-        let parent_handle = TypeDefHandle(parent_idx);
+        self.field_token_of(TypeDefHandle(parent_idx), field_name)
+    }
 
+    /// The token of the field of a type.
+    pub fn field_token_of(&self, parent_handle: TypeDefHandle, field_name: &str) -> Option<u32> {
         // Return the absolute, 1-based FieldDef metadata token.
         for (field_idx, entry) in self.field_defs.iter().enumerate() {
             if entry.parent == parent_handle {

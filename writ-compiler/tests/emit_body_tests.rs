@@ -3990,8 +3990,8 @@ fn test_capturing_lambda_method_metadata_decodes_regular_signature_and_receiver(
     assert_eq!(builder.string_heap.get_str(capture_field.name), "state");
     assert_eq!(
         capture_field.flags & writ_module::tables::FIELD_FLAG_READONLY,
-        0,
-        "capture fields remain writable until Capture records mutability"
+        writ_module::tables::FIELD_FLAG_READONLY,
+        "what a lambda takes by value does not change"
     );
     let capture_type =
         writ_module::heap::read_blob(builder.blob_heap.data(), capture_field.type_sig).unwrap();

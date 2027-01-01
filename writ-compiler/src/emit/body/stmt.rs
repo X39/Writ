@@ -70,11 +70,14 @@ pub fn emit_stmt(emitter: &mut BodyEmitter<'_>, stmt: &TypedStmt) {
         // ── Let binding ───────────────────────────────────────────────────────
         TypedStmt::Let {
             name,
+            name_span,
+            ty,
             mutable,
             value,
             ..
         } => {
             let r_val = emit_own(emitter, value, *mutable);
+            let r_val = emitter.place_variable(*ty, *name_span, r_val);
             emitter.locals.insert(name.clone(), r_val);
             // Record debug info: register r_val corresponds to source variable `name`.
             // start_pc = instruction count at this point (byte offset computed in serialize.rs).

@@ -7,7 +7,7 @@ use writ_module::heap::read_string;
 use writ_module::module::Module;
 use writ_runtime::{FrameLocation, GcHeap, TaskId, Value};
 
-use crate::variables::{decode_type_blob, format_value};
+use crate::variables::{decode_type_blob, format_value, local_value};
 
 /// Decode a globally-unique DAP frame_id back to (task_idx, display_frame_idx).
 /// Encoding: frame_id = task_idx * 10000 + display_frame_idx
@@ -81,7 +81,7 @@ pub(crate) fn collect_frame_variables(
                 .get(dl.register as usize)
                 .cloned()
                 .unwrap_or(Value::Void);
-            let value_str = format_value(&reg_val, module, heap);
+            let value_str = format_value(&local_value(&reg_val, module, heap), module, heap);
             let type_str = decode_type_blob(module, dl.type_ref);
             types::Variable {
                 name,
@@ -147,7 +147,7 @@ pub(super) fn evaluate_local(
                 .get(dl.register as usize)
                 .cloned()
                 .unwrap_or(Value::Void);
-            let value_str = format_value(&reg_val, module, heap);
+            let value_str = format_value(&local_value(&reg_val, module, heap), module, heap);
             let type_str = decode_type_blob(module, dl.type_ref);
             return (value_str, Some(type_str));
         }

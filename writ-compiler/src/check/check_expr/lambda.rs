@@ -96,6 +96,32 @@ pub(super) fn check_lambda(
     }
 }
 
+/// Take a variable of the code around, if the name is one and it is not taken yet.
+fn capture(
+    name: &str,
+    seen: &mut HashSet<String>,
+    captures: &mut Vec<Capture>,
+    param_set: &HashSet<&str>,
+    local_env: &super::super::env::LocalEnv,
+) {
+    if param_set.contains(name) || seen.contains(name) {
+        return;
+    }
+    let Some((ty, mutability, binding_span)) = local_env.lookup(name) else {
+        return;
+    };
+    seen.insert(name.to_string());
+    captures.push(Capture {
+        name: name.to_string(),
+        ty,
+        mode: match mutability {
+            Mutability::Mutable => CaptureMode::ByRef,
+            Mutability::Immutable => CaptureMode::ByValue,
+        },
+        binding_span,
+    });
+}
+
 /// Walk a TypedExpr recursively and collect variable references that are captures
 /// (i.e., present in the enclosing scope's local_env but not lambda parameters).
 ///
@@ -109,30 +135,9 @@ fn collect_var_refs(
     local_env: &super::super::env::LocalEnv,
 ) {
     match expr {
-        TypedExpr::Var { name, ty, span } => {
-            // Skip lambda params
-            if param_set.contains(name.as_str()) {
-                return;
-            }
-            // Skip already-seen names (dedup)
-            if seen.contains(name) {
-                return;
-            }
-            // If the name is found in the (now param-free) local_env, it's a capture
-            if let Some((_, mutability, _)) = local_env.lookup(name) {
-                seen.insert(name.clone());
-                captures.push(Capture {
-                    name: name.clone(),
-                    ty: *ty,
-                    mode: match mutability {
-                        Mutability::Mutable => CaptureMode::ByRef,
-                        Mutability::Immutable => CaptureMode::ByValue,
-                    },
-                    binding_span: *span,
-                });
-            }
-            // If not in local_env: it's a global/const/function — do not capture
-        }
+        // If it is not in local_env, it is a global, a constant or a function.
+        TypedExpr::Var { name, .. } => capture(name, seen, captures, param_set, local_env),
+        TypedExpr::SelfRef { .. } => capture("self", seen, captures, param_set, local_env),
         TypedExpr::Block { stmts, tail, .. } => {
             for stmt in stmts {
                 collect_var_refs_stmt(stmt, seen, captures, param_set, local_env);
@@ -216,15 +221,17 @@ fn collect_var_refs(
                 collect_var_refs(v, seen, captures, param_set, local_env);
             }
         }
-        // Nested lambdas: do NOT recurse into them — their own captures are handled
-        // when check_lambda is called recursively for the inner lambda. Walking into
-        // an inner lambda body here would incorrectly treat inner lambda's params as
-        // captures of this outer lambda.
-        TypedExpr::Lambda { .. } => {}
+        // What an inner lambda takes from outside of this one has to be here as well.
+        TypedExpr::Lambda {
+            captures: inner, ..
+        } => {
+            for one in inner {
+                capture(&one.name, seen, captures, param_set, local_env);
+            }
+        }
         // Leaf nodes
         TypedExpr::Literal { .. }
         | TypedExpr::GlobalRef { .. }
-        | TypedExpr::SelfRef { .. }
         | TypedExpr::FieldDefault { .. }
         | TypedExpr::Path { .. }
         | TypedExpr::Crash { .. }

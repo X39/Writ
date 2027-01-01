@@ -413,7 +413,9 @@ impl Copies<'_> {
                 }
             }
             TypedExpr::Assign { target, value, .. } => {
-                if matches!(target.as_ref(), TypedExpr::Var { .. }) {
+                let of_its_own = matches!(target.as_ref(), TypedExpr::Var { .. })
+                    && self.place(target) != Place::Shared;
+                if of_its_own {
                     // Moving the value into the variable copies it.
                     self.visit(value);
                 } else {
