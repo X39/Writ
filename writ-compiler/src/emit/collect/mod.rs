@@ -685,6 +685,10 @@ fn register_library_field_refs(
         let lib_file_id = FileId(u32::MAX - 1 - lib_index as u32);
 
         for (type_index, type_def) in module.type_defs.iter().enumerate() {
+            // The payload of an enum is found by tag and position.
+            if type_def.kind == writ_module::TypeDefKind::Enum as u8 {
+                continue;
+            }
             let name =
                 writ_module::heap::read_string(&module.string_heap, type_def.name).unwrap_or("");
             let namespace = writ_module::heap::read_string(&module.string_heap, type_def.namespace)

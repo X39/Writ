@@ -133,7 +133,9 @@ fn collect_imports_of(
                 ));
                 continue;
             };
-            for variant in variants_of(asts, &entry) {
+            let of_library = found.and_then(|def_id| def_map.library_variants.get(&def_id));
+            let variants = of_library.cloned();
+            for variant in variants.unwrap_or_else(|| variants_of(asts, &entry)) {
                 let same = |one: &Import| {
                     let here = one.file == file && one.namespace == namespace;
                     here && one.is_variant && one.alias.as_ref() == Some(&variant)
@@ -195,7 +197,7 @@ fn is_namespace(def_map: &DefMap, name: &str) -> bool {
     })
 }
 
-/// The names of the variants of an enum. They are only in the source.
+/// The names of the variants of an enum of the source.
 fn variants_of(asts: &[(FileId, &Ast)], entry: &DefEntry) -> Vec<String> {
     let in_file = asts.iter().filter(|(file, _)| *file == entry.file_id);
     let found = in_file

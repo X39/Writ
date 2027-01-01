@@ -8,7 +8,7 @@
 //! - `instruction` -- IL instruction definitions and encoding
 //! - `module`      -- Module struct: in-memory representation of a .writc file
 //! - `reader`      -- Binary deserialization from bytes to Module
-//! - `tables`      -- 23 metadata table row-struct types (TypeDef, MethodDef, etc.)
+//! - `tables`      -- 24 metadata table row-struct types (TypeDef, MethodDef, etc.)
 //! - `token`       -- MetadataToken type for table row references
 //! - `virtual_module` -- Canonical `writ-runtime` core module construction
 //! - `writer`      -- Binary serialization from Module to bytes

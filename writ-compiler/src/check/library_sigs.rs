@@ -11,11 +11,11 @@ use rustc_hash::FxHashMap;
 use writ_diagnostics::FileId;
 use writ_module::Module;
 use writ_module::signature::TypeSignature;
-use writ_module::tables::{FIELD_FLAG_READONLY, HookKind, TypeDefKind};
+use writ_module::tables::{FIELD_FLAG_READONLY, HookKind, TypeDefKind, VARIANT_FLAG_BRACES};
 
 use crate::resolve::def_map::{DefEntry, DefId, DefKind, DefMap, DefVis};
 
-use super::env::{ComponentSig, FieldSig, FnSig, ImplEntry, TypeEnv};
+use super::env::{ComponentSig, EnumVariantSig, FieldSig, FnSig, ImplEntry, TypeEnv};
 use super::ty::{Ty, TyInterner, TyKind};
 
 // =============================================================================
@@ -659,15 +659,45 @@ pub fn inject_library_sigs(
             let row_1based = (type_idx + 1) as u32;
             let kind = TypeDefKind::from_u8(type_def.kind).unwrap_or(TypeDefKind::Struct);
 
-            if kind == TypeDefKind::Enum {
-                continue;
-            }
-
             let type_token = writ_module::MetadataToken::new(2, row_1based);
             let def_id = match lib_type_token_map.get(&type_token.0) {
                 Some(named) => named.def_id,
                 None => continue,
             };
+            let name = |offset| {
+                let name = writ_module::heap::read_string(&module.string_heap, offset);
+                name.unwrap_or("_").to_string()
+            };
+            let mut type_of = |field: &writ_module::tables::FieldDefRow| {
+                let Ok(blob) = writ_module::heap::read_blob(&module.blob_heap, field.type_sig)
+                else {
+                    return interner.error();
+                };
+                decode_type_from_blob(
+                    blob,
+                    &mut 0,
+                    &lib_type_token_map,
+                    &lib_type_name_map,
+                    interner,
+                )
+            };
+
+            if kind == TypeDefKind::Enum {
+                if type_env.enum_variants.contains_key(&def_id) {
+                    continue;
+                }
+                let variants = module.type_variants(type_idx).into_iter();
+                let variants = variants.map(|(variant, fields)| EnumVariantSig {
+                    name: name(variant.name),
+                    fields: module.field_defs[fields]
+                        .iter()
+                        .map(|field| (name(field.name), type_of(field)))
+                        .collect(),
+                    braces: variant.flags & VARIANT_FLAG_BRACES != 0,
+                });
+                type_env.enum_variants.insert(def_id, variants.collect());
+                continue;
+            }
             let field_owner = def_map.get_entry(def_id);
             let decl_file = field_owner.file_id;
             let decl_namespace = field_owner.namespace.clone();
@@ -683,29 +713,9 @@ pub fn inject_library_sigs(
             // Compute field range for this type
             let mut fields: Vec<FieldSig> = Vec::new();
             for field_def in &module.field_defs[module.type_field_range(type_idx)] {
-                let field_name =
-                    writ_module::heap::read_string(&module.string_heap, field_def.name)
-                        .unwrap_or("_")
-                        .to_string();
-
-                let field_ty =
-                    match writ_module::heap::read_blob(&module.blob_heap, field_def.type_sig) {
-                        Ok(blob) => {
-                            let mut cursor = 0;
-                            decode_type_from_blob(
-                                blob,
-                                &mut cursor,
-                                &lib_type_token_map,
-                                &lib_type_name_map,
-                                interner,
-                            )
-                        }
-                        Err(_) => interner.error(),
-                    };
-
                 fields.push(FieldSig {
-                    name: field_name,
-                    ty: field_ty,
+                    name: name(field_def.name),
+                    ty: type_of(field_def),
                     span: synthetic_span,
                     is_mutable: field_def.flags & FIELD_FLAG_READONLY == 0,
                     has_default: !field_def.init.is_null(),

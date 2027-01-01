@@ -1,6 +1,9 @@
 .module "main" "0.1.0" {
     .extern "writ-runtime" "1.0.0"
     .type "Color" enum {
+        .variant "Red"
+        .variant "Green"
+        .variant "Blue"
     }
     .impl Color : contract_50331687 {
         .method "get_type" () -> Type pub {

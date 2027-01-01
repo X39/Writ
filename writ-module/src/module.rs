@@ -1,13 +1,13 @@
 use crate::error::{DecodeError, EncodeError};
 use crate::heap;
-// Intentional wildcard: tables module exports 23 row-struct types that form
+// Intentional wildcard: tables module exports 24 row-struct types that form
 // the domain vocabulary for module access and querying — all are used in this file.
 use crate::tables::*;
 
 /// Current binary module format version.
-pub const FORMAT_VERSION: u16 = 10;
+pub const FORMAT_VERSION: u16 = 11;
 
-/// The 200-byte header of a binary module file.
+/// The 208-byte header of a binary module file.
 #[derive(Debug, Clone)]
 pub struct ModuleHeader {
     pub format_version: u16,
@@ -18,8 +18,8 @@ pub struct ModuleHeader {
     pub string_heap_size: u32,
     pub blob_heap_offset: u32,
     pub blob_heap_size: u32,
-    /// Table directory: 21 entries of (offset, row_count).
-    pub table_directory: [(u32, u32); 21],
+    /// Table directory: 22 entries of (offset, row_count).
+    pub table_directory: [(u32, u32); TableId::COUNT],
 }
 
 /// A decoded method body.
@@ -62,7 +62,7 @@ pub struct Module {
     pub string_heap: Vec<u8>,
     pub blob_heap: Vec<u8>,
 
-    // All 21 metadata tables
+    // All 22 metadata tables
     pub module_defs: Vec<ModuleDefRow>,
     pub module_refs: Vec<ModuleRefRow>,
     pub type_defs: Vec<TypeDefRow>,
@@ -84,6 +84,7 @@ pub struct Module {
     pub locale_defs: Vec<LocaleDefRow>,
     pub export_defs: Vec<ExportDefRow>,
     pub attribute_defs: Vec<AttributeDefRow>,
+    pub enum_variants: Vec<EnumVariantRow>,
 
     // Method bodies (one per MethodDef with body_size > 0)
     pub method_bodies: Vec<MethodBody>,
@@ -102,7 +103,7 @@ impl Module {
                 string_heap_size: 0,
                 blob_heap_offset: 0,
                 blob_heap_size: 0,
-                table_directory: [(0, 0); 21],
+                table_directory: [(0, 0); TableId::COUNT],
             },
             string_heap: heap::init_string_heap(),
             blob_heap: heap::init_blob_heap(),
@@ -127,6 +128,7 @@ impl Module {
             locale_defs: Vec::new(),
             export_defs: Vec::new(),
             attribute_defs: Vec::new(),
+            enum_variants: Vec::new(),
             method_bodies: Vec::new(),
         }
     }
@@ -190,6 +192,21 @@ impl Module {
             .and_then(first)
             .unwrap_or(end);
         from.min(end)..to.clamp(from.min(end), end)
+    }
+
+    /// The variants of the 0-based TypeDef row in the order of their tags, each with the
+    /// FieldDef indices of its data.
+    pub fn type_variants(&self, type_idx: usize) -> Vec<(&EnumVariantRow, std::ops::Range<usize>)> {
+        let owner =
+            crate::token::MetadataToken::new(TableId::TypeDef.as_u8(), (type_idx + 1) as u32);
+        let mut from = self.type_field_range(type_idx).start;
+        let own = self.enum_variants.iter().filter(|row| row.owner == owner);
+        own.map(|row| {
+            let fields = from..from + usize::from(row.field_count);
+            from = fields.end;
+            (row, fields)
+        })
+        .collect()
     }
 
     /// Return the MethodDef index of a lifecycle hook of the 0-based TypeDef row.

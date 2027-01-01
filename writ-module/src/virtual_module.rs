@@ -722,11 +722,20 @@ pub fn build_writ_runtime_module() -> Module {
     // Option<T> (kind=Enum=1)
     let option_type = builder.add_type_def("Option", "writ", TypeDefKind::Enum, 0);
     builder.add_generic_param(option_type, TYPE_GENERIC_OWNER_KIND, 0, "T");
+    let (first, second) = (&[0x12, 0x00, 0x00][..], &[0x12, 0x01, 0x00][..]);
+    let payload_flags = FIELD_FLAG_PUBLIC | FIELD_FLAG_READONLY;
+    builder.add_enum_variant(option_type, "None", 0, 0);
+    builder.add_field_def("value", first, payload_flags);
+    builder.add_enum_variant(option_type, "Some", 1, 0);
 
     // Result<T, E> (kind=Enum=1)
     let result_type = builder.add_type_def("Result", "writ", TypeDefKind::Enum, 0);
     builder.add_generic_param(result_type, TYPE_GENERIC_OWNER_KIND, 0, "T");
     builder.add_generic_param(result_type, TYPE_GENERIC_OWNER_KIND, 1, "E");
+    builder.add_field_def("value", first, payload_flags);
+    builder.add_enum_variant(result_type, "Ok", 1, 0);
+    builder.add_field_def("error", second, payload_flags);
+    builder.add_enum_variant(result_type, "Err", 1, 0);
 
     // Range<T> (kind=Struct=0) with 4 fields
     let range_type = builder.add_type_def("Range", "writ", TypeDefKind::Struct, 0);

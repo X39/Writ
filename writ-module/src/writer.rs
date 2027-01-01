@@ -3,7 +3,7 @@ use byteorder::{LittleEndian, WriteBytesExt};
 use crate::error::EncodeError;
 use crate::module::Module;
 use crate::reader::row_size;
-// Intentional wildcard: tables module exports 23 row-struct types that form
+// Intentional wildcard: tables module exports 24 row-struct types that form
 // the domain vocabulary for binary encoding — all are used in this file.
 use crate::tables::*;
 
@@ -11,8 +11,8 @@ use crate::tables::*;
 ///
 /// Layout:
 /// ```text
-/// Offset 0:     Header (200 bytes)
-/// Offset 200:   Tables (in order 0-20, each row_count * aligned_row_size)
+/// Offset 0:     Header (208 bytes)
+/// Offset 208:   Tables (in order 0-21, each row_count * aligned_row_size)
 /// After tables: String heap (verbatim)
 /// After string: Blob heap (verbatim)
 /// After blob:   Method bodies (each 4-byte aligned)
@@ -26,7 +26,7 @@ pub fn to_bytes(module: &Module) -> Result<Vec<u8>, EncodeError> {
     }
 
     // Phase 1: Compute sizes and offsets
-    let table_counts: [usize; 21] = [
+    let table_counts: [usize; TableId::COUNT] = [
         module.module_defs.len(),
         module.module_refs.len(),
         module.type_defs.len(),
@@ -48,15 +48,16 @@ pub fn to_bytes(module: &Module) -> Result<Vec<u8>, EncodeError> {
         module.locale_defs.len(),
         module.export_defs.len(),
         module.attribute_defs.len(),
+        module.enum_variants.len(),
     ];
 
-    let mut table_sizes = [0usize; 21];
-    for i in 0..21 {
+    let mut table_sizes = [0usize; TableId::COUNT];
+    for i in 0..TableId::COUNT {
         table_sizes[i] = table_counts[i] * row_size(i as u8);
     }
 
     let tables_total: usize = table_sizes.iter().sum();
-    let tables_start = 200usize; // after header
+    let tables_start = 208usize; // after header
     let string_heap_offset = tables_start + tables_total;
     let string_heap_size = module.string_heap.len();
     let blob_heap_offset = string_heap_offset + string_heap_size;
@@ -86,9 +87,9 @@ pub fn to_bytes(module: &Module) -> Result<Vec<u8>, EncodeError> {
     let total_size = current_body_offset;
 
     // Compute table directory (absolute offsets)
-    let mut table_directory = [(0u32, 0u32); 21];
+    let mut table_directory = [(0u32, 0u32); TableId::COUNT];
     let mut offset = tables_start;
-    for i in 0..21 {
+    for i in 0..TableId::COUNT {
         table_directory[i] = (offset as u32, table_counts[i] as u32);
         offset += table_sizes[i];
     }
@@ -110,7 +111,7 @@ pub fn to_bytes(module: &Module) -> Result<Vec<u8>, EncodeError> {
         out.write_u32::<LittleEndian>(entry.0)?;
         out.write_u32::<LittleEndian>(entry.1)?;
     }
-    debug_assert_eq!(out.len(), 200);
+    debug_assert_eq!(out.len(), 208);
 
     // Phase 3: Write tables
     for row in &module.module_defs {
@@ -188,6 +189,12 @@ pub fn to_bytes(module: &Module) -> Result<Vec<u8>, EncodeError> {
     }
     for row in &module.attribute_defs {
         write_attribute_def(&mut out, row)?;
+    }
+    for row in &module.enum_variants {
+        out.write_u32::<LittleEndian>(row.owner.0)?;
+        out.write_u32::<LittleEndian>(row.name)?;
+        out.write_u16::<LittleEndian>(row.field_count)?;
+        out.write_u16::<LittleEndian>(row.flags)?;
     }
 
     // Phase 4: Write heaps verbatim

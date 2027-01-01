@@ -1,7 +1,7 @@
 //! IL metadata emission.
 //!
 //! Consumes `TypedAst` + `TyInterner` + original ASTs and produces a populated
-//! `ModuleBuilder` with all 21 metadata tables filled.
+//! `ModuleBuilder` with all 22 metadata tables filled.
 
 pub mod body;
 pub mod collect;
@@ -120,7 +120,7 @@ pub fn emit_bodies_with_libraries(
     builder.set_module_def("module", "0.1.0", 0);
 
     // Pass 1: collect all definitions (TypeDef, MethodDef, FieldDef, ExternDef, etc.)
-    // When asts is non-empty, this populates all 21 metadata tables including exports.
+    // When asts is non-empty, this populates all 22 metadata tables including exports.
     let (reflectable_infos, skipped_def_ids) = collect::collect_defs(
         typed_ast,
         asts,

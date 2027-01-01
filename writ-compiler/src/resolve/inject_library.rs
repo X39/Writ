@@ -166,6 +166,12 @@ pub fn inject_module_types(library_modules: &[&writ_module::Module], def_map: &m
             };
 
             let id = def_map.arena.alloc(entry);
+            if kind == DefKind::Enum {
+                let variants = module.type_variants(type_idx).into_iter();
+                let name = |offset| writ_module::heap::read_string(&module.string_heap, offset);
+                let names = variants.map(|(one, _)| name(one.name).unwrap_or("").to_string());
+                def_map.library_variants.insert(id, names.collect());
+            }
             def_map.by_fqn.insert(fqn, id);
             def_map
                 .namespace_members

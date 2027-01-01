@@ -135,6 +135,7 @@ pub enum WireShownValue {
         type_name: String,
         /// Counted from 0.
         variant: u16,
+        name: String,
         values: Vec<WireShownValue>,
     },
     Array {
@@ -482,10 +483,12 @@ fn shown_value_to_wire(value: &ShownValue) -> WireShownValue {
         ShownValue::Variant {
             type_name,
             variant,
+            name,
             values,
         } => WireShownValue::Variant {
             type_name: type_name.clone(),
             variant: *variant,
+            name: name.clone(),
             values: all(values),
         },
         ShownValue::Array(values) => WireShownValue::Array {

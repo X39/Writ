@@ -30,7 +30,17 @@ pub struct AsmType {
     pub kind: AsmTypeKind,
     pub flags: u16,
     pub fields: Vec<AsmField>,
+    pub variants: Vec<AsmVariant>,
     pub methods: Vec<AsmMethod>,
+}
+
+/// Variant of an enum: `.variant "Name" [braces]`. The fields up to the next variant are its
+/// data.
+#[derive(Debug, Clone)]
+pub struct AsmVariant {
+    pub name: String,
+    pub braces: bool,
+    pub field_count: u16,
 }
 
 /// The kind of a type definition.

@@ -1,6 +1,6 @@
 use crate::heap;
 use crate::module::{FORMAT_VERSION, MethodBody, Module, ModuleHeader};
-// Intentional wildcard: tables module exports 23 row-struct types that form
+// Intentional wildcard: tables module exports 24 row-struct types that form
 // the domain vocabulary for module building — all are used in this file.
 use crate::tables::*;
 use crate::token::MetadataToken;
@@ -30,6 +30,7 @@ pub struct ModuleBuilder {
     locale_defs: Vec<LocaleDefBuilder>,
     export_defs: Vec<ExportDefBuilder>,
     attribute_defs: Vec<AttributeDefBuilder>,
+    enum_variants: Vec<EnumVariantBuilder>,
     type_specs: Vec<TypeSpecBuilder>,
     field_refs: Vec<FieldRefBuilder>,
     method_refs: Vec<MethodRefBuilder>,
@@ -137,6 +138,13 @@ struct AttributeDefBuilder {
     value: Vec<u8>,
 }
 
+struct EnumVariantBuilder {
+    owner: MetadataToken,
+    name: String,
+    field_count: u16,
+    flags: u16,
+}
+
 struct TypeSpecBuilder {
     signature: Vec<u8>,
 }
@@ -180,6 +188,7 @@ impl ModuleBuilder {
             locale_defs: Vec::new(),
             export_defs: Vec::new(),
             attribute_defs: Vec::new(),
+            enum_variants: Vec::new(),
             type_specs: Vec::new(),
             field_refs: Vec::new(),
             method_refs: Vec::new(),
@@ -494,6 +503,27 @@ impl ModuleBuilder {
             value: value.to_vec(),
         });
         MetadataToken::new(TableId::AttributeDef.as_u8(), idx)
+    }
+
+    /// Add a variant to an enum. The variants of an enum stand together, in the order of
+    /// their tags, and each owns the next `field_count` fields of the enum.
+    pub fn add_enum_variant(
+        &mut self,
+        owner: MetadataToken,
+        name: &str,
+        field_count: u16,
+        flags: u16,
+    ) -> MetadataToken {
+        self.enum_variants.push(EnumVariantBuilder {
+            owner,
+            name: name.to_string(),
+            field_count,
+            flags,
+        });
+        MetadataToken::new(
+            TableId::EnumVariant.as_u8(),
+            self.enum_variants.len() as u32,
+        )
     }
 
     /// Add a type spec (instantiated generic type).
@@ -836,17 +866,29 @@ impl ModuleBuilder {
             })
             .collect();
 
+        // EnumVariant
+        let enum_variants: Vec<EnumVariantRow> = self
+            .enum_variants
+            .iter()
+            .map(|b| EnumVariantRow {
+                owner: b.owner,
+                name: intern_str(&b.name),
+                field_count: b.field_count,
+                flags: b.flags,
+            })
+            .collect();
+
         Module {
             header: ModuleHeader {
                 format_version: FORMAT_VERSION,
                 flags: 0,
                 module_name: name_off,
                 module_version: version_off,
-                string_heap_offset: 0,         // writer computes
-                string_heap_size: 0,           // writer computes
-                blob_heap_offset: 0,           // writer computes
-                blob_heap_size: 0,             // writer computes
-                table_directory: [(0, 0); 21], // writer computes
+                string_heap_offset: 0,                     // writer computes
+                string_heap_size: 0,                       // writer computes
+                blob_heap_offset: 0,                       // writer computes
+                blob_heap_size: 0,                         // writer computes
+                table_directory: [(0, 0); TableId::COUNT], // writer computes
             },
             string_heap,
             blob_heap,
@@ -871,6 +913,7 @@ impl ModuleBuilder {
             locale_defs,
             export_defs,
             attribute_defs,
+            enum_variants,
             method_bodies: self.method_bodies,
         }
     }

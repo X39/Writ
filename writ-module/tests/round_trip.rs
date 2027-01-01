@@ -20,8 +20,8 @@ fn test_empty_module_round_trip() {
     let bytes = module.to_bytes().unwrap();
     // Must start with WRIT magic
     assert_eq!(&bytes[0..4], b"WRIT");
-    // Must have at least the 200-byte header
-    assert!(bytes.len() >= 200);
+    // Must have at least the 208-byte header
+    assert!(bytes.len() >= 208);
     assert_round_trip(&module);
 }
 
@@ -236,7 +236,7 @@ fn test_module_with_multiple_tables_round_trip() {
 
 #[test]
 fn test_bad_magic_error() {
-    let mut bytes = vec![0u8; 200];
+    let mut bytes = vec![0u8; 208];
     bytes[0] = b'X';
     bytes[1] = b'R';
     bytes[2] = b'I';
@@ -445,7 +445,7 @@ fn test_invalid_typedef_kind_rejection() {
 fn test_unsupported_version_3_rejected() {
     let module = Module::new();
     let mut bytes = module.to_bytes().unwrap();
-    // Patch format_version field (bytes 4-5 in LE u16 in the 200-byte header)
+    // Patch format_version field (bytes 4-5 in LE u16 in the 208-byte header)
     bytes[4] = 3;
     bytes[5] = 0;
     match Module::from_bytes(&bytes) {
@@ -476,4 +476,51 @@ fn defaults_and_component_values_survive() {
     });
     assert_eq!(values, [Some(init), Some(vec![])]);
     assert_eq!(ComponentInit::decode(&[1, 0, 5]), None);
+}
+
+/// Spec 2.16.5: the variants of an enum stand together and own exactly its fields.
+#[test]
+fn variants_that_do_not_fit_are_rejected() {
+    let module = |change: fn(&mut Module)| {
+        let mut builder = ModuleBuilder::new("variants");
+        let shape = builder.add_type_def("Shape", "", TypeDefKind::Enum, 1);
+        builder.add_field_def("", &[0x02], FIELD_FLAG_PUBLIC);
+        builder.add_field_def("text", &[0x04], FIELD_FLAG_PUBLIC);
+        builder.add_field_def("size", &[0x01], FIELD_FLAG_PUBLIC);
+        builder.add_enum_variant(shape, "Empty", 0, 0);
+        builder.add_enum_variant(shape, "Circle", 1, 0);
+        builder.add_enum_variant(shape, "Label", 2, VARIANT_FLAG_BRACES);
+        let place = builder.add_type_def("Place", "", TypeDefKind::Struct, 1);
+        builder.add_field_def("x", &[0x01], FIELD_FLAG_PUBLIC);
+        let side = builder.add_type_def("Side", "", TypeDefKind::Enum, 1);
+        builder.add_enum_variant(side, "Left", 0, 0);
+        assert_eq!(place, MetadataToken::new(2, 2));
+        let mut module = builder.build();
+        change(&mut module);
+        Module::from_bytes(&module.to_bytes().expect("it can be written"))
+    };
+    let read = module(|_| {}).expect("the variants fit");
+    assert_round_trip(&read);
+    let names = read.type_variants(0).into_iter().map(|(variant, fields)| {
+        let name = heap::read_string(&read.string_heap, variant.name).unwrap();
+        (name.to_string(), fields, variant.flags)
+    });
+    let expected = [("Empty", 0..0, 0), ("Circle", 0..1, 0), ("Label", 1..3, 1)];
+    let expected = expected.map(|(name, fields, flags)| (name.to_string(), fields, flags));
+    assert_eq!(names.collect::<Vec<_>>(), expected);
+
+    let changes: [fn(&mut Module); 7] = [
+        |module| module.enum_variants[1].field_count = 2,
+        |module| module.enum_variants[2].field_count = 1,
+        |module| module.enum_variants[0].owner = MetadataToken::new(2, 2),
+        |module| module.enum_variants[3].owner = MetadataToken::new(2, 9),
+        |module| module.enum_variants.swap(2, 3),
+        |module| module.enum_variants.truncate(0),
+        |module| module.enum_variants[0].flags = 2,
+    ];
+    for (at, change) in changes.into_iter().enumerate() {
+        let result = module(change);
+        let rejected = matches!(result, Err(DecodeError::InvalidEnumVariant(_)));
+        assert!(rejected, "change {at} was accepted");
+    }
 }

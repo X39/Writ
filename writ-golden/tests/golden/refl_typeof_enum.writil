@@ -1,6 +1,10 @@
 .module "main" "0.1.0" {
     .extern "writ-runtime" "1.0.0"
     .type "Direction" enum {
+        .variant "North"
+        .variant "South"
+        .variant "East"
+        .variant "West"
     }
     .impl Direction : contract_50331687 {
         .method "get_type" () -> Type pub {

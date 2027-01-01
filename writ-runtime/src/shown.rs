@@ -36,10 +36,13 @@ pub enum ShownValue {
     Variant {
         type_name: String,
         variant: u16,
+        /// The name of the variant.
+        name: String,
         values: Vec<ShownValue>,
     },
     Array(Vec<ShownValue>),
-    /// What only the script can use, such as a function, and an object in itself.
+    /// What only the script can use, such as a function, an object in itself, and what is
+    /// nested more than 128 deep.
     Opaque,
 }
 
@@ -59,14 +62,16 @@ impl PartialEq for ShownValue {
                 Self::Variant {
                     type_name: a,
                     variant: va,
+                    name: na,
                     values: a_values,
                 },
                 Self::Variant {
                     type_name: b,
                     variant: vb,
+                    name: nb,
                     values: b_values,
                 },
-            ) => a == b && va == vb && a_values == b_values,
+            ) => a == b && va == vb && na == nb && a_values == b_values,
             _ => false,
         }
     }
@@ -99,6 +104,10 @@ impl Shown {
         }
     }
 }
+
+/// How deep a value is shown. What lies deeper is opaque: a host does not draw it, and a
+/// list of many thousand nested values would overflow the stack.
+const SHOWN_DEPTH: usize = 128;
 
 /// Reads the value that a script gives to `choice`.
 pub(crate) struct Reader<'a> {
@@ -182,7 +191,7 @@ impl<'a> Reader<'a> {
             Value::Component { .. } => return ShownValue::Opaque,
             Value::Ref(object) | Value::Struct { href: object, .. } => object,
         };
-        if self.around.contains(&object) {
+        if self.around.len() == SHOWN_DEPTH || self.around.contains(&object) {
             return ShownValue::Opaque;
         }
         self.around.push(object);
@@ -213,6 +222,7 @@ impl<'a> Reader<'a> {
                 (type_name, values) => ShownValue::Variant {
                     type_name: type_name.to_string(),
                     variant: *tag,
+                    name: self.variant_name(*type_idx, *tag),
                     values: self.all(values),
                 },
             },
@@ -230,6 +240,16 @@ impl<'a> Reader<'a> {
     fn type_name(&self, type_key: u32) -> String {
         let (module, row) = ((type_key >> 16) as usize, (type_key & 0xFFFF) as usize);
         type_name(self.modules, module, row).unwrap_or_else(|| "?".into())
+    }
+
+    fn variant_name(&self, type_key: u32, tag: u16) -> String {
+        let (module, row) = ((type_key >> 16) as usize, (type_key & 0xFFFF) as usize);
+        let name = self.modules.get(module).and_then(|module| {
+            let variants = module.module.type_variants(row);
+            let (variant, _) = variants.get(usize::from(tag))?;
+            read_string(&module.module.string_heap, variant.name).ok()
+        });
+        name.unwrap_or("?").to_string()
     }
 
     /// The names of the type arguments with which an object was made.

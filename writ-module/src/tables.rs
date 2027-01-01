@@ -118,7 +118,7 @@ impl HookKind {
     }
 }
 
-/// Table ID enum with explicit discriminants matching the spec table directory order (0-20).
+/// Table ID enum with explicit discriminants matching the spec table directory order (0-21).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TableId {
@@ -143,11 +143,12 @@ pub enum TableId {
     LocaleDef = 18,
     ExportDef = 19,
     AttributeDef = 20,
+    EnumVariant = 21,
 }
 
 impl TableId {
     /// Number of metadata tables defined by the spec.
-    pub const COUNT: usize = 21;
+    pub const COUNT: usize = 22;
 
     pub fn from_u8(id: u8) -> Option<Self> {
         match id {
@@ -172,6 +173,7 @@ impl TableId {
             18 => Some(Self::LocaleDef),
             19 => Some(Self::ExportDef),
             20 => Some(Self::AttributeDef),
+            21 => Some(Self::EnumVariant),
             _ => None,
         }
     }
@@ -405,4 +407,16 @@ pub struct AttributeDefRow {
     pub owner_kind: u8,
     pub name: u32,  // string heap offset
     pub value: u32, // blob heap offset
+}
+
+/// The fields of the variant are declared in braces.
+pub const VARIANT_FLAG_BRACES: u16 = 1;
+
+/// Table 21: The variants of an enum, in the order of their tags.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumVariantRow {
+    pub owner: MetadataToken,
+    pub name: u32, // string heap offset
+    pub field_count: u16,
+    pub flags: u16,
 }

@@ -125,11 +125,19 @@ Enums are value types. An enum value consists of a **tag** and an optional **pay
 
 - **Tag-only variants** (e.g., `QuestStatus::NotStarted`): Only the tag. No payload space.
 - **Payload variants** (e.g., `QuestStatus::InProgress(step: int)`): Tag + inline payload fields, laid out
-  consecutively per the variant's field definitions in the TypeDef.
+  consecutively in the order of the variant's fields (the EnumVariant table, §2.16.5). The layout is the same for all
+  three ways to declare fields (§1.10): a field is found by its position in its variant, never by its name.
 
 **Total size:** An enum value's size is `sizeof(tag) + sizeof(largest_variant_payload)` across all variants. All
 variants occupy the same total space; smaller variants are padded. The compiler calculates the layout from the TypeDef
 at emit time.
+
+**Enums that hold themselves:** The payload of an enum may contain the same enum again, directly or by way of other
+types, and the size above would then have no end. A runtime must support such enums: it stores a payload field whose
+type leads back to the enum behind a reference, and counts it with the size of a reference. A program cannot observe
+this. The enum remains a value type: a copy is independent of its source, and `==` compares the contents. Such values
+can be nested very deeply, like a list of a hundred thousand entries, and a runtime must not overflow its own stack
+when it copies, compares, traces, or frees them. Running out of memory or of script stack is a crash of the task.
 
 **In registers:** An enum register holds the complete enum value (tag + payload) as a single abstract unit. The
 runtime determines the physical storage from the register's declared type (see §2.15.1).

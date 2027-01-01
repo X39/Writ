@@ -130,15 +130,16 @@ pub(super) fn collect_enum(
     if let Some(enum_decl) = find_enum_decl(asts, entry) {
         // Variant payload fields -> FieldDef
         for variant in &enum_decl.variants {
-            if let Some(fields) = &variant.fields {
-                for field in fields {
-                    let type_blob =
-                        encode_type_from_ast(&field.ty, interner, &entry.generics, names, builder);
-                    // Enum fields are implicitly pub (accessed by pattern matching).
-                    let flags = field_flags(true, false, false, false);
-                    builder.add_fielddef(handle, &field.name, type_blob, flags);
-                }
+            let fields = variant.fields.iter().flatten();
+            for field in fields {
+                let type_blob =
+                    encode_type_from_ast(&field.ty, interner, &entry.generics, names, builder);
+                // Enum fields are implicitly pub (accessed by pattern matching).
+                let flags = field_flags(true, false, false, false);
+                builder.add_fielddef(handle, &field.name, type_blob, flags);
             }
+            let count = variant.fields.as_ref().map_or(0, Vec::len) as u16;
+            builder.add_enum_variant(handle, &variant.name, count, 0);
         }
 
         emit_generics_for_typedef(def_id, &entry.generics, handle, builder);

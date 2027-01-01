@@ -285,6 +285,16 @@ pub fn translate(
         });
     }
 
+    // ── Table 21: EnumVariant ─────────────────────────────────────────────────
+    for variant in &builder.enum_variants {
+        module.enum_variants.push(EnumVariantRow {
+            owner: WmToken(variant.owner.0),
+            name: variant.name,
+            field_count: variant.field_count,
+            flags: variant.flags,
+        });
+    }
+
     // ── Method bodies ──────────────────────────────────────────────────────────
     // Serialize each EmittedBody that has a matching MethodDef.
     // We add bodies in MethodDef order.

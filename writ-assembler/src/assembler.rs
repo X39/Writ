@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use writ_module::module::MethodBody;
-use writ_module::tables::TypeDefKind;
+use writ_module::tables::{TypeDefKind, VARIANT_FLAG_BRACES};
 use writ_module::{Instruction, MetadataToken, Module, ModuleBuilder};
 
 use writ_module::heap::write_blob;
@@ -75,6 +75,15 @@ pub fn assemble_module(ast: AsmModule) -> Result<Module, Vec<AssembleError>> {
             }
             let key = format!("{}::{}", ty.name, field.name);
             ctx.field_map.insert(key, field_tok);
+        }
+
+        for variant in &ty.variants {
+            let flags = if variant.braces {
+                VARIANT_FLAG_BRACES
+            } else {
+                0
+            };
+            builder.add_enum_variant(type_tok, &variant.name, variant.field_count, flags);
         }
 
         // Direct methods are registered before ImplDef-owned and top-level methods.

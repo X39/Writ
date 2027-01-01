@@ -21,7 +21,7 @@ use writ_module::tables::ComponentInit;
 use crate::resolve::def_map::DefId;
 
 use super::heaps::{BlobHeap, StringHeap};
-// Intentional wildcard: metadata module exports 21 table-row structs that mirror
+// Intentional wildcard: metadata module exports 22 table-row structs that mirror
 // the writ-module tables vocabulary — all are used during IL emission.
 use super::metadata::*;
 
@@ -167,10 +167,8 @@ fn type_signature_specificity(signature: &writ_module::signature::TypeSignature)
 /// during `finalize()`.
 pub struct ModuleBuilder {
     /// The class of each variable that lambdas share with the code around them.
-    pub shared_variables: FxHashMap<
-        crate::emit::body::closure::Declaration,
-        crate::emit::body::closure::SharedClass,
-    >,
+    pub shared_variables:
+        FxHashMap<crate::emit::body::closure::Declaration, crate::emit::body::closure::SharedClass>,
     // Heaps
     pub string_heap: StringHeap,
     pub blob_heap: BlobHeap,
@@ -213,6 +211,7 @@ pub struct ModuleBuilder {
     pub locale_defs: Vec<LocaleDefRow>,
     pub export_defs: Vec<ExportDefRow>,
     pub attribute_defs: Vec<AttributeDefRow>,
+    pub enum_variants: Vec<EnumVariantRow>,
 
     // DefId -> MetadataToken mapping (populated during finalize)
     pub def_token_map: FxHashMap<DefId, MetadataToken>,
@@ -300,6 +299,7 @@ impl ModuleBuilder {
             locale_defs: Vec::new(),
             export_defs: Vec::new(),
             attribute_defs: Vec::new(),
+            enum_variants: Vec::new(),
             def_token_map: FxHashMap::default(),
             library_create_hooks: FxHashMap::default(),
             field_defaults: FxHashMap::default(),
@@ -501,6 +501,24 @@ impl ModuleBuilder {
             },
         });
         self.field_defs.len() - 1
+    }
+
+    /// Add a variant of an enum. Its fields follow those of the variants before it.
+    pub fn add_enum_variant(
+        &mut self,
+        owner: TypeDefHandle,
+        name: &str,
+        field_count: u16,
+        flags: u16,
+    ) {
+        let name = self.string_heap.intern(name);
+        self.enum_variants.push(EnumVariantRow {
+            // TypeDef rows keep the order in which they are collected.
+            owner: MetadataToken::new(TableId::TypeDef, (owner.0 + 1) as u32),
+            name,
+            field_count,
+            flags,
+        });
     }
 
     /// Name the method that returns the default of a field.

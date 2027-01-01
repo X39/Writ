@@ -35,7 +35,7 @@ using unification-based inference, checks contract conformance, validates functi
 enforces strict mutability rules. Lives in the `writ-compiler` `check` module.
 
 **Codegen** — Emits the binary `.writc` module format. Generates IL instructions, populates the
-21 metadata tables (TypeDef, MethodDef, FieldDef, and more), and writes the 200-byte module header.
+22 metadata tables (TypeDef, MethodDef, FieldDef, and more), and writes the 208-byte module header.
 Lives in the `writ-compiler` `emit` module. (Called "emit" in source, "codegen" in documentation.)
 
 ## Pipeline Integration

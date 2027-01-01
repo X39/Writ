@@ -265,10 +265,36 @@ fn the_host_sees_every_field() {
     let look = ShownValue::Variant {
         type_name: "Look".into(),
         variant: 1,
+        name: "Framed".into(),
         values: vec![ShownValue::Int(3)],
     };
     assert_eq!(option.field("look"), Some(&look));
     assert_eq!(option.field("shown"), Some(&ShownValue::Opaque));
+}
+
+/// A value that is nested without end in sight does not overflow the stack of the host.
+#[test]
+fn the_host_sees_only_the_first_of_many_nested_values() {
+    let source = "
+        pub enum Chain { End, Link(next: Chain) }
+        pub fn chain(length: int) -> Chain {
+            let mut chain = Chain::End;
+            for i in 0..length { chain = Chain::Link(chain); }
+            chain
+        }
+        pub dlg main {
+            $ choice<Pictures<Chain>>(about: chain(100000)) { \"A\" (picture: \"a\", look: Look::Plain, tags: [\"x\"]) { } }
+        }
+    ";
+    let (_, runtime) = told(&[KINDS, source], &[Some(0)]);
+    let (kind, _) = &runtime.host().shown[0];
+    let mut value = kind.field("about").unwrap();
+    let mut depth = 0;
+    while let ShownValue::Variant { values, .. } = value {
+        (value, depth) = (&values[0], depth + 1);
+    }
+    assert!(depth > 100, "{depth}");
+    assert_eq!(value, &ShownValue::Opaque);
 }
 
 /// Spec 1.14.6: `->` in an option ends the whole dialogue.

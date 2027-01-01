@@ -214,6 +214,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, Vec<AssembleError>> {
                     "export",
                     "component_slot",
                     "locale",
+                    "variant",
                     "attribute",
                 ];
                 let lower = name.to_lowercase();

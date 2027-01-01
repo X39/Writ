@@ -1,6 +1,9 @@
 .module "main" "0.1.0" {
     .extern "writ-runtime" "1.0.0"
     .type "QuestState" enum {
+        .variant "NotStarted"
+        .variant "Active"
+        .variant "Completed"
     }
     .type "Merchant" entity {
         .field "name" string readonly
@@ -85,11 +88,11 @@
         .reg r7 Entity
         .reg r8 string
         .reg r9 void
-        LOAD_STRING r2, 2735  ; line:36 col:5
+        LOAD_STRING r2, 2772  ; line:36 col:5
         MOV r3, r0
         MOV r4, r2
         CALL_EXTERN r1, 268435458, r3, 2
-        LOAD_STRING r6, 2768  ; line:37 col:5
+        LOAD_STRING r6, 2805  ; line:37 col:5
         MOV r7, r0
         MOV r8, r6
         CALL_EXTERN r5, 268435458, r7, 2
@@ -121,17 +124,17 @@
         NEW_ENUM r1, 33554433, 0, 0, r0  ; line:43 col:7
         CALL r2, 117440516, r1, 1  ; line:44 col:7
         BR_FALSE r2, 86  ; line:45 col:10
-        LOAD_STRING r5, 2797  ; line:46 col:9
+        LOAD_STRING r5, 2834  ; line:46 col:9
         MOV r6, r0
         MOV r7, r5
         CALL_EXTERN r4, 268435458, r6, 2
-        LOAD_STRING r9, 2823  ; line:47 col:9
+        LOAD_STRING r9, 2860  ; line:47 col:9
         MOV r10, r0
         MOV r11, r9
         CALL_EXTERN r8, 268435458, r10, 2
         MOV r3, r8
         BR 46
-        LOAD_STRING r13, 2870  ; line:49 col:9
+        LOAD_STRING r13, 2907  ; line:49 col:9
         MOV r14, r0
         MOV r15, r13
         CALL_EXTERN r12, 268435458, r14, 2
@@ -156,24 +159,24 @@
         .reg r10 string
         .reg r11 void
         .reg r12 string
-        LOAD_STRING r2, 2915  ; line:55 col:5
+        LOAD_STRING r2, 2952  ; line:55 col:5
         MOV r3, r0
         MOV r4, r2
         CALL_EXTERN r1, 268435458, r3, 2
         LOAD_INT r6, 50  ; line:56 col:7
         CALL r5, 117440517, r6, 1
-        LOAD_STRING r8, 2956  ; line:57 col:5
+        LOAD_STRING r8, 2993  ; line:57 col:5
         MOV r9, r0
         MOV r10, r8
         CALL_EXTERN r7, 268435458, r9, 2
-        LOAD_STRING r12, 2980  ; line:58 col:7
+        LOAD_STRING r12, 3017  ; line:58 col:7
         CALL_EXTERN r11, 268435457, r12, 1
         RET_VOID
     }
     .method "main" () -> void static {
         .reg r0 void
         .reg r1 string
-        LOAD_STRING r1, 2999  ; line:62 col:5
+        LOAD_STRING r1, 3036  ; line:62 col:5
         CALL_EXTERN r0, 268435457, r1, 1
         RET_VOID
     }

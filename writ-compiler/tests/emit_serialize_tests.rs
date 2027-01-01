@@ -226,8 +226,8 @@ fn test_serialize_module_with_body_produces_bytes() {
     );
     let bytes = result.unwrap();
     assert!(
-        bytes.len() > 200,
-        "module with body should be > 200 bytes (header size)"
+        bytes.len() > 208,
+        "module with body should be > 208 bytes (header size)"
     );
 }
 

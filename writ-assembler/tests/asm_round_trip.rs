@@ -465,3 +465,38 @@ fn everything_new_in_version_10_survives_a_listing() {
     let again = writ_assembler::assemble(&listing).expect("should assemble again");
     assert_eq!(again.to_bytes().unwrap(), module.to_bytes().unwrap());
 }
+
+/// The fields of an enum follow the variant that they belong to.
+#[test]
+fn round_trip_enum_variants() {
+    let source = r#"
+.module "test" "1.0.0" {
+    .type "Shape" enum pub {
+        .variant "Empty"
+        .variant "Circle"
+        .field "" float pub
+        .variant "Label" braces
+        .field "text" string pub
+        .field "size" int pub
+        .variant "Last"
+    }
+}
+"#;
+    let module = writ_assembler::assemble(source).expect("it assembles");
+    let module = writ_module::Module::from_bytes(&module.to_bytes().unwrap()).expect("it loads");
+    let counts = module.enum_variants.iter().map(|one| one.field_count);
+    assert_eq!(counts.collect::<Vec<_>>(), [0, 1, 2, 0]);
+    let text = writ_assembler::disassemble(&module);
+    let lines = |text: &str| {
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        lines.map(str::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(lines(&text), lines(source));
+
+    let lost = source.replace(".variant \"Empty\"", ".field \"lost\" int");
+    assert!(writ_assembler::assemble(&lost).is_err());
+    let no_enum = source.replace(" enum pub ", " struct pub ");
+    assert!(writ_assembler::assemble(&no_enum).is_err());
+    let misplaced = source.replace(".variant \"Last\"", ".locale 1");
+    assert!(writ_assembler::assemble(&misplaced).is_err());
+}

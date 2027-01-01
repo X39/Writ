@@ -236,8 +236,8 @@ fn test_builder_serialization_no_error() {
     );
     let bytes = bytes.unwrap();
     assert!(
-        bytes.len() >= 200,
-        "Output should have at least a 200-byte header"
+        bytes.len() >= 208,
+        "Output should have at least a 208-byte header"
     );
     assert_eq!(&bytes[0..4], b"WRIT");
 }

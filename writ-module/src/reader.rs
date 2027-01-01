@@ -3,16 +3,16 @@ use std::io::Cursor;
 
 use crate::error::DecodeError;
 use crate::module::{DebugLocal, FORMAT_VERSION, MethodBody, Module, ModuleHeader, SourceSpan};
-// Intentional wildcard: tables module exports 23 row-struct types that form
+// Intentional wildcard: tables module exports 24 row-struct types that form
 // the domain vocabulary for binary decoding — all are used in this file.
 use crate::tables::*;
 use crate::token::MetadataToken;
 
-/// Header size in bytes: 8 (magic/version/flags) + 8 (name/version) + 16 (heaps) + 168 (21 * 8 table dir) = 200
-const HEADER_SIZE: usize = 200;
+/// Header size in bytes: 8 (magic/version/flags) + 8 (name/version) + 16 (heaps) + 176 (22 * 8 table dir) = 208
+const HEADER_SIZE: usize = 208;
 
 /// Aligned row sizes for each table (4-byte aligned per spec section 2.16.1).
-const ROW_SIZES: [usize; 21] = [
+const ROW_SIZES: [usize; TableId::COUNT] = [
     12, // 0  ModuleDef: u32+u32+u32 = 12
     8,  // 1  ModuleRef: u32+u32 = 8
     20, // 2  TypeDef: u32+u32+u8+u16+u32+u32 = 19 -> pad to 20
@@ -34,6 +34,7 @@ const ROW_SIZES: [usize; 21] = [
     12, // 18 LocaleDef: u32+u32+u32 = 12
     12, // 19 ExportDef: u32+u8+u32 = 9 -> pad to 12
     16, // 20 AttributeDef: u32+u8+u32+u32 = 13 -> pad to 16
+    12, // 21 EnumVariant: u32+u32+u16+u16 = 12
 ];
 
 pub fn row_size(table_id: u8) -> usize {
@@ -71,8 +72,8 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Module, DecodeError> {
     let blob_heap_offset = cur.read_u32::<LittleEndian>()?;
     let blob_heap_size = cur.read_u32::<LittleEndian>()?;
 
-    // Table directory: 21 entries of (offset, row_count)
-    let mut table_directory = [(0u32, 0u32); 21];
+    // Table directory: 22 entries of (offset, row_count)
+    let mut table_directory = [(0u32, 0u32); TableId::COUNT];
     for entry in table_directory.iter_mut() {
         entry.0 = cur.read_u32::<LittleEndian>()?;
         entry.1 = cur.read_u32::<LittleEndian>()?;
@@ -124,10 +125,11 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Module, DecodeError> {
         locale_defs: Vec::new(),
         export_defs: Vec::new(),
         attribute_defs: Vec::new(),
+        enum_variants: Vec::new(),
         method_bodies: Vec::new(),
     };
 
-    for table_id in 0..21u8 {
+    for table_id in 0..TableId::COUNT as u8 {
         let (offset, row_count) = module.header.table_directory[table_id as usize];
         if row_count == 0 {
             continue;
@@ -167,6 +169,7 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Module, DecodeError> {
                 18 => module.locale_defs.push(read_locale_def(&mut c)?),
                 19 => module.export_defs.push(read_export_def(&mut c)?),
                 20 => module.attribute_defs.push(read_attribute_def(&mut c)?),
+                21 => module.enum_variants.push(read_enum_variant(&mut c)?),
                 _ => return Err(DecodeError::InvalidTableId(table_id)),
             }
         }
@@ -236,6 +239,7 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Module, DecodeError> {
         });
     }
 
+    check_enum_variants(&module)?;
     Ok(module)
 }
 
@@ -247,6 +251,49 @@ fn read_slice(bytes: &[u8], offset: usize, size: usize) -> Result<Vec<u8>, Decod
         return Err(DecodeError::UnexpectedEof);
     }
     Ok(bytes[offset..offset + size].to_vec())
+}
+
+/// Check that the variants of each enum stand together and own exactly its fields.
+fn check_enum_variants(module: &Module) -> Result<(), DecodeError> {
+    let mut done = vec![false; module.type_defs.len()];
+    let mut row = 0;
+    for variants in module
+        .enum_variants
+        .chunk_by(|one, next| one.owner == next.owner)
+    {
+        let error = DecodeError::InvalidEnumVariant(row + 1);
+        row += variants.len();
+        let owner = variants[0].owner;
+        let index = owner.row_index().unwrap_or(0).checked_sub(1);
+        let index = index.filter(|_| owner.table_id() == TableId::TypeDef.as_u8());
+        let Some(index) = index.map(|index| index as usize) else {
+            return Err(error);
+        };
+        let is_enum =
+            module.type_defs.get(index).map(|one| one.kind) == Some(TypeDefKind::Enum as u8);
+        let fields: usize = variants
+            .iter()
+            .map(|one| usize::from(one.field_count))
+            .sum();
+        let fits = is_enum && !done[index] && fields == module.type_field_range(index).len();
+        if !fits
+            || variants
+                .iter()
+                .any(|one| one.flags & !VARIANT_FLAG_BRACES != 0)
+        {
+            return Err(error);
+        }
+        done[index] = true;
+    }
+    // Fields without variants belong to no variant either.
+    let lost = (0..done.len()).any(|index| {
+        let is_enum = module.type_defs[index].kind == TypeDefKind::Enum as u8;
+        is_enum && !done[index] && !module.type_field_range(index).is_empty()
+    });
+    match lost {
+        true => Err(DecodeError::InvalidEnumVariant(row)),
+        false => Ok(()),
+    }
 }
 
 // ── Row Readers ────────────────────────────────────────────────
@@ -493,5 +540,14 @@ fn read_attribute_def(c: &mut Cursor<&[u8]>) -> Result<AttributeDefRow, DecodeEr
         owner_kind,
         name,
         value,
+    })
+}
+
+fn read_enum_variant(c: &mut Cursor<&[u8]>) -> Result<EnumVariantRow, DecodeError> {
+    Ok(EnumVariantRow {
+        owner: MetadataToken(c.read_u32::<LittleEndian>()?),
+        name: c.read_u32::<LittleEndian>()?,
+        field_count: c.read_u16::<LittleEndian>()?,
+        flags: c.read_u16::<LittleEndian>()?,
     })
 }

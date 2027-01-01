@@ -50,6 +50,9 @@ pub enum DecodeError {
     #[error("invalid MethodRef flags: 0x{0:04X}")]
     InvalidMethodRefFlags(u16),
 
+    #[error("the enum variants do not fit the types of the module (row {0})")]
+    InvalidEnumVariant(usize),
+
     #[error("invalid attribute tag: 0x{0:02X}")]
     InvalidAttrTag(u8),
 }

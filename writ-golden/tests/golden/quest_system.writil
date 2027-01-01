@@ -1,8 +1,15 @@
 .module "main" "0.1.0" {
     .extern "writ-runtime" "1.0.0"
     .type "QuestStatus" enum {
+        .variant "NotStarted"
+        .variant "Active"
+        .variant "Completed"
+        .variant "Failed"
     }
     .type "QuestType" enum {
+        .variant "MainStory"
+        .variant "SideQuest"
+        .variant "Daily"
     }
     .type "Narrator" entity {
     }
@@ -327,25 +334,25 @@
         .reg r21 string
         GET_TAG r2, r1  ; line:96 col:5
         SWITCH r2, 18, 84, 150
-        LOAD_STRING r5, 2946  ; line:98 col:13
+        LOAD_STRING r5, 3028  ; line:98 col:13
         CALL_EXTERN r4, 268435457, r5, 1
-        LOAD_STRING r7, 2977  ; line:99 col:13
+        LOAD_STRING r7, 3059  ; line:99 col:13
         MOV r8, r0
         MOV r9, r7
         CALL_EXTERN r6, 268435458, r8, 2
         MOV r3, r6
         BR 140
-        LOAD_STRING r11, 3020  ; line:102 col:13
+        LOAD_STRING r11, 3102  ; line:102 col:13
         CALL_EXTERN r10, 268435457, r11, 1
-        LOAD_STRING r13, 3045  ; line:103 col:13
+        LOAD_STRING r13, 3127  ; line:103 col:13
         MOV r14, r0
         MOV r15, r13
         CALL_EXTERN r12, 268435458, r14, 2
         MOV r3, r12
         BR 74
-        LOAD_STRING r17, 3075  ; line:106 col:13
+        LOAD_STRING r17, 3157  ; line:106 col:13
         CALL_EXTERN r16, 268435457, r17, 1
-        LOAD_STRING r19, 3101  ; line:107 col:13
+        LOAD_STRING r19, 3183  ; line:107 col:13
         MOV r20, r0
         MOV r21, r19
         CALL_EXTERN r18, 268435458, r20, 2
@@ -429,7 +436,7 @@
         .reg r63 int
         DEFER_PUSH r0, 16  ; line:113 col:5
         BR 30
-        LOAD_STRING r2, 3131  ; line:114 col:9
+        LOAD_STRING r2, 3213  ; line:114 col:9
         CALL_EXTERN r1, 268435457, r2, 1
         DEFER_END
         GET_OR_CREATE r3, 33554435  ; line:117 col:5
@@ -456,9 +463,9 @@
         CALL r21, 117440524, r4, 1  ; line:138 col:5
         IS_NONE r23, r21  ; line:139 col:5
         BR_FALSE r23, 74
-        LOAD_STRING r25, 3162  ; line:141 col:13
+        LOAD_STRING r25, 3244  ; line:141 col:13
         CALL_EXTERN r24, 268435457, r25, 1
-        LOAD_STRING r27, 3188  ; line:142 col:13
+        LOAD_STRING r27, 3270  ; line:142 col:13
         MOV r28, r3
         MOV r29, r27
         CALL_EXTERN r26, 268435458, r28, 2
@@ -467,9 +474,9 @@
         IS_NONE r30, r21
         BR_TRUE r30, 296
         UNWRAP r31, r21
-        LOAD_STRING r33, 3223  ; line:145 col:13
+        LOAD_STRING r33, 3305  ; line:145 col:13
         CALL_EXTERN r32, 268435457, r33, 1
-        LOAD_STRING r35, 3246  ; line:146 col:13
+        LOAD_STRING r35, 3328  ; line:146 col:13
         MOV r36, r3
         MOV r37, r35
         CALL_EXTERN r34, 268435458, r36, 2
@@ -479,19 +486,19 @@
         CALL r38, 117440525, r39, 3
         GET_TAG r42, r38  ; line:152 col:13
         SWITCH r42, 124, 90, 22, 56
-        LOAD_STRING r45, 3275  ; line:153 col:45
+        LOAD_STRING r45, 3357  ; line:153 col:45
         CALL_EXTERN r44, 268435457, r45, 1
         MOV r43, r44
         BR 110
-        LOAD_STRING r47, 3295  ; line:154 col:42
+        LOAD_STRING r47, 3377  ; line:154 col:42
         CALL_EXTERN r46, 268435457, r47, 1
         MOV r43, r46
         BR 76
-        LOAD_STRING r49, 3312  ; line:155 col:42
+        LOAD_STRING r49, 3394  ; line:155 col:42
         CALL_EXTERN r48, 268435457, r49, 1
         MOV r43, r48
         BR 42
-        LOAD_STRING r51, 3335  ; line:156 col:46
+        LOAD_STRING r51, 3417  ; line:156 col:46
         CALL_EXTERN r50, 268435457, r51, 1
         MOV r43, r50
         BR 8
@@ -502,9 +509,9 @@
         LOAD_GLOBAL r54, 0
         CMP_LT_I r55, r53, r54
         BR_FALSE r55, 74
-        LOAD_STRING r58, 3357  ; line:166 col:9
+        LOAD_STRING r58, 3439  ; line:166 col:9
         CALL_EXTERN r57, 268435457, r58, 1
-        LOAD_STRING r60, 3387  ; line:167 col:9
+        LOAD_STRING r60, 3469  ; line:167 col:9
         MOV r61, r3
         MOV r62, r60
         CALL_EXTERN r59, 268435458, r61, 2

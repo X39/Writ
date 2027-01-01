@@ -41,7 +41,7 @@
 | Generic dispatch             | **Boxing (CLR model)**                             | Value types boxed when passed through generic params; dispatch via contract table                                 |
 | Enum tag                     | **u16 discriminant**                               | Up to 65535 variants; total size = tag + largest payload, all variants padded                                     |
 | Option null-ptr opt          | **Permitted, not mandated**                        | Runtime may optimize Option<ref> to bare nullable pointer                                                         |
-| Module format                | **Binary, 200-byte fixed header**                  | Magic `WRIT`, format version u16, heaps + 21-table directory                                                      |
+| Module format                | **Binary, 208-byte fixed header**                  | Magic `WRIT`, format version u16, heaps + 22-table directory                                                      |
 | Multi-module linking         | **Name-based resolution at load time**             | DAG of modules; TypeRef/MethodRef/FieldRef resolved by name                                                       |
 | Metadata tokens              | **u32: top 8 = table ID, bottom 24 = row**         | Uniform encoding for all cross-table references                                                                   |
 | Module versioning            | **Semver 3.0.0 (MAJOR.MINOR.PATCH)**               | ModuleRef carries min_version; same-major compatibility rule                                                      |

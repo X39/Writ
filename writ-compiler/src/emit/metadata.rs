@@ -1,6 +1,6 @@
 //! Metadata types for the IL module format.
 //!
-//! Defines `MetadataToken`, `TableId`, and row structs for all 21 metadata tables
+//! Defines `MetadataToken`, `TableId`, and row structs for all 22 metadata tables
 //! per spec section 2.16.
 
 /// Table identifiers matching the table directory order in spec 2.16.5.
@@ -176,7 +176,7 @@ pub fn field_flags(
 }
 
 // =============================================================================
-// Row structs for all 21 metadata tables
+// Row structs for all 22 metadata tables
 // =============================================================================
 
 /// Table 0: ModuleDef — Module identity (always 1 row).
@@ -356,4 +356,13 @@ pub struct AttributeDefRow {
     pub owner_kind: u8, // 0=type, 1=method, 2=field
     pub name: u32,      // string heap offset
     pub value: u32,     // blob heap offset
+}
+
+/// Table 21: EnumVariant — The variants of the enums defined here.
+#[derive(Debug, Clone)]
+pub struct EnumVariantRow {
+    pub owner: MetadataToken,
+    pub name: u32, // string heap offset
+    pub field_count: u16,
+    pub flags: u16,
 }

@@ -33,6 +33,8 @@ pub struct DefMap {
     /// Functions originating from `dlg` declarations, including injected
     /// dependency methods carrying the dialogue metadata flag.
     pub dialogue_defs: FxHashSet<DefId>,
+    /// The names of the variants of the enums of libraries.
+    pub library_variants: FxHashMap<DefId, Vec<String>>,
     /// What the `using` declarations of all files bring into scope.
     pub imports: Vec<Import>,
 }
@@ -109,6 +111,7 @@ impl DefMap {
             impl_blocks: Vec::new(),
             fn_overloads: FxHashMap::default(),
             dialogue_defs: FxHashSet::default(),
+            library_variants: FxHashMap::default(),
             imports: Vec::new(),
         }
     }

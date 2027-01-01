@@ -48,7 +48,10 @@ pub struct FnSig {
 #[derive(Debug, Clone)]
 pub struct EnumVariantSig {
     pub name: String,
+    /// A field without a name has an empty one.
     pub fields: Vec<(String, Ty)>,
+    /// Whether the fields are written in braces.
+    pub braces: bool,
 }
 
 /// An impl block entry.

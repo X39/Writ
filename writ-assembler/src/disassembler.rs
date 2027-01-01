@@ -8,7 +8,7 @@ use std::fmt::Write;
 use std::io::Cursor;
 
 use writ_module::heap::{read_blob, read_string};
-use writ_module::tables::{ComponentInit, TypeDefKind};
+use writ_module::tables::{ComponentInit, TypeDefKind, VARIANT_FLAG_BRACES};
 use writ_module::{Instruction, Module};
 
 /// Disassemble a binary `Module` into clean `.writil` text.
@@ -117,7 +117,23 @@ fn disassemble_inner(module: &Module, verbose: bool) -> String {
             .get(ti + 1)
             .map(|next| next.field_list.saturating_sub(1) as usize)
             .unwrap_or(module.field_defs.len());
-        for fd in &module.field_defs[field_start..field_end] {
+        let variants = module.type_variants(ti);
+        for field_idx in field_start..=field_end {
+            // Empty variants stand where the fields of the next one begin.
+            let mut passed = variants
+                .iter()
+                .filter(|(_, fields)| fields.start == field_idx);
+            for (variant, _) in &mut passed {
+                let braces = match variant.flags & VARIANT_FLAG_BRACES {
+                    0 => "",
+                    _ => " braces",
+                };
+                writeln!(out, "        .variant {:?}{braces}", s(variant.name)).unwrap();
+            }
+            if field_idx == field_end {
+                break;
+            }
+            let fd = &module.field_defs[field_idx];
             let type_text = decode_type_sig(&module.blob_heap, fd.type_sig, module);
             let mut field_flags_str = field_flags_to_str(fd.flags);
             if !fd.init.is_null() {

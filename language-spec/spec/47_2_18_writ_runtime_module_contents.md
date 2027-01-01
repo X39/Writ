@@ -10,6 +10,8 @@ exact layouts specified. Additional types or methods beyond this list are permit
 
 ## 2.18.1 Core Enums
 
+Both enums have their EnumVariant rows and payload fields like every enum (§2.16.5).
+
 ### Option\<T\>
 
 ```

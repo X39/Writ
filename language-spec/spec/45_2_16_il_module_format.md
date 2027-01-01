@@ -14,7 +14,7 @@ Bytes 4–5:   u16 format_version    (starts at 1, bumps on incompatible layout 
 Bytes 6–7:   u16 flags             (bit 0 = debug info present, rest reserved)
 ```
 
-**Format version history:** Version 1 — initial format (MethodDef row: 20 bytes). Version 2 — added `param_count(u16)` to MethodDef (row: 24 bytes, padded from 22). Version 3 — TypeDef.kind=4 (class) added; kind=0 (struct) now means value type. Version 4 — TYPEOF opcode added (reflection; section 3.10, section 4.2 0x0A30). Version 5 — array opcode overhaul (`ARRAY_RESIZE`, `ARRAY_COPY`, sized and filled array construction). Version 6 — appended `owner(token)` to MethodDef (row: 28 bytes), making method ownership explicit. Version 7 — made generic-instance (`0x11`) and function (`0x30`) TypeRef payloads recursive and self-contained, replacing TypeSpec-row and blob-offset indirection. Version 8 — appended `flags(u16)` plus two bytes of padding to MethodRef (row: 16 bytes), recording the receiver ABI in cross-module method identity. Version 9 — removed `SPAWN_DETACHED`; made `GET_FIELD`/`SET_FIELD` operands strict FieldDef-or-FieldRef metadata tokens; expanded `NEW` and `SPAWN_ENTITY` to carry an exact, consecutive field-initializer block; and made FieldDef `READONLY` apply to every post-construction write. Raw field ordinals and the older two-operand construction encodings are no longer valid. Version 10 — added `CMP_EQ_R` (section 3.5, section 4.2 0x0506); added `GET_COMPONENT_OPT` (section 3.8, section 4.2 0x080A), and `GET_COMPONENT` now returns the component itself instead of an `Option`; `FIND_ALL` now returns an array; appended `init(token)` to FieldDef and `init(blob)` to ComponentSlot. Readers reject modules from older format versions with `UnsupportedVersion`.
+**Format version history:** Version 1 — initial format (MethodDef row: 20 bytes). Version 2 — added `param_count(u16)` to MethodDef (row: 24 bytes, padded from 22). Version 3 — TypeDef.kind=4 (class) added; kind=0 (struct) now means value type. Version 4 — TYPEOF opcode added (reflection; section 3.10, section 4.2 0x0A30). Version 5 — array opcode overhaul (`ARRAY_RESIZE`, `ARRAY_COPY`, sized and filled array construction). Version 6 — appended `owner(token)` to MethodDef (row: 28 bytes), making method ownership explicit. Version 7 — made generic-instance (`0x11`) and function (`0x30`) TypeRef payloads recursive and self-contained, replacing TypeSpec-row and blob-offset indirection. Version 8 — appended `flags(u16)` plus two bytes of padding to MethodRef (row: 16 bytes), recording the receiver ABI in cross-module method identity. Version 9 — removed `SPAWN_DETACHED`; made `GET_FIELD`/`SET_FIELD` operands strict FieldDef-or-FieldRef metadata tokens; expanded `NEW` and `SPAWN_ENTITY` to carry an exact, consecutive field-initializer block; and made FieldDef `READONLY` apply to every post-construction write. Raw field ordinals and the older two-operand construction encodings are no longer valid. Version 10 — added `CMP_EQ_R` (section 3.5, section 4.2 0x0506); added `GET_COMPONENT_OPT` (section 3.8, section 4.2 0x080A), and `GET_COMPONENT` now returns the component itself instead of an `Option`; `FIND_ALL` now returns an array; appended `init(token)` to FieldDef and `init(blob)` to ComponentSlot. Version 11 — added the EnumVariant table (22 tables, header: 208 bytes), which names the variants of an enum and says which payload fields belong to each and how they are written. Readers reject modules from older format versions with `UnsupportedVersion`.
 
 **Module header** (fixed layout, immediately after the magic):
 
@@ -27,12 +27,12 @@ string_heap_size:   u32
 blob_heap_offset:   u32
 blob_heap_size:     u32
 
-table_directory:    [offset: u32, row_count: u32] × 21
+table_directory:    [offset: u32, row_count: u32] × 22
 ```
 
-The table directory has a fixed-order entry for each of the 21 metadata tables (§2.16.5). Empty tables have
-`row_count = 0`. Total header size: 8 (magic/version/flags) + 8 (name/version) + 16 (heaps) + 168 (table directory)
-= **200 bytes**.
+The table directory has a fixed-order entry for each of the 22 metadata tables (§2.16.5). Empty tables have
+`row_count = 0`. Total header size: 8 (magic/version/flags) + 8 (name/version) + 16 (heaps) + 176 (table directory)
+= **208 bytes**.
 
 **String Heap:** Length-prefixed UTF-8. Each entry is `u32(byte_length)` followed by the string bytes. No null
 terminator. Offset 0 is reserved as the empty/null string.
@@ -79,7 +79,7 @@ Before reading or writing object storage, the runtime validates the token table,
 resolution state, and the receiver's canonical runtime type identity against the field's declaring TypeDef. Any
 failure is a runtime error and therefore crashes the current task. There is no compatibility interpretation of an
 unqualified integer as a field ordinal and no fallback to field zero. Since this operand contract is incompatible
-with older binaries, version 10 readers reject all older module versions instead of attempting to reinterpret them.
+with older binaries, version 11 readers reject all older module versions instead of attempting to reinterpret them.
 
 Entity allocation resolves its module-relative type operand before creating the instance. The resolved
 `(module, TypeDef)` identity, together with the type arguments if the TypeDef has type parameters, is the type of the
@@ -135,7 +135,7 @@ Instructions and metadata entries reference types, methods, and fields via **met
 both the target table and the row index:
 
 ```
-Bits 31–24:  table ID (0–20, matching the table directory order in §2.16.5)
+Bits 31–24:  table ID (0–21, matching the table directory order in §2.16.5)
 Bits 23–0:   row index (1-based; 0 = null token)
 ```
 
@@ -187,8 +187,29 @@ with no fields has an empty range without using `field_list = 0`; zero is not a 
 | 18 | **LocaleDef**         | dlg_method(token:MethodDef), locale(str), loc_method(token:MethodDef)                    | Dialogue locale dispatch                              |
 | 19 | **ExportDef**         | name(str), item_kind(u8), item(token)                                                    | Convenience index of pub-visible items                |
 | 20 | **AttributeDef**      | owner(token), owner_kind(u8), name(str), value(blob)                                     | Metadata attributes ([Singleton], etc.)               |
+| 21 | **EnumVariant**       | owner(token:TypeDef), name(str), field_count(u16), flags(u16)                            | Variants of the enums defined here                    |
 
 **TypeDef.kind:** `0 = struct (value type)`, `1 = enum`, `2 = entity`, `3 = component`, `4 = class (reference type)`.
+
+**EnumVariant:** Every variant of an enum has one row, also a variant without a payload. The rows of one enum are
+consecutive and in the order of the declaration, so the first has the tag 0. `field_count` says how many of the enum's
+FieldDef rows belong to the variant: the first variant owns the first `field_count` of them, the next variant those
+that follow. The counts of an enum add up to the number of its fields; a reader must reject a module in which they do
+not, in which the rows of an enum are not consecutive, or in which the owner is not an enum of the module.
+
+**EnumVariant.flags** is a `u16` bitset: bit 0 = the fields are declared in braces (§1.10). It is clear for fields in
+parentheses and for a variant without fields. Remaining bits are reserved and readers must reject a row that sets them.
+Code of other modules makes and matches the variant in the declared form.
+
+**Payload fields without a name:** The FieldDef row of a field that is declared without a name, like in `Circle(float)`,
+has the empty string (offset 0) as its name. Only payload fields in parentheses may lack a name; such a field is
+identified by its position alone. The names of payload fields differ only within their variant, so no FieldRef row names
+a payload field: instructions find it by tag and position.
+
+**Tags and versions:** A module that uses an enum of another module contains only the tags of its variants. Adding,
+removing, or moving a variant before the last changes the tags of those behind it, and is therefore an incompatible
+change of the module that defines the enum. Adding a variant at the end keeps the tags, but a `match` that was complete
+before handles the new variant like a value for which no arm is written.
 
 **MethodDef.flags** includes: bit 0 = public visibility, bit 1 = static, bit 2 = mutable `self`, bits 3–5 = hook kind
 (0=none, 1=create, 2=destroy, 3=finalize, 4=serialize, 5=deserialize, 6=interact), bit 7 = **intrinsic** for

@@ -2,7 +2,7 @@ use crate::ast::{
     AsmAttributeDef, AsmComponentSlot, AsmContract, AsmContractMethod, AsmExport, AsmExtern,
     AsmExternFn, AsmField, AsmGlobal, AsmImpl, AsmInstruction, AsmLocaleDef, AsmMethod,
     AsmMethodRef, AsmMethodSig, AsmModule, AsmOperand, AsmParam, AsmRegDecl, AsmStatement, AsmType,
-    AsmTypeKind, AsmTypeRef,
+    AsmTypeKind, AsmTypeRef, AsmVariant,
 };
 use crate::error::AssembleError;
 use crate::lexer::{Token, TokenKind};
@@ -345,11 +345,13 @@ impl<'a> Parser<'a> {
                 kind,
                 flags,
                 fields: Vec::new(),
+                variants: Vec::new(),
                 methods: Vec::new(),
             });
         }
 
         let mut fields = Vec::new();
+        let mut variants: Vec<AsmVariant> = Vec::new();
         let mut methods = Vec::new();
         loop {
             self.skip_newlines();
@@ -357,13 +359,38 @@ impl<'a> Parser<'a> {
                 break;
             }
             let is_field = matches!(self.peek_kind(), TokenKind::Directive(d) if d == "field");
+            let is_variant = matches!(self.peek_kind(), TokenKind::Directive(d) if d == "variant");
             let is_method = matches!(self.peek_kind(), TokenKind::Directive(d) if d == "method");
             let is_directive = matches!(self.peek_kind(), TokenKind::Directive(_));
 
-            if is_field {
+            if (is_variant && kind != AsmTypeKind::Enum)
+                || (is_field && kind == AsmTypeKind::Enum && variants.is_empty())
+            {
+                let tok = self.peek();
+                self.errors.push(AssembleError::new(
+                    "only an enum has variants, and each of its fields follows one",
+                    tok.line,
+                    tok.col,
+                ));
+                self.pos += 1;
+                self.synchronize();
+            } else if is_field {
                 if let Some(f) = self.parse_field() {
                     fields.push(f);
+                    if let Some(variant) = variants.last_mut() {
+                        variant.field_count += 1;
+                    }
                 }
+            } else if is_variant {
+                self.pos += 1;
+                let name = self.expect_string()?;
+                let braces = matches!(self.peek_kind(), TokenKind::Ident(word) if word == "braces");
+                self.pos += usize::from(braces);
+                variants.push(AsmVariant {
+                    name,
+                    braces,
+                    field_count: 0,
+                });
             } else if is_method {
                 if let Some(method) = self.parse_method() {
                     methods.push(method);
@@ -376,15 +403,19 @@ impl<'a> Parser<'a> {
                     String::new()
                 };
                 self.errors.push(AssembleError::new(
-                    format!("expected '.field' or '.method' inside .type, got '.{}'", d),
+                    format!(
+                        "expected '.field', '.variant' or '.method' inside .type, got '.{}'",
+                        d
+                    ),
                     tok.line,
                     tok.col,
                 ));
+                self.pos += 1;
                 self.synchronize();
             } else {
                 let tok = self.peek();
                 self.errors.push(AssembleError::new(
-                    "expected '.field', '.method', or '}'",
+                    "expected '.field', '.variant', '.method', or '}'",
                     tok.line,
                     tok.col,
                 ));
@@ -398,6 +429,7 @@ impl<'a> Parser<'a> {
             kind,
             flags,
             fields,
+            variants,
             methods,
         })
     }
@@ -479,6 +511,7 @@ impl<'a> Parser<'a> {
                     tok.line,
                     tok.col,
                 ));
+                self.pos += 1;
                 self.synchronize();
             } else {
                 let tok = self.peek();
