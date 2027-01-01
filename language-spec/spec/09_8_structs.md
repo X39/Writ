@@ -81,8 +81,9 @@ struct declares `operator ==`, that is used instead.
 ## 1.8.4 Passing Semantics
 
 Value-type structs are always passed by copy. When a struct is passed as a function argument, the callee receives an
-independent copy. `mut self` on a method mutates the local copy, not the caller's value. This is identical to how
-`int` and `float` behave.
+independent copy. This is identical to how `int` and `float` behave. The receiver of a method is not an argument in this
+sense: a `mut self` method works on the instance it is called on (Section 1.13.5), so its changes reach the caller's
+value.
 
 ```writ
 fn translate(pos: Vec2, delta: Vec2) -> Vec2 {

@@ -19,6 +19,7 @@ const TYPES: &str = "
     impl Spot {
         pub fn moved(self, by: int) -> Spot { let mut it = self; it.x += by; it }
         pub fn move_by(mut self, by: int) { self.x += by; }
+        pub fn step(mut self) -> Spot { self.move_by(1); self }
         pub fn add(mut self, by: Spot) { self.x += by.x; self.y += by.x; }
         pub fn sum(self) -> int { self.x + self.y }
     }
@@ -252,6 +253,27 @@ fn a_method_with_mut_self_changes_the_place() {
         ),
         ("let mut all = [spot(1)]; all[0].move_by(2); all[0].x", 3),
         ("let mut a = spot(1); let b = a; a.move_by(2); b.sum()", 1),
+        // A path of fields and elements, also through things that a call gives.
+        (
+            "let mut boxes = [new Box { at: spot(1), name: \"\" }];
+             boxes[0].at.move_by(2); boxes[0].at.step(); boxes[0].at.x",
+            4,
+        ),
+        (
+            "let mut pins = [new Pin { at: spot(1) }]; let first = pins[0];
+             pins[0].at.step(); first.at.x",
+            2,
+        ),
+        (
+            "let holder = new Holder<Pin> { item: new Pin { at: spot(1) } };
+             let mut pin = holder.get(); pin.at.step(); holder.get().at.x",
+            2,
+        ),
+        // One method calls the next on the same instance, but what it gives is a copy.
+        (
+            "let mut a = spot(1); let mut b = a.step(); b.step(); a.x * 10 + b.x",
+            23,
+        ),
     ]);
     let source = "
         pub contract Movable { fn go(mut self); fn at(self) -> int; }
