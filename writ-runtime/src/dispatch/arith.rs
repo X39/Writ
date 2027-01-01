@@ -605,7 +605,7 @@ pub(super) fn exec_str_len(ctx: &mut ExecContext<'_>, r_dst: u16, r_str: u16) ->
     let frame = ctx.task.call_stack.last().unwrap();
     let href = helpers::extract_ref(&frame.registers[r_str as usize]);
     let len = match ctx.heap.read_string(href) {
-        Ok(s) => s.len() as i64,
+        Ok(s) => s.chars().count() as i64,
         Err(_) => return ExecutionResult::Crash("StrLen: not a string".into()),
     };
     let frame = ctx.task.call_stack.last_mut().unwrap();

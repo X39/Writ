@@ -13,6 +13,7 @@ pub mod debug;
 pub mod expr;
 pub mod labels;
 pub mod patterns;
+pub mod range;
 pub mod reg_alloc;
 pub mod stmt;
 
@@ -89,6 +90,8 @@ pub struct BodyEmitter<'a> {
     pub returns_option: bool,
     /// Stack of (break_label, continue_label) for nested loops.
     pub loop_stack: Vec<(Label, Label)>,
+    /// What is indexed by the code that is emitted now.
+    pub indexed: Option<range::Indexed>,
     /// Fallback counter for standalone expression-emission tests that do not
     /// provide the module-wide lambda ordinal map.
     pub lambda_counter: usize,
@@ -131,6 +134,7 @@ impl<'a> BodyEmitter<'a> {
             current_method_def_id: None,
             returns_option: false,
             loop_stack: Vec::new(),
+            indexed: None,
             lambda_counter: 0,
             lambda_ordinals: None,
             pending_strings: Vec::new(),
@@ -252,6 +256,16 @@ impl<'a> BodyEmitter<'a> {
     /// Add a fixup for a branch instruction at the given instruction index.
     pub fn add_fixup(&mut self, instr_idx: usize, label: Label) {
         self.labels.add_fixup(instr_idx, label);
+    }
+
+    /// Go to the label if the register holds `when`.
+    pub fn branch(&mut self, r_cond: u16, when: bool, label: Label) {
+        let at = self.instructions.len();
+        self.emit(match when {
+            true => Instruction::BrTrue { r_cond, offset: 0 },
+            false => Instruction::BrFalse { r_cond, offset: 0 },
+        });
+        self.add_fixup(at, label);
     }
 
     /// Push the current break/continue label pair onto the loop stack.
@@ -564,7 +578,7 @@ pub(in crate::emit) fn emit_all_bodies_excluding(
                 let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
                 emitter.lambda_ordinals = Some(&lambda_ordinals);
                 emitter.current_method_def_id = Some(*def_id);
-emitter.file = file_of(*def_id);
+                emitter.file = file_of(*def_id);
                 emitter.returns_option = builder
                     .find_method_handle(*def_id)
                     .is_some_and(|handle| builder.method_returns_option(handle));
@@ -630,7 +644,7 @@ emitter.file = file_of(*def_id);
                     let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
                     emitter.lambda_ordinals = Some(&lambda_ordinals);
                     emitter.current_method_def_id = Some(*def_id);
-emitter.file = file_of(*def_id);
+                    emitter.file = file_of(*def_id);
                     // Pre-allocate parameter registers r0..r(n-1) per IL spec section 2.16.2.
                     //
                     // BUG FIX: All impl methods share the same DefId (the impl block's DefId),
@@ -679,7 +693,7 @@ emitter.file = file_of(*def_id);
                 let mut emitter = BodyEmitter::new(builder, interner, struct_field_types);
                 emitter.lambda_ordinals = Some(&lambda_ordinals);
                 emitter.current_method_def_id = Some(*def_id);
-emitter.file = file_of(*def_id);
+                emitter.file = file_of(*def_id);
                 let declared = interner.kind(interner.resolve_infer(*ty));
                 emitter.returns_option = matches!(declared, TyKind::Option(_));
                 // A constant that can be worked out now needs only one instruction.

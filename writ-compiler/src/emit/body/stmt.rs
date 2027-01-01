@@ -34,7 +34,7 @@ pub(super) fn emit_own(emitter: &mut BodyEmitter<'_>, value: &TypedExpr, changes
 }
 
 /// Emit the statements of a block. The names it declares end with it.
-fn emit_block(emitter: &mut BodyEmitter<'_>, body: &[TypedStmt]) {
+pub(super) fn emit_block(emitter: &mut BodyEmitter<'_>, body: &[TypedStmt]) {
     let names = emitter.locals.clone();
     for stmt in body {
         emit_stmt(emitter, stmt);
@@ -255,30 +255,6 @@ fn emit_for_loop(
     iterable: &crate::check::ir::TypedExpr,
     body: &[crate::check::ir::TypedStmt],
 ) {
-    use crate::check::ir::TypedExpr;
-
-    // Check for Range iterable FIRST (before type-based dispatch).
-    // Range expressions have ty=int (no TyKind::Range exists), so we must
-    // match on the expression variant, not the type.
-    if let TypedExpr::Range {
-        start,
-        end,
-        inclusive,
-        ..
-    } = iterable
-    {
-        emit_for_range(
-            emitter,
-            binding,
-            binding_ty,
-            start.as_deref(),
-            end.as_deref(),
-            *inclusive,
-            body,
-        );
-        return;
-    }
-
     let iter_ty = iterable.ty();
     // Pre-interned primitives: Int=Ty(0), Float=Ty(1), Bool=Ty(2), String=Ty(3), Void=Ty(4)
     // (see TyInterner::new() fixed ordering, same convention as alloc_void_reg)
@@ -479,6 +455,12 @@ fn emit_for_loop(
             emitter.mark_label_here(loop_end);
             emitter.pop_loop();
         }
+        // Only ranges, among the structs.
+        _ if matches!(iterable, TypedExpr::Range { .. })
+            || matches!(emitter.interner.kind(iter_ty), TyKind::Struct(_)) =>
+        {
+            super::range::emit_for_range(emitter, binding, binding_ty, iterable, body);
+        }
         _ => {
             // Unknown iterable type — emit Nop (should not reach here after check_stmt
             // emits a NotIterable error and returns the Error poison type).
@@ -486,125 +468,4 @@ fn emit_for_loop(
             emitter.emit(Instruction::Nop);
         }
     }
-}
-
-// ─── Range loop emission ─────────────────────────────────────────────────────
-
-/// Emit a for loop over a range expression.
-///
-/// Pattern for exclusive range (start..end):
-/// ```text
-/// r_iter  = emit start (or LOAD_INT 0 if None)
-/// r_end   = emit end
-/// loop_start:
-///   r_cond = CMP_LT_I r_iter, r_end     // exclusive: i < end
-///   BR_FALSE r_cond, loop_end
-///   ... body (binding = r_iter) ...
-///   r_one  = LOAD_INT 1
-///   r_iter = ADD_I r_iter, r_one
-///   BR loop_start
-/// loop_end:
-/// ```
-///
-/// For inclusive range (start..=end), use end+1 with CMP_LT_I (no CMP_LE_I in the VM).
-fn emit_for_range(
-    emitter: &mut super::BodyEmitter<'_>,
-    binding: &str,
-    _binding_ty: crate::check::ty::Ty,
-    start: Option<&crate::check::ir::TypedExpr>,
-    end: Option<&crate::check::ir::TypedExpr>,
-    inclusive: bool,
-    body: &[crate::check::ir::TypedStmt],
-) {
-    let int_ty = crate::check::ty::Ty(0);
-    let bool_ty = crate::check::ty::Ty(2);
-
-    // Emit start value (default to 0 if not specified)
-    let r_iter = if let Some(s) = start {
-        emit_own(emitter, s, true)
-    } else {
-        let r = emitter.alloc_reg(int_ty);
-        emitter.emit(Instruction::LoadInt { r_dst: r, value: 0 });
-        r
-    };
-
-    // Emit end value (if no end, this is an open range -- emit Nop and return)
-    let r_end = if let Some(e) = end {
-        emit_own(emitter, e, false)
-    } else {
-        // Open-ended range in for loop -- not meaningful, emit Nop
-        emitter.emit(Instruction::Nop);
-        return;
-    };
-
-    // For inclusive ranges, add 1 to end and use CmpLtI (no CmpLeI in the VM).
-    // Exclusive: i < end. Inclusive: i < end+1 (equivalent to i <= end).
-    let r_limit = if inclusive {
-        let r_one = emitter.alloc_reg(int_ty);
-        emitter.emit(Instruction::LoadInt {
-            r_dst: r_one,
-            value: 1,
-        });
-        let r_lim = emitter.alloc_reg(int_ty);
-        emitter.emit(Instruction::AddI {
-            r_dst: r_lim,
-            r_a: r_end,
-            r_b: r_one,
-        });
-        r_lim
-    } else {
-        r_end
-    };
-
-    // Labels
-    let loop_start = emitter.new_label();
-    let loop_next = emitter.new_label();
-    let loop_end = emitter.new_label();
-    emitter.push_loop(loop_end, loop_next);
-
-    emitter.mark_label_here(loop_start);
-
-    // Condition: r_iter < r_limit
-    let r_cond = emitter.alloc_reg(bool_ty);
-    emitter.emit(Instruction::CmpLtI {
-        r_dst: r_cond,
-        r_a: r_iter,
-        r_b: r_limit,
-    });
-
-    // BrFalse to loop_end
-    let brf_idx = emitter.instructions.len();
-    emitter.emit(Instruction::BrFalse { r_cond, offset: 0 });
-    emitter.add_fixup(brf_idx, loop_end);
-
-    // Bind the iterator register as the loop variable
-    // The number changes only between two rounds, not for the names of the body.
-    emitter.changing.remove(&r_iter);
-    let names = emitter.locals.clone();
-    emitter.locals.insert(binding.to_string(), r_iter);
-    emit_block(emitter, body);
-    emitter.locals = names;
-
-    // `continue` goes on here, with the next number.
-    emitter.mark_label_here(loop_next);
-
-    // Increment: r_iter = r_iter + 1
-    let r_one = emitter.alloc_reg(int_ty);
-    emitter.emit(Instruction::LoadInt {
-        r_dst: r_one,
-        value: 1,
-    });
-    emitter.emit(Instruction::AddI {
-        r_dst: r_iter,
-        r_a: r_iter,
-        r_b: r_one,
-    });
-
-    // Branch back to loop_start
-    let br_idx = emitter.instructions.len();
-    emitter.emit(Instruction::Br { offset: 0 });
-    emitter.add_fixup(br_idx, loop_start);
-
-    emitter.mark_label_here(loop_end);
-    emitter.pop_loop();
 }

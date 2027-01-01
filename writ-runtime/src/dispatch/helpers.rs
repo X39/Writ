@@ -43,6 +43,40 @@ pub(super) fn extract_entity(val: &Value) -> EntityId {
     }
 }
 
+/// The places `start..end` of something with `len` places.
+pub(super) fn places(start: i64, end: i64, len: usize) -> Result<std::ops::Range<usize>, String> {
+    match (usize::try_from(start), usize::try_from(end)) {
+        (Ok(from), Ok(to)) if from <= to && to <= len => Ok(from..to),
+        _ => Err(format!("range {start}..{end} out of bounds (len {len})")),
+    }
+}
+
+/// The places that a `Range<int>` value names.
+pub(super) fn places_of(
+    range: &Value,
+    len: usize,
+    heap: &dyn GcHeap,
+) -> Result<std::ops::Range<usize>, String> {
+    let fields = match range {
+        Value::Struct { href, .. } => match heap.get_object(*href) {
+            Ok(HeapObject::Struct { fields, .. }) => fields.as_slice(),
+            _ => &[],
+        },
+        _ => &[],
+    };
+    let &[
+        Value::Int(start),
+        Value::Int(end),
+        Value::Bool(start_inclusive),
+        Value::Bool(end_inclusive),
+    ] = fields
+    else {
+        return Err("the index is not a Range<int>".into());
+    };
+    let start = start.saturating_add(i64::from(!start_inclusive));
+    places(start, end.saturating_add(i64::from(end_inclusive)), len)
+}
+
 /// Return the exact number of fields owned by a resolved, zero-based TypeDef.
 ///
 /// Loaded modules normally satisfy these invariants already. Keeping the

@@ -189,9 +189,13 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
                     }
                 }
                 _ => {
-                    // Check if the iterable is a Range expression -- ranges iterate as int
-                    if matches!(&typed_iterable, crate::check::ir::TypedExpr::Range { .. }) {
-                        ctx.interner.int()
+                    let of = super::check_expr::range::range_of(ctx, typed_iterable.ty());
+                    let number = of
+                        .filter(|of| matches!(ctx.interner.kind(*of), TyKind::Int | TyKind::Float));
+                    if let Some(number) = number {
+                        number
+                    } else if ctx.is_error(typed_iterable.ty()) {
+                        typed_iterable.ty()
                     } else {
                         ctx.emit_error(crate::check::error::TypeError::NotIterable {
                             ty_name: ctx.display_ty(typed_iterable.ty()),

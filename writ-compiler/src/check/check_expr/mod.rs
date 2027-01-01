@@ -15,7 +15,7 @@
 use chumsky::span::SimpleSpan;
 use rustc_hash::FxHashMap;
 
-use crate::ast::expr::{AstExpr, PostfixOp, PrefixOp};
+use crate::ast::expr::{AstExpr, PostfixOp};
 use crate::ast::stmt::AstStmt;
 use crate::resolve::def_map::{DefId, DefKind, DefMap, Found, Place};
 use crate::resolve::error::ResolutionError;
@@ -38,6 +38,7 @@ mod lambda;
 mod match_;
 mod operators;
 mod path;
+pub(in crate::check) mod range;
 
 pub(super) use construction::check_field_defaults;
 
@@ -588,51 +589,9 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
             kind,
             end,
             span,
-        } => {
-            let typed_start = start.as_ref().map(|s| check_expr(ctx, s));
-            let typed_end = end.as_ref().map(|e| check_expr(ctx, e));
-
-            // If both present, unify their types
-            if let (Some(s), Some(e)) = (&typed_start, &typed_end) {
-                let s_ty = s.ty();
-                let e_ty = e.ty();
-                if !ctx.is_error(s_ty) && !ctx.is_error(e_ty) {
-                    let _ = ctx.unify.unify(s_ty, e_ty, &mut ctx.interner);
-                }
-            }
-
-            // Range type is int for now (simplification; proper Range<T> is a runtime type)
-            let range_ty = ctx.interner.int();
-
-            TypedExpr::Range {
-                ty: range_ty,
-                span: *span,
-                start: typed_start.map(Box::new),
-                end: typed_end.map(Box::new),
-                inclusive: matches!(kind, crate::ast::expr::RangeKind::Inclusive),
-            }
-        }
-        AstExpr::FromEnd { expr: inner, span } => {
-            let typed_inner = check_expr(ctx, inner);
-            let inner_ty = typed_inner.ty();
-            let int_ty = ctx.interner.int();
-            if !ctx.is_error(inner_ty) && inner_ty != int_ty {
-                ctx.emit_error(TypeError::TypeMismatch {
-                    expected: "int".to_string(),
-                    found: ctx.display_ty(inner_ty),
-                    expected_span: *span,
-                    found_span: typed_inner.span(),
-                    file: ctx.current_file,
-                    help: Some("from-end index requires int".to_string()),
-                });
-            }
-            // FromEnd produces an int (the index value)
-            TypedExpr::UnaryPrefix {
-                ty: int_ty,
-                span: *span,
-                op: PrefixOp::FromEnd,
-                expr: Box::new(typed_inner),
-            }
+        } => range::check_range(ctx, start.as_deref(), kind, end.as_deref(), *span),
+        AstExpr::FromEnd { span, .. } => {
+            range::only_in_brackets(ctx, "`^` for a place counted from the end", *span)
         }
 
         AstExpr::TypeOf {

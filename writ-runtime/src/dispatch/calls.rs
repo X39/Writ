@@ -775,14 +775,12 @@ fn intrinsic_param_count(id: IntrinsicId) -> usize {
         | IntrinsicId::StringEq
         | IntrinsicId::StringOrd
         | IntrinsicId::StringIndexChar
+        | IntrinsicId::StringIndexRange
+        | IntrinsicId::ArraySlice
         | IntrinsicId::ArrayIndex
         | IntrinsicId::TypeImplements
         | IntrinsicId::FieldInfoGet => 2,
-        IntrinsicId::StringIndexRange
-        | IntrinsicId::ArrayIndexSet
-        | IntrinsicId::ArraySlice
-        | IntrinsicId::FieldInfoSet
-        | IntrinsicId::MethodInfoInvoke => 3,
+        IntrinsicId::ArrayIndexSet | IntrinsicId::FieldInfoSet | IntrinsicId::MethodInfoInvoke => 3,
         _ => 1,
     }
 }

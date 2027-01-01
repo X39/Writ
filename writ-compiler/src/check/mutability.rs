@@ -178,6 +178,12 @@ fn place_mutability(ctx: &CheckCtx<'_>, expr: &TypedExpr) -> PlaceMutability {
             }
             place_mutability(ctx, receiver)
         }
+        // A part of an array is a copy.
+        TypedExpr::Index { index, .. }
+            if matches!(ctx.interner.kind(index.ty()), TyKind::Struct(_)) =>
+        {
+            PlaceMutability::NonPlace
+        }
         TypedExpr::ComponentAccess { receiver, .. } | TypedExpr::Index { receiver, .. } => {
             place_mutability(ctx, receiver)
         }

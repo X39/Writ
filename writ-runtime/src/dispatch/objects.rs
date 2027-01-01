@@ -869,33 +869,30 @@ pub(super) fn exec_array_slice(
 ) -> ExecutionResult {
     let frame = ctx.task.call_stack.last().unwrap();
     let arr_ref = helpers::extract_ref(&frame.registers[r_arr as usize]);
-    let start = helpers::extract_int(&frame.registers[r_start as usize]) as usize;
-    let end = helpers::extract_int(&frame.registers[r_end as usize]) as usize;
+    let start = helpers::extract_int(&frame.registers[r_start as usize]);
+    let end = helpers::extract_int(&frame.registers[r_end as usize]);
     match ctx.heap.get_object(arr_ref) {
         Ok(HeapObject::Array {
             default_kind,
             elements,
         }) => {
             let default_kind = *default_kind;
-            if start <= end && end <= elements.len() {
-                let mut slice = elements[start..end].to_vec();
-                helpers::copy_values(&mut slice, ctx.heap, ctx.modules);
-                let new_href = ctx.heap.alloc_array(default_kind);
-                if let Ok(HeapObject::Array {
-                    elements: elems, ..
-                }) = ctx.heap.get_object_mut(new_href)
-                {
-                    *elems = slice;
-                }
-                let frame = ctx.task.call_stack.last_mut().unwrap();
-                frame.registers[r_dst as usize] = Value::Ref(new_href);
-                ExecutionResult::Continue
-            } else {
-                ExecutionResult::Crash(format!(
-                    "ArraySlice: range {}..{} out of bounds",
-                    start, end
-                ))
+            let places = match helpers::places(start, end, elements.len()) {
+                Ok(places) => places,
+                Err(error) => return ExecutionResult::Crash(format!("ArraySlice: {error}")),
+            };
+            let mut slice = elements[places].to_vec();
+            helpers::copy_values(&mut slice, ctx.heap, ctx.modules);
+            let new_href = ctx.heap.alloc_array(default_kind);
+            if let Ok(HeapObject::Array {
+                elements: elems, ..
+            }) = ctx.heap.get_object_mut(new_href)
+            {
+                *elems = slice;
             }
+            let frame = ctx.task.call_stack.last_mut().unwrap();
+            frame.registers[r_dst as usize] = Value::Ref(new_href);
+            ExecutionResult::Continue
         }
         _ => ExecutionResult::Crash("ArraySlice: not an array".into()),
     }

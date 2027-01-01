@@ -51,6 +51,17 @@ fn emit_less_or_equal(emitter: &mut BodyEmitter<'_>, r_a: u16, r_b: u16, operand
     r_dst
 }
 
+/// Emit a comparison of two numbers of the same type.
+pub(in crate::emit::body) fn emit_number_operator(
+    emitter: &mut BodyEmitter<'_>,
+    op: &BinaryOp,
+    r_a: u16,
+    r_b: u16,
+    number: Ty,
+) -> u16 {
+    emit_binary(emitter, Ty(2), op, r_a, r_b, number)
+}
+
 /// Emit an operator that is a method of a contract. The type of the operands is only
 /// needed for `<=` and `>=`, which also ask whether the two are equal.
 pub(super) fn emit_own_operator(

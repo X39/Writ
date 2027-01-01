@@ -6,8 +6,7 @@ use super::super::error::TypeError;
 use super::super::ir::TypedExpr;
 use super::super::mutability;
 use super::super::ty::{Ty, TyKind};
-use super::CheckCtx;
-use super::check_expr;
+use super::{CheckCtx, check_expr, operators, range};
 use crate::ast::expr::AstExpr;
 use crate::resolve::def_map::{DefId, DefKind};
 
@@ -652,28 +651,37 @@ pub(super) fn check_typed_bracket_access(
     let kind = ctx.interner.kind(obj_ty).clone();
     match kind {
         TyKind::Array(elem_ty) => {
-            // Array indexing: index must be int
-            let typed_index = check_expr(ctx, index);
-            let index_ty = typed_index.ty();
+            let typed_index = range::check_index(ctx, index);
+            let index_ty = ctx.unify.resolve_ty(typed_index.ty(), &ctx.interner);
             let int_ty = ctx.interner.int();
-
-            if !ctx.is_error(index_ty) && index_ty != int_ty {
-                ctx.emit_error(TypeError::TypeMismatch {
-                    expected: "int".to_string(),
-                    found: ctx.display_ty(index_ty),
-                    expected_span: span,
-                    found_span: typed_index.span(),
-                    file: ctx.current_file,
-                    help: Some("array index must be int".to_string()),
-                });
-            }
-
+            let ty = if range::range_of(ctx, index_ty) == Some(int_ty) {
+                obj_ty
+            } else {
+                let help = Some("array index must be int or Range<int>".to_string());
+                ctx.check_assignable(int_ty, index_ty, span, typed_index.span(), help);
+                elem_ty
+            };
             TypedExpr::Index {
-                ty: elem_ty,
+                ty,
                 span,
                 receiver: Box::new(typed_obj),
                 index: Box::new(typed_index),
             }
+        }
+        TyKind::String => {
+            let typed_index = range::check_index(ctx, index);
+            let (ty, string_ty) = (ctx.interner.error(), ctx.interner.string_ty());
+            if ctx.is_error(typed_index.ty()) {
+                return TypedExpr::Error { ty, span };
+            }
+            let found = operators::find(ctx, string_ty, "Index", &[&typed_index], span);
+            let Some(operator) = found else {
+                let (int_ty, index_ty) = (ctx.interner.int(), typed_index.ty());
+                let help = Some("string index must be int or Range<int>".to_string());
+                ctx.check_assignable(int_ty, index_ty, span, typed_index.span(), help);
+                return TypedExpr::Error { ty, span };
+            };
+            operators::call(ctx, operator, typed_obj, vec![typed_index], span)
         }
         TyKind::Entity(_) | TyKind::AnyEntity => {
             check_component_access(ctx, typed_obj, index, span)
@@ -681,10 +689,9 @@ pub(super) fn check_typed_bracket_access(
         _ => {
             let typed_index = check_expr(ctx, index);
             if is_indexed_by_operator(ctx, obj_ty)
-                && let Some(operator) =
-                    super::operators::find(ctx, obj_ty, "Index", &[&typed_index], span)
+                && let Some(operator) = operators::find(ctx, obj_ty, "Index", &[&typed_index], span)
             {
-                return super::operators::call(ctx, operator, typed_obj, vec![typed_index], span);
+                return operators::call(ctx, operator, typed_obj, vec![typed_index], span);
             }
             no_index(ctx, typed_obj, vec![typed_index], "[]", span)
         }

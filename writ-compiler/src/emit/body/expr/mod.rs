@@ -13,6 +13,7 @@ mod literal;
 mod string;
 
 use binary::emit_binary;
+pub(super) use binary::emit_number_operator;
 use builtins::try_emit_builtin_method;
 use construction::{emit_array_lit, emit_new, emit_range};
 use control::{emit_defer, emit_if, emit_spawn};
@@ -28,6 +29,7 @@ use crate::emit::metadata::TableId;
 
 use super::BodyEmitter;
 use super::call::{emit_call_indirect, pack_args_consecutive};
+use super::range::Indexed;
 pub(super) use eq::emit_written_equality;
 
 /// Emit code for a TypedExpr. Returns the destination register.
@@ -145,6 +147,11 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
 
         // ── Unary prefix ──────────────────────────────────────────────────────
         TypedExpr::UnaryPrefix {
+            op: PrefixOp::FromEnd,
+            expr: count,
+            ..
+        } => super::range::emit_from_end(emitter, count),
+        TypedExpr::UnaryPrefix {
             op,
             expr: inner,
             ty,
@@ -161,10 +168,7 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
                 PrefixOp::Not => {
                     emitter.emit(Instruction::Not { r_dst, r_src });
                 }
-                PrefixOp::FromEnd => {
-                    // ^ prefix — stub, handled in Plan 02 (array operations)
-                    emitter.emit(Instruction::Nop);
-                }
+                PrefixOp::FromEnd => unreachable!("counted from the end above"),
             }
             r_dst
         }
@@ -310,7 +314,7 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
                 } => {
                     // Array index write: ARRAY_STORE { r_arr, r_idx, r_val }
                     let r_arr = emit_expr(emitter, receiver);
-                    let r_idx = emit_expr(emitter, index);
+                    let r_idx = super::range::emit_index(emitter, Indexed::Array(r_arr), index);
                     emitter.emit(Instruction::ArrayStore {
                         r_arr,
                         r_idx,
@@ -424,9 +428,16 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
 
                         // Emit self (receiver) first, then remaining args
                         let r_self = emit_expr(emitter, receiver);
-                        let arg_regs: Vec<u16> = std::iter::once(r_self)
-                            .chain(args.iter().map(|arg| emit_expr(emitter, arg)))
-                            .collect();
+                        let mut arg_regs = vec![r_self];
+                        for arg in args {
+                            // Only the `[]` of a string can count from its end.
+                            arg_regs.push(match field.as_str() {
+                                "op_index" => {
+                                    super::range::emit_index(emitter, Indexed::String(r_self), arg)
+                                }
+                                _ => emit_expr(emitter, arg),
+                            });
+                        }
                         let r_base = pack_args_consecutive(emitter, &arg_regs);
 
                         // Resolve contract token and slot by name (callee_def_id is None on this path)
@@ -684,23 +695,13 @@ pub fn emit_expr(emitter: &mut BodyEmitter<'_>, expr: &TypedExpr) -> u16 {
             r_dst
         }
 
-        // ── Index access — ARRAY_LOAD ─────────────────────────────────────────
+        // ── Index access — ARRAY_LOAD, ARRAY_SLICE ────────────────────────────
         TypedExpr::Index {
             ty,
             receiver,
             index,
             ..
-        } => {
-            let r_arr = emit_expr(emitter, receiver);
-            let r_idx = emit_expr(emitter, index);
-            let r_dst = emitter.alloc_reg(*ty);
-            emitter.emit(Instruction::ArrayLoad {
-                r_dst,
-                r_arr,
-                r_idx,
-            });
-            r_dst
-        }
+        } => super::range::emit_array_index(emitter, *ty, receiver, index),
 
         // ── Match — enum/option/result pattern lowering (EMIT-17, EMIT-23) ───
         TypedExpr::Match { .. } => super::patterns::emit_match(emitter, expr),

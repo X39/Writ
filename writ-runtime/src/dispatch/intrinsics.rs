@@ -401,26 +401,27 @@ pub(super) fn execute_intrinsic(
             );
             let idx = helpers::extract_int(
                 &ctx.task.call_stack.last().unwrap().registers[r_base as usize + 1],
-            ) as usize;
+            );
             let s = match ctx.heap.read_string(href) {
                 Ok(s) => s.to_string(),
                 Err(_) => return ExecutionResult::Crash("StringIndexChar: not a string".into()),
             };
-            if idx >= s.len() {
+            let found = usize::try_from(idx).ok().and_then(|at| s.chars().nth(at));
+            let Some(character) = found else {
                 return ExecutionResult::Crash(format!(
                     "string index {} out of bounds (len {})",
                     idx,
-                    s.len()
+                    s.chars().count()
                 ));
-            }
-            let ch = &s[idx..idx + 1];
-            let href = ctx.heap.alloc_string(ch);
+            };
+            let href = ctx.heap.alloc_string(&character.to_string());
             let frame = ctx.task.call_stack.last_mut().unwrap();
             frame.registers[r_dst as usize] = Value::Ref(href);
             ExecutionResult::Continue
         }
         IntrinsicId::StringIndexRange => {
-            // Range-based string slicing (placeholder for full Range support)
+            // Places are counted in characters.
+            let range = ctx.task.call_stack.last().unwrap().registers[r_base as usize + 1];
             let href = helpers::extract_ref(
                 &ctx.task.call_stack.last().unwrap().registers[r_obj as usize],
             );
@@ -428,7 +429,12 @@ pub(super) fn execute_intrinsic(
                 Ok(s) => s.to_string(),
                 Err(_) => return ExecutionResult::Crash("StringIndexRange: not a string".into()),
             };
-            let result_href = ctx.heap.alloc_string(&s);
+            let places = match helpers::places_of(&range, s.chars().count(), ctx.heap) {
+                Ok(places) => places,
+                Err(error) => return ExecutionResult::Crash(format!("string {error}")),
+            };
+            let part: String = s.chars().skip(places.start).take(places.len()).collect();
+            let result_href = ctx.heap.alloc_string(&part);
             let frame = ctx.task.call_stack.last_mut().unwrap();
             frame.registers[r_dst as usize] = Value::Ref(result_href);
             ExecutionResult::Continue
@@ -562,37 +568,31 @@ pub(super) fn execute_intrinsic(
             let arr_ref = helpers::extract_ref(
                 &ctx.task.call_stack.last().unwrap().registers[r_obj as usize],
             );
-            let start = helpers::extract_int(
-                &ctx.task.call_stack.last().unwrap().registers[r_base as usize + 1],
-            ) as usize;
-            let end = helpers::extract_int(
-                &ctx.task.call_stack.last().unwrap().registers[r_base as usize + 2],
-            ) as usize;
+            let range = ctx.task.call_stack.last().unwrap().registers[r_base as usize + 1];
             match ctx.heap.get_object(arr_ref) {
                 Ok(HeapObject::Array {
                     default_kind,
                     elements,
                 }) => {
                     let default_kind = *default_kind;
-                    if start <= end && end <= elements.len() {
-                        let mut slice = elements[start..end].to_vec();
-                        helpers::copy_values(&mut slice, ctx.heap, ctx.modules);
-                        let new_href = ctx.heap.alloc_array(default_kind);
-                        if let Ok(HeapObject::Array {
-                            elements: elems, ..
-                        }) = ctx.heap.get_object_mut(new_href)
-                        {
-                            *elems = slice;
+                    let places = match helpers::places_of(&range, elements.len(), ctx.heap) {
+                        Ok(places) => places,
+                        Err(error) => {
+                            return ExecutionResult::Crash(format!("ArraySlice: {error}"));
                         }
-                        let frame = ctx.task.call_stack.last_mut().unwrap();
-                        frame.registers[r_dst as usize] = Value::Ref(new_href);
-                        ExecutionResult::Continue
-                    } else {
-                        ExecutionResult::Crash(format!(
-                            "ArraySlice: range {}..{} out of bounds",
-                            start, end
-                        ))
+                    };
+                    let mut slice = elements[places].to_vec();
+                    helpers::copy_values(&mut slice, ctx.heap, ctx.modules);
+                    let new_href = ctx.heap.alloc_array(default_kind);
+                    if let Ok(HeapObject::Array {
+                        elements: elems, ..
+                    }) = ctx.heap.get_object_mut(new_href)
+                    {
+                        *elems = slice;
                     }
+                    let frame = ctx.task.call_stack.last_mut().unwrap();
+                    frame.registers[r_dst as usize] = Value::Ref(new_href);
+                    ExecutionResult::Continue
                 }
                 _ => ExecutionResult::Crash("ArraySlice: not an array".into()),
             }

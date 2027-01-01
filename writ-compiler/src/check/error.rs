@@ -170,6 +170,12 @@ pub enum TypeError {
         span: SimpleSpan,
         file: FileId,
     },
+    /// `^n`, or a range without one of its ends, where there is no length to count with.
+    OnlyInBrackets {
+        what: &'static str,
+        span: SimpleSpan,
+        file: FileId,
+    },
     /// `#key` after a text for a field that is no `Text`.
     KeyWithoutText {
         field: String,
@@ -595,6 +601,12 @@ impl From<TypeError> for Diagnostic {
                 let message = format!("the choice itself gives `{field}` its value");
                 Diagnostic::error(code::E0139, message)
                     .with_primary(file, span, "this cannot be given in parentheses")
+                    .build()
+            }
+            TypeError::OnlyInBrackets { what, span, file } => {
+                let message = format!("{what} can only be inside `[]` of an array or a string");
+                Diagnostic::error(code::E0141, message)
+                    .with_primary(file, span, "there is no length to count with here")
                     .build()
             }
             TypeError::KeyWithoutText { field, span, file } => {
