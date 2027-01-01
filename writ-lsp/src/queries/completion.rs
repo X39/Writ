@@ -12,6 +12,54 @@ use writ_compiler::resolve::def_map::{DefKind, DefMap};
 // Completion query functions
 // =============================================================================
 
+/// The keywords of the language (spec 1.4.1).
+const KEYWORDS: &[&str] = &[
+    "fn",
+    "dlg",
+    "struct",
+    "class",
+    "enum",
+    "contract",
+    "impl",
+    "operator",
+    "entity",
+    "component",
+    "attribute",
+    "namespace",
+    "extern",
+    "using",
+    "new",
+    "pub",
+    "priv",
+    "let",
+    "mut",
+    "const",
+    "global",
+    "if",
+    "else",
+    "match",
+    "for",
+    "while",
+    "in",
+    "return",
+    "break",
+    "continue",
+    "spawn",
+    "join",
+    "cancel",
+    "defer",
+    "atomic",
+    "try",
+    "typeof",
+    "void",
+    "true",
+    "false",
+    "null",
+    "self",
+    "use",
+    "on",
+];
+
 /// Build completion items for identifier context (no trigger character).
 ///
 /// Returns keywords, prelude names, and all public definitions from DefMap.
@@ -22,43 +70,7 @@ pub fn build_identifier_completions(
     let mut items = Vec::new();
 
     // 1. Keywords
-    let keywords = [
-        "fn",
-        "struct",
-        "entity",
-        "enum",
-        "impl",
-        "contract",
-        "let",
-        "mut",
-        "if",
-        "else",
-        "for",
-        "while",
-        "return",
-        "spawn",
-        "yield",
-        "new",
-        "using",
-        "namespace",
-        "extern",
-        "global",
-        "const",
-        "pub",
-        "priv",
-        "match",
-        "break",
-        "continue",
-        "true",
-        "false",
-        "class",
-        "component",
-        "on",
-        "atomic",
-        "defer",
-        "self",
-    ];
-    for kw in keywords {
+    for &kw in KEYWORDS {
         if kw == "new" {
             // Special-case: insert "new " with trailing space and retrigger
             // completions so the constructable-type list appears immediately.
@@ -1046,6 +1058,25 @@ mod tests {
         assert!(labels.contains(&"fn"), "expected 'fn' keyword");
         assert!(labels.contains(&"let"), "expected 'let' keyword");
         assert!(labels.contains(&"struct"), "expected 'struct' keyword");
+    }
+
+    #[test]
+    fn test_identifier_completions_has_the_keywords_of_the_lexer() {
+        let lexer = include_str!("../../../writ-parser/src/lexer.rs");
+        let words = lexer.lines().filter_map(|line| {
+            let word = line
+                .trim()
+                .strip_prefix("#[token(\"")?
+                .strip_suffix("\")]")?;
+            word.chars().all(|c| c.is_ascii_lowercase()).then_some(word)
+        });
+        let mut expected: Vec<&str> = words.collect();
+        // A name everywhere but before a method.
+        expected.push("operator");
+        expected.sort_unstable();
+        let mut offered = super::KEYWORDS.to_vec();
+        offered.sort_unstable();
+        assert_eq!(offered, expected);
     }
 
     #[test]

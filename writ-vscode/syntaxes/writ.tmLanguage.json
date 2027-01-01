@@ -36,16 +36,19 @@
     },
     "attributes": {
       "name": "meta.attribute.writ",
-      "begin": "\\[(?!\\])",
+      "begin": "^\\s*(\\[)(?=[A-Z])",
       "end": "\\]",
       "beginCaptures": {
-        "0": { "name": "punctuation.definition.attribute.begin.writ" }
+        "1": { "name": "punctuation.definition.attribute.begin.writ" }
       },
       "endCaptures": {
         "0": { "name": "punctuation.definition.attribute.end.writ" }
       },
       "patterns": [
-        { "include": "#strings" }
+        { "include": "#strings" },
+        { "include": "#keywords" },
+        { "include": "#numbers" },
+        { "include": "#type-names" }
       ]
     },
     "strings": {
@@ -122,7 +125,7 @@
       "patterns": [
         {
           "name": "keyword.declaration.writ",
-          "match": "\\b(fn|dlg|struct|enum|contract|impl|entity|component|class|namespace|extern|using)\\b"
+          "match": "\\b(fn|dlg|struct|enum|contract|impl|operator|entity|component|class|attribute|namespace|extern|using)\\b"
         },
         {
           "name": "keyword.control.writ",
@@ -130,7 +133,7 @@
         },
         {
           "name": "keyword.other.writ",
-          "match": "\\b(let|mut|const|global|pub|priv|void|self|true|false|null|new|on|use|spawn|join|cancel|defer|atomic)\\b"
+          "match": "\\b(let|mut|const|global|pub|priv|void|self|true|false|null|new|on|use|typeof|spawn|join|cancel|defer|atomic)\\b"
         },
         {
           "name": "storage.type.primitive.writ",
@@ -165,9 +168,17 @@
           }
         },
         {
-          "comment": "Dialogue code escape $ before { if match choice (not $\" which is handled by strings)",
-          "name": "keyword.operator.dialogue-escape.writ",
-          "match": "\\$(?=\\s*[\\{]|\\s*if\\b|\\s*match\\b|\\s*choice\\b)"
+          "comment": "Code in a dialogue: $ before a statement, a block, if, match or choice (not $\" which is a string)",
+          "match": "(?:^|(?<=[\\s{]))(\\$)(?!\")(?:\\s*(choice)\\b)?",
+          "captures": {
+            "1": { "name": "keyword.operator.dialogue-escape.writ" },
+            "2": { "name": "keyword.control.writ" }
+          }
+        },
+        {
+          "comment": "Localization key after a text: #key",
+          "name": "entity.other.attribute-name.localization-key.writ",
+          "match": "#[A-Za-z0-9_]+\\b"
         }
       ]
     },
@@ -188,7 +199,7 @@
         {
           "comment": "Multi-character operators must come before single-character ones",
           "name": "keyword.operator.writ",
-          "match": "(::|->|\\.\\.\\.=|\\.\\.=|\\.\\.|\\?\\.|[+\\-*/%=<>!&|^?~])"
+          "match": "(::|->|\\.\\.=|\\.\\.|\\?\\.|[+\\-*/%=<>!&|^?~])"
         }
       ]
     }
