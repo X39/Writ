@@ -2,7 +2,7 @@
     .extern "writ-runtime" "1.0.0"
     .type "Narrator" entity {
     }
-    .impl Narrator : contract_50331684 {
+    .impl Narrator : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int
@@ -49,8 +49,8 @@
         .reg r29 string
         .reg r30 Entity
         .reg r31 string
-        LOAD_STRING r4, 2507  ; line:9 col:5
-        LOAD_STRING r5, 2517
+        LOAD_STRING r4, 2602  ; line:9 col:5
+        LOAD_STRING r5, 2612
         MOV r6, r4
         MOV r7, r1
         MOV r8, r5
@@ -58,17 +58,17 @@
         MOV r10, r0
         MOV r11, r9
         CALL_EXTERN r3, 268435457, r10, 2
-        LOAD_STRING r13, 2522  ; line:10 col:5
+        LOAD_STRING r13, 2617  ; line:10 col:5
         I2S r14, r2
-        LOAD_STRING r15, 2539
+        LOAD_STRING r15, 2634
         STR_BUILD r16, 3, r13
         MOV r17, r0
         MOV r18, r16
         CALL_EXTERN r12, 268435457, r17, 2
-        LOAD_STRING r20, 2552  ; line:11 col:5
-        LOAD_STRING r21, 2570
+        LOAD_STRING r20, 2647  ; line:11 col:5
+        LOAD_STRING r21, 2665
         I2S r22, r2
-        LOAD_STRING r23, 2585
+        LOAD_STRING r23, 2680
         MOV r24, r20
         MOV r25, r1
         MOV r26, r21
@@ -92,7 +92,7 @@
         .reg r5 string
         .reg r6 int
         GET_OR_CREATE r0, 33554433  ; line:15 col:5
-        LOAD_STRING r2, 2590  ; line:16 col:5
+        LOAD_STRING r2, 2685  ; line:16 col:5
         LOAD_INT r3, 3
         MOV r4, r0
         MOV r5, r2

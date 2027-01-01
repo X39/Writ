@@ -252,14 +252,7 @@ impl Domain {
     }
 
     pub(crate) fn type_name_at(&self, module_idx: usize, type_def_idx: usize) -> Option<String> {
-        let module = &self.modules.get(module_idx)?.module;
-        let type_def = module.type_defs.get(type_def_idx)?;
-        let read = |offset| writ_module::heap::read_string(&module.string_heap, offset).ok();
-        let (namespace, name) = (read(type_def.namespace)?, read(type_def.name)?);
-        Some(match namespace {
-            "" => name.to_string(),
-            namespace => format!("{namespace}::{name}"),
-        })
+        crate::shown::type_name(&self.modules, module_idx, type_def_idx)
     }
 
     /// The component type with this name, such as `body::Health`, like `find_entity_type`.
@@ -2089,8 +2082,8 @@ mod tests {
         // + 4 Phase 116 Hashable impls (int, float, bool, string) = 71
         assert_eq!(
             table.len(),
-            71 + 3, // and == of Option, Result and Range
-            "expected 74 dispatch entries (no generic collisions)"
+            71 + 5, // and == of Option, Result, Range and Text, and run of Choice
+            "expected 76 dispatch entries (no generic collisions)"
         );
     }
 
@@ -2243,7 +2236,8 @@ mod tests {
         // + 2 Phase 107 dynamic invocation impls (FieldInfo.set, MethodInfo.invoke) = 64
         // + 3 Phase 108 generic reflection impls (Type.type_args, MethodInfo.attributes, FieldInfo.attributes) = 67
         // + 4 Phase 116 Hashable impls (int, float, bool, string) = 71
-        assert_eq!(table.len(), 71 + 3); // and == of Option, Result and Range
+        // and == of Option, Result, Range and Text, and run of Choice
+        assert_eq!(table.len(), 71 + 5);
 
         // Spot check specific entries using ContractDef-based keys
         let module = &domain.modules[0].module;

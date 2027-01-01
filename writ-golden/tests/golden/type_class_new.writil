@@ -4,7 +4,7 @@
         .field "value" int readonly
         .field "label" string readonly
     }
-    .impl Node : contract_50331684 {
+    .impl Node : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int
@@ -24,7 +24,7 @@
         .reg r3 int
         .reg r4 string
         LOAD_INT r0, 42  ; line:7 col:5
-        LOAD_STRING r1, 2476
+        LOAD_STRING r1, 2562
         NEW r2, 33554433, 2, r0
         GET_FIELD r3, r2, token(83886081)  ; line:8 col:5
         GET_FIELD r4, r2, token(83886082)  ; line:9 col:5

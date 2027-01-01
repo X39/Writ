@@ -12,19 +12,23 @@
 
 use super::{lower_attrs, lower_param, lower_vis};
 use crate::ast::decl::{AstAttributeArg, AstFnDecl, AstFnParam};
-use crate::ast::expr::{AstArg, AstExpr, AstMatchArm};
+use crate::ast::expr::{
+    AstArg, AstChoice, AstChoiceArg, AstChoiceOption, AstChoiceText, AstChoiceValue, AstExpr,
+    AstMatchArm, AstPattern,
+};
 use crate::ast::stmt::AstStmt;
 use crate::ast::types::AstType;
 use crate::lower::context::{LoweringContext, SpeakerScope};
 use crate::lower::error::LoweringError;
 use crate::lower::expr::{lower_expr, lower_pattern};
 use crate::lower::fmt_string::lower_fmt_string;
+use crate::lower::optional::lower_type;
 use crate::lower::stmt::lower_stmt;
 use chumsky::span::SimpleSpan;
 use std::collections::HashMap;
 use writ_parser::cst::{
-    DlgChoice, DlgDecl, DlgElse, DlgEscape, DlgIf, DlgLine, DlgMatch, DlgTextSegment,
-    DlgTransition, Pattern, Spanned, Stmt, StringSegment,
+    DlgChoice, DlgChoiceArg, DlgDecl, DlgElse, DlgEscape, DlgIf, DlgLine, DlgMatch, DlgTextSegment,
+    DlgTransition, Expr, Pattern, Spanned, Stmt, StringSegment,
 };
 
 // =========================================================
@@ -42,6 +46,8 @@ struct DlgLowerState {
     occurrence_tracker: HashMap<(String, String, String, String), u32>,
     /// Maps manual #key string → span of first occurrence
     manual_keys: HashMap<String, SimpleSpan>,
+    /// Whether the lines stand in an option of a choice.
+    in_option: bool,
 }
 
 // =========================================================
@@ -120,6 +126,7 @@ pub(crate) fn lower_dialogue(
         singletons: Vec::new(),
         occurrence_tracker: HashMap::new(),
         manual_keys: HashMap::new(),
+        in_option: false,
     };
 
     // Save speaker stack depth before lowering body
@@ -315,7 +322,7 @@ fn lower_dlg_lines(
                 if i < len - 1 {
                     ctx.emit_error(LoweringError::NonTerminalTransition { span: *trans_span });
                 }
-                stmts.push(lower_transition(trans.clone(), *trans_span, ctx));
+                stmts.push(lower_transition(trans.clone(), *trans_span, state, ctx));
             }
         }
     }
@@ -392,16 +399,7 @@ fn compute_or_use_loc_key(
     ctx: &mut LoweringContext,
 ) -> String {
     if let Some((key_str, key_span)) = manual_key {
-        // Manual key override
-        if let Some(&existing_span) = state.manual_keys.get(key_str) {
-            ctx.emit_error(LoweringError::DuplicateLocKey {
-                key: key_str.to_string(),
-                first_span: existing_span,
-                second_span: key_span,
-            });
-        } else {
-            state.manual_keys.insert(key_str.to_string(), key_span);
-        }
+        use_manual_key(key_str, key_span, state, ctx);
         key_str.to_string()
     } else {
         // Auto-generate FNV-1a key
@@ -415,12 +413,46 @@ fn compute_or_use_loc_key(
         let idx = *occurrence_index;
         *occurrence_index += 1;
 
-        let input = format!(
-            "{}\0{}\0{}\0{}\0{}",
-            state.namespace, state.dlg_name, speaker_name, raw_content, idx
-        );
-        fnv1a_32(&input)
+        loc_key(
+            &state.namespace,
+            &state.dlg_name,
+            speaker_name,
+            raw_content,
+            idx,
+        )
     }
+}
+
+/// Remember a key that the script gives. It must be the only one with this name.
+fn use_manual_key(
+    key: &str,
+    span: SimpleSpan,
+    state: &mut DlgLowerState,
+    ctx: &mut LoweringContext,
+) {
+    if let Some(&first_span) = state.manual_keys.get(key) {
+        ctx.emit_error(LoweringError::DuplicateLocKey {
+            key: key.to_string(),
+            first_span,
+            second_span: span,
+        });
+    } else {
+        state.manual_keys.insert(key.to_string(), span);
+    }
+}
+
+/// The localization key of a text without one of its own: the `index` counts equal texts of
+/// a speaker in the dialogue. Texts of a choice have no speaker.
+pub(crate) fn loc_key(
+    namespace: &str,
+    dialogue: &str,
+    speaker: &str,
+    content: &str,
+    index: u32,
+) -> String {
+    fnv1a_32(&format!(
+        "{namespace}\0{dialogue}\0{speaker}\0{content}\0{index}"
+    ))
 }
 
 // =========================================================
@@ -571,96 +603,174 @@ fn make_say_localized(
 // Private: lower_choice
 // =========================================================
 
+/// Make the value of the choice, run it, and go to the dialogue that it gives back:
+///
+///   let mut $choice = <choice>;
+///   if let Option::Some($next) = $choice.run() { $next(); return; }
+///
+/// In an option of another choice, the option gives it on: `return Option::Some($next);`.
 fn lower_choice(
     choice: DlgChoice<'_>,
-    choice_span: SimpleSpan,
+    span: SimpleSpan,
     state: &mut DlgLowerState,
     ctx: &mut LoweringContext,
 ) -> AstStmt {
-    let arm_exprs: Vec<AstExpr> = choice
-        .arms
-        .into_iter()
-        .map(|(arm, arm_span)| {
-            // Save speaker scope depth
-            let depth = ctx.speaker_stack_depth();
+    let kind = choice.kind.map(lower_type);
+    let args = lower_choice_args(choice.args, state, ctx);
+    let mut options = Vec::with_capacity(choice.arms.len());
+    for (arm, arm_span) in choice.arms {
+        let label = lower_choice_text(arm.label, arm.loc_key, state, ctx);
+        let args = lower_choice_args(arm.args, state, ctx);
 
-            // Compute loc key for choice label (empty speaker for choice labels)
-            let label_text = arm.label.0.to_string();
-            let label_span = arm.label.1;
-            let key = compute_or_use_loc_key(arm.loc_key, "", &label_text, arm_span, state, ctx);
-            // Preserve the existing raw-label localization key, including manual
-            // keys, while decoding display text with the ordinary string parser.
-            let label_text = match lower_expr(
-                (writ_parser::cst::Expr::StringLit(arm.label.0), label_span),
-                ctx,
-            ) {
-                AstExpr::StringLit { value, .. } => value,
-                _ => unreachable!("string literal lowering must produce a string literal"),
-            };
-            // Lower arm body
-            let body = lower_dlg_lines(&arm.body, state, ctx);
-
-            // Restore speaker scope
-            while ctx.speaker_stack_depth() > depth {
-                ctx.pop_speaker();
-            }
-
-            // Build: ChoiceOption(label_text, loc_key, fn() { body })
-            AstExpr::Call {
-                callee: Box::new(AstExpr::Ident {
-                    name: "ChoiceOption".to_string(),
-                    span: arm_span,
-                }),
-                args: vec![
-                    AstArg {
-                        name: None,
-                        value: AstExpr::StringLit {
-                            value: label_text,
-                            span: label_span,
-                        },
-                        span: arm_span,
-                    },
-                    AstArg {
-                        name: None,
-                        value: AstExpr::StringLit {
-                            value: key,
-                            span: arm_span,
-                        },
-                        span: arm_span,
-                    },
-                    AstArg {
-                        name: None,
-                        value: AstExpr::Lambda {
-                            params: vec![],
-                            return_type: None,
-                            body,
-                            span: arm_span,
-                        },
-                        span: arm_span,
-                    },
-                ],
+        // What the option sets ends with it.
+        let depth = ctx.speaker_stack_depth();
+        let around = std::mem::replace(&mut state.in_option, true);
+        let mut body = lower_dlg_lines(&arm.body, state, ctx);
+        state.in_option = around;
+        while ctx.speaker_stack_depth() > depth {
+            ctx.pop_speaker();
+        }
+        if !matches!(body.last(), Some(AstStmt::Return { .. })) {
+            body.push(AstStmt::Return {
+                value: Some(option_none(arm_span)),
                 span: arm_span,
-            }
-        })
-        .collect();
+            });
+        }
+        options.push(AstChoiceOption {
+            label,
+            args,
+            body,
+            span: arm_span,
+        });
+    }
+    let choice = AstExpr::Choice(Box::new(AstChoice {
+        kind,
+        args,
+        options,
+        dialogue: state.dlg_name.clone(),
+        span,
+    }));
 
-    AstStmt::Expr {
-        expr: AstExpr::Call {
-            callee: Box::new(AstExpr::Ident {
-                name: "choice".to_string(),
-                span: choice_span,
-            }),
-            args: vec![AstArg {
-                name: None,
-                value: AstExpr::ArrayLit {
-                    elements: arm_exprs,
-                    span: choice_span,
-                },
-                span: choice_span,
-            }],
-            span: choice_span,
+    let name = |name: &str| AstExpr::Ident {
+        name: name.to_string(),
+        span,
+    };
+    let call = |callee: AstExpr| AstExpr::Call {
+        callee: Box::new(callee),
+        args: vec![],
+        span,
+    };
+    let run = call(AstExpr::MemberAccess {
+        object: Box::new(name("$choice")),
+        field: "run".to_string(),
+        field_span: span,
+        span,
+    });
+    let go_on = if state.in_option {
+        vec![AstStmt::Return {
+            value: Some(option_some(name("$next"), span)),
+            span,
+        }]
+    } else {
+        let next = AstStmt::Expr {
+            expr: call(name("$next")),
+            span,
+        };
+        vec![next, AstStmt::Return { value: None, span }]
+    };
+    let next = AstPattern::Variable {
+        name: "$next".to_string(),
+        span,
+    };
+    let if_next = AstExpr::IfLet {
+        pattern: Box::new(AstPattern::EnumDestructure {
+            path: vec!["Option".to_string(), "Some".to_string()],
+            fields: vec![next],
+            span,
+        }),
+        value: Box::new(run),
+        then_block: go_on,
+        else_block: None,
+        span,
+    };
+    let stmts = vec![
+        AstStmt::Let {
+            mutable: true,
+            name: "$choice".to_string(),
+            name_span: span,
+            ty: None,
+            value: choice,
+            span,
         },
-        span: choice_span,
+        AstStmt::Expr {
+            expr: if_next,
+            span,
+        },
+    ];
+    AstStmt::Expr {
+        expr: AstExpr::Block { stmts, span },
+        span,
+    }
+}
+
+fn lower_choice_args(
+    args: Vec<Spanned<DlgChoiceArg<'_>>>,
+    state: &mut DlgLowerState,
+    ctx: &mut LoweringContext,
+) -> Vec<AstChoiceArg> {
+    let args = args.into_iter().map(|(arg, _)| AstChoiceArg {
+        name: arg.name.0.to_string(),
+        name_span: arg.name.1,
+        value: match arg.value {
+            (Expr::StringLit(text), span) => {
+                let text = lower_choice_text((text, span), arg.loc_key, state, ctx);
+                AstChoiceValue::Text(text)
+            }
+            value => AstChoiceValue::Code(lower_expr(value, ctx)),
+        },
+    });
+    args.collect()
+}
+
+fn lower_choice_text(
+    (raw, span): Spanned<&str>,
+    key: Option<Spanned<&str>>,
+    state: &mut DlgLowerState,
+    ctx: &mut LoweringContext,
+) -> AstChoiceText {
+    if let Some((key, span)) = key {
+        use_manual_key(key, span, state, ctx);
+    }
+    let AstExpr::StringLit { value, .. } = lower_expr((Expr::StringLit(raw), span), ctx) else {
+        unreachable!("string literal lowering must produce a string literal")
+    };
+    AstChoiceText {
+        value,
+        raw: raw.to_string(),
+        key: key.map(|(key, span)| (key.to_string(), span)),
+        span,
+    }
+}
+
+fn option_none(span: SimpleSpan) -> AstExpr {
+    AstExpr::Path {
+        segments: vec!["Option".to_string(), "None".to_string()],
+        span,
+    }
+}
+
+fn option_some(value: AstExpr, span: SimpleSpan) -> AstExpr {
+    AstExpr::Call {
+        callee: Box::new(AstExpr::Path {
+            segments: vec!["Option".to_string(), "Some".to_string()],
+            span,
+        }),
+        args: vec![AstArg {
+            name: None,
+            value,
+            span,
+        }],
+        span,
     }
 }
 
@@ -782,6 +892,7 @@ fn lower_dlg_match(
 fn lower_transition(
     trans: DlgTransition<'_>,
     trans_span: SimpleSpan,
+    state: &DlgLowerState,
     ctx: &mut LoweringContext,
 ) -> AstStmt {
     let args = trans
@@ -795,7 +906,7 @@ fn lower_transition(
         })
         .collect();
 
-    AstStmt::Transition {
+    let transition = AstStmt::Transition {
         call: AstExpr::Call {
             callee: Box::new(AstExpr::Ident {
                 name: trans.target.0.to_string(),
@@ -804,6 +915,20 @@ fn lower_transition(
             args,
             span: trans_span,
         },
+        span: trans_span,
+    };
+    if !state.in_option {
+        return transition;
+    }
+    // The whole dialogue ends, so the option gives back where it goes on.
+    let next = AstExpr::Lambda {
+        params: vec![],
+        return_type: None,
+        body: vec![transition],
+        span: trans_span,
+    };
+    AstStmt::Return {
+        value: Some(option_some(next, trans_span)),
         span: trans_span,
     }
 }

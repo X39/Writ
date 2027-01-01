@@ -55,145 +55,175 @@ Ast {
                         span: 28..39,
                     },
                     Expr {
-                        expr: Call {
-                            callee: Ident {
-                                name: "choice",
-                                span: 49..133,
-                            },
-                            args: [
-                                AstArg {
-                                    name: None,
-                                    value: ArrayLit {
-                                        elements: [
-                                            Call {
-                                                callee: Ident {
-                                                    name: "ChoiceOption",
-                                                    span: 51..102,
-                                                },
-                                                args: [
-                                                    AstArg {
-                                                        name: None,
-                                                        value: StringLit {
-                                                            value: "Ask about weather",
-                                                            span: 51..70,
-                                                        },
-                                                        span: 51..102,
+                        expr: Block {
+                            stmts: [
+                                Let {
+                                    mutable: true,
+                                    name: "$choice",
+                                    name_span: 49..133,
+                                    ty: None,
+                                    value: Choice(
+                                        AstChoice {
+                                            kind: None,
+                                            args: [],
+                                            options: [
+                                                AstChoiceOption {
+                                                    label: AstChoiceText {
+                                                        value: "Ask about weather",
+                                                        raw: "\"Ask about weather\"",
+                                                        key: None,
+                                                        span: 51..70,
                                                     },
-                                                    AstArg {
-                                                        name: None,
-                                                        value: StringLit {
-                                                            value: "e2261412",
-                                                            span: 51..102,
-                                                        },
-                                                        span: 51..102,
-                                                    },
-                                                    AstArg {
-                                                        name: None,
-                                                        value: Lambda {
-                                                            params: [],
-                                                            return_type: None,
-                                                            body: [
-                                                                Expr {
-                                                                    expr: Call {
-                                                                        callee: Ident {
-                                                                            name: "say",
-                                                                            span: 73..100,
-                                                                        },
-                                                                        args: [
-                                                                            AstArg {
-                                                                                name: None,
-                                                                                value: Ident {
-                                                                                    name: "player",
-                                                                                    span: 74..80,
-                                                                                },
-                                                                                span: 73..100,
-                                                                            },
-                                                                            AstArg {
-                                                                                name: None,
-                                                                                value: StringLit {
-                                                                                    value: "How is the weather?",
-                                                                                    span: 81..100,
-                                                                                },
-                                                                                span: 73..100,
-                                                                            },
-                                                                        ],
-                                                                        span: 73..100,
-                                                                    },
+                                                    args: [],
+                                                    body: [
+                                                        Expr {
+                                                            expr: Call {
+                                                                callee: Ident {
+                                                                    name: "say",
                                                                     span: 73..100,
                                                                 },
-                                                            ],
+                                                                args: [
+                                                                    AstArg {
+                                                                        name: None,
+                                                                        value: Ident {
+                                                                            name: "player",
+                                                                            span: 74..80,
+                                                                        },
+                                                                        span: 73..100,
+                                                                    },
+                                                                    AstArg {
+                                                                        name: None,
+                                                                        value: StringLit {
+                                                                            value: "How is the weather?",
+                                                                            span: 81..100,
+                                                                        },
+                                                                        span: 73..100,
+                                                                    },
+                                                                ],
+                                                                span: 73..100,
+                                                            },
+                                                            span: 73..100,
+                                                        },
+                                                        Return {
+                                                            value: Some(
+                                                                Path {
+                                                                    segments: [
+                                                                        "Option",
+                                                                        "None",
+                                                                    ],
+                                                                    span: 51..102,
+                                                                },
+                                                            ),
                                                             span: 51..102,
                                                         },
-                                                        span: 51..102,
-                                                    },
-                                                ],
-                                                span: 51..102,
-                                            },
-                                            Call {
-                                                callee: Ident {
-                                                    name: "ChoiceOption",
-                                                    span: 103..131,
+                                                    ],
+                                                    span: 51..102,
                                                 },
-                                                args: [
-                                                    AstArg {
-                                                        name: None,
-                                                        value: StringLit {
-                                                            value: "Leave",
-                                                            span: 103..110,
-                                                        },
-                                                        span: 103..131,
+                                                AstChoiceOption {
+                                                    label: AstChoiceText {
+                                                        value: "Leave",
+                                                        raw: "\"Leave\"",
+                                                        key: None,
+                                                        span: 103..110,
                                                     },
-                                                    AstArg {
-                                                        name: None,
-                                                        value: StringLit {
-                                                            value: "b98aac97",
-                                                            span: 103..131,
-                                                        },
-                                                        span: 103..131,
-                                                    },
-                                                    AstArg {
-                                                        name: None,
-                                                        value: Lambda {
-                                                            params: [],
-                                                            return_type: None,
-                                                            body: [
-                                                                Expr {
-                                                                    expr: Call {
-                                                                        callee: Ident {
-                                                                            name: "say",
-                                                                            span: 113..129,
-                                                                        },
-                                                                        args: [
-                                                                            AstArg {
-                                                                                name: None,
-                                                                                value: Ident {
-                                                                                    name: "player",
-                                                                                    span: 114..120,
-                                                                                },
-                                                                                span: 113..129,
-                                                                            },
-                                                                            AstArg {
-                                                                                name: None,
-                                                                                value: StringLit {
-                                                                                    value: "Goodbye.",
-                                                                                    span: 121..129,
-                                                                                },
-                                                                                span: 113..129,
-                                                                            },
-                                                                        ],
-                                                                        span: 113..129,
-                                                                    },
+                                                    args: [],
+                                                    body: [
+                                                        Expr {
+                                                            expr: Call {
+                                                                callee: Ident {
+                                                                    name: "say",
                                                                     span: 113..129,
                                                                 },
-                                                            ],
+                                                                args: [
+                                                                    AstArg {
+                                                                        name: None,
+                                                                        value: Ident {
+                                                                            name: "player",
+                                                                            span: 114..120,
+                                                                        },
+                                                                        span: 113..129,
+                                                                    },
+                                                                    AstArg {
+                                                                        name: None,
+                                                                        value: StringLit {
+                                                                            value: "Goodbye.",
+                                                                            span: 121..129,
+                                                                        },
+                                                                        span: 113..129,
+                                                                    },
+                                                                ],
+                                                                span: 113..129,
+                                                            },
+                                                            span: 113..129,
+                                                        },
+                                                        Return {
+                                                            value: Some(
+                                                                Path {
+                                                                    segments: [
+                                                                        "Option",
+                                                                        "None",
+                                                                    ],
+                                                                    span: 103..131,
+                                                                },
+                                                            ),
                                                             span: 103..131,
                                                         },
-                                                        span: 103..131,
+                                                    ],
+                                                    span: 103..131,
+                                                },
+                                            ],
+                                            dialogue: "convo",
+                                            span: 49..133,
+                                        },
+                                    ),
+                                    span: 49..133,
+                                },
+                                Expr {
+                                    expr: IfLet {
+                                        pattern: EnumDestructure {
+                                            path: [
+                                                "Option",
+                                                "Some",
+                                            ],
+                                            fields: [
+                                                Variable {
+                                                    name: "$next",
+                                                    span: 49..133,
+                                                },
+                                            ],
+                                            span: 49..133,
+                                        },
+                                        value: Call {
+                                            callee: MemberAccess {
+                                                object: Ident {
+                                                    name: "$choice",
+                                                    span: 49..133,
+                                                },
+                                                field: "run",
+                                                field_span: 49..133,
+                                                span: 49..133,
+                                            },
+                                            args: [],
+                                            span: 49..133,
+                                        },
+                                        then_block: [
+                                            Expr {
+                                                expr: Call {
+                                                    callee: Ident {
+                                                        name: "$next",
+                                                        span: 49..133,
                                                     },
-                                                ],
-                                                span: 103..131,
+                                                    args: [],
+                                                    span: 49..133,
+                                                },
+                                                span: 49..133,
+                                            },
+                                            Return {
+                                                value: None,
+                                                span: 49..133,
                                             },
                                         ],
+                                        else_block: None,
                                         span: 49..133,
                                     },
                                     span: 49..133,

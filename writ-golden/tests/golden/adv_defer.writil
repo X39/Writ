@@ -9,10 +9,10 @@
         .reg r4 string
         DEFER_PUSH r0, 16  ; line:2 col:5
         BR 30
-        LOAD_STRING r2, 2451  ; line:3 col:9
+        LOAD_STRING r2, 2546  ; line:3 col:9
         CALL_EXTERN r1, 268435457, r2, 1
         DEFER_END
-        LOAD_STRING r4, 2462  ; line:5 col:5
+        LOAD_STRING r4, 2557  ; line:5 col:5
         CALL_EXTERN r3, 268435457, r4, 1
         RET_VOID
     }

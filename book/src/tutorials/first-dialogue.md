@@ -107,6 +107,45 @@ dlg shopkeeper {
 
 The runtime suspends on `$ choice` and waits for the host to report which option the player selected.
 
+A choice can be of another kind, such as one whose options can be locked. A kind is a type of your script or of the
+game, and what stands in parentheses are its fields:
+
+```writ
+$ choice<WithReasons> {
+    "Open it." #open (when: has_key(), reason: "You need a key." #open_locked) {
+        It swings open.
+    }
+    "Leave it." #leave { }
+}
+```
+
+The kind is a struct that implements `ChoiceKind`. Its `run` shows the choice with `choice(self)`, which gives the number
+of the selected option, or `null` if none was selected:
+
+```writ
+struct LockedOpt {
+    label: Text,
+    body: fn() -> Option<fn()>,
+    when: bool = true,
+    reason: Text = new Text { key: "", text: "" },
+}
+
+struct WithReasons { options: LockedOpt[] }
+
+impl ChoiceKind for WithReasons {
+    fn run(mut self) -> Option<fn()> {
+        let at = choice(self);
+        if at == null {
+            return null;
+        }
+        let body = self.options[at!].body;
+        body()
+    }
+}
+```
+
+The host has to know the kind, since it shows it.
+
 ## Conditional Dialogue
 
 Use `$ if` and `$ match` for branching dialogue. The condition is code, but the branches stay in dialogue context:

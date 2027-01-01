@@ -2,7 +2,7 @@
 ///
 /// Annotates all host interactions with type-tagged prefixes:
 /// - [say] for extern "say" calls
-/// - [choice] for extern "choice" calls (auto-selects 0 in non-interactive mode)
+/// - [choice] for choices (auto-selects 0 in non-interactive mode)
 /// - [entity:spawn] for entity spawn requests
 /// - [entity:destroy] for entity destroy requests
 /// - [extern] for all other extern calls
@@ -15,7 +15,8 @@
 /// say() output instead of `format_value()`, which produced `<string>` placeholders for Ref args.
 use writ_module::{Module, heap::read_string};
 use writ_runtime::{
-    GcStats, HostEntities, HostRequest, HostResponse, LogLevel, RequestId, RuntimeHost, Value,
+    GcStats, HostEntities, HostRequest, HostResponse, LogLevel, RequestId, RuntimeHost, Shown,
+    Value,
 };
 
 /// A RuntimeHost implementation for CLI use with annotated output.
@@ -88,6 +89,27 @@ impl CliHost {
             .unwrap_or("?")
     }
 
+    /// Show the options of a basic choice and select one: the first, if nobody can answer.
+    fn choose(&self, options: &[Shown]) -> HostResponse {
+        for (at, option) in options.iter().enumerate() {
+            let (_, text) = option.text("label").unwrap_or_default();
+            println!("[choice] {at}: {text}");
+        }
+        if options.is_empty() {
+            return HostResponse::Value(Value::Void);
+        }
+        let mut line = String::new();
+        if self.interactive {
+            eprint!("[choice] Enter selection: ");
+            if std::io::stdin().read_line(&mut line).is_ok() {
+                let selected = line.trim().parse().unwrap_or(0);
+                return HostResponse::Value(Value::Int(selected));
+            }
+        }
+        println!("[choice] auto-selecting 0");
+        HostResponse::Value(Value::Int(0))
+    }
+
     /// Print execution statistics to stderr (only when verbose).
     pub fn print_stats(&self) {
         if self.verbose {
@@ -146,24 +168,6 @@ impl RuntimeHost for CliHost {
                         println!("[say] {speaker}: {text}");
                         HostResponse::Value(Value::Void)
                     }
-                    "choice" => {
-                        // choice() auto-selects 0 in non-interactive mode
-                        if self.interactive {
-                            // Interactive: prompt on stdin and parse index
-                            eprint!("[choice] Enter selection: ");
-                            let mut line = String::new();
-                            if std::io::stdin().read_line(&mut line).is_ok() {
-                                let idx: i64 = line.trim().parse().unwrap_or(0);
-                                HostResponse::Value(Value::Int(idx))
-                            } else {
-                                println!("[choice] auto-selecting 0 (stdin read failed)");
-                                HostResponse::Value(Value::Int(0))
-                            }
-                        } else {
-                            println!("[choice] auto-selecting 0");
-                            HostResponse::Value(Value::Int(0))
-                        }
-                    }
                     // Leveled log:: namespace — compiler-injected ExternDef rows
                     "log::trace" => {
                         let msg = display_args.first().cloned().unwrap_or_default();
@@ -196,6 +200,11 @@ impl RuntimeHost for CliHost {
                     }
                 }
             }
+
+            HostRequest::Choice { kind, options, .. } => match kind.must_be_basic() {
+                Ok(()) => self.choose(options),
+                Err(error) => HostResponse::Error(error),
+            },
 
             _ => HostResponse::Confirmed,
         }
@@ -269,18 +278,30 @@ mod tests {
 
     #[test]
     fn test_cli_host_choice_auto_returns_zero() {
-        let module = module_with_extern("choice");
+        let module = Module::new();
         let mut host = CliHost::new(&module, false, false);
-        let extern_tok: u32 = (16u32 << 24) | 1;
-        let req = HostRequest::ExternCall {
-            task_id: TaskId::new(0, 0),
-            extern_idx: extern_tok,
-            args: vec![],
-            display_args: vec![],
+        let mut choose = |type_name: &str, count: usize| {
+            let shown = |type_name: &str| Shown {
+                type_name: type_name.to_string(),
+                fields: vec![],
+            };
+            let request = HostRequest::Choice {
+                task_id: TaskId::new(0, 0),
+                kind: shown(type_name),
+                options: vec![shown("writ::ChoiceOpt"); count],
+            };
+            host.on_request(RequestId(0), &request)
         };
-        match host.on_request(RequestId(0), &req) {
-            HostResponse::Value(Value::Int(0)) => {}
-            other => panic!("expected Value(Int(0)), got {:?}", other),
+        for (type_name, count, expected) in [
+            ("writ::Choice", 2, Some(Value::Int(0))),
+            ("writ::Choice", 0, Some(Value::Void)),
+            ("WithReasons", 2, None),
+        ] {
+            match (choose(type_name, count), expected) {
+                (HostResponse::Value(value), Some(expected)) => assert_eq!(value, expected),
+                (HostResponse::Error(_), None) => {}
+                (other, _) => panic!("{type_name} with {count}: {other:?}"),
+            }
         }
     }
 

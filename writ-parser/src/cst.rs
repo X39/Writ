@@ -946,20 +946,35 @@ pub enum DlgEscape<'src> {
     Block(Vec<Spanned<Stmt<'src>>>),
 }
 
-/// Choice block: `$ choice { arms }`.
+/// Choice block: `$ choice<Kind>(args) { arms }`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DlgChoice<'src> {
+    /// The type of the choice. Without one it is the basic `Choice`.
+    pub kind: Option<Spanned<TypeExpr<'src>>>,
+    /// The values for the other fields of this type.
+    pub args: Vec<Spanned<DlgChoiceArg<'src>>>,
     /// Choice arms.
     pub arms: Vec<Spanned<DlgChoiceArm<'src>>>,
 }
 
-/// A single choice arm: `"label" [#key] { dialogue }`.
+/// A value in the parentheses of a choice or of an option: `name: value`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DlgChoiceArg<'src> {
+    pub name: Spanned<&'src str>,
+    pub value: Spanned<Expr<'src>>,
+    /// The localization key of a quoted text.
+    pub loc_key: Option<Spanned<&'src str>>,
+}
+
+/// A single choice arm: `"label" [#key] [(args)] { dialogue }`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DlgChoiceArm<'src> {
     /// Quoted string label.
     pub label: Spanned<&'src str>,
     /// Optional localization key `#key`.
     pub loc_key: Option<Spanned<&'src str>>,
+    /// The values for the other fields of the option.
+    pub args: Vec<Spanned<DlgChoiceArg<'src>>>,
     /// Nested dialogue body.
     pub body: Vec<Spanned<DlgLine<'src>>>,
 }

@@ -1,6 +1,6 @@
 use writ_runtime::{
     ExecutionLimit, HostRequest, HostResponse, LogLevel, RequestId, RuntimeBuilder, RuntimeHost,
-    TaskState, Value, gc::GcHeap, host::HostError,
+    TaskState, Value,
 };
 
 #[derive(Default)]
@@ -8,31 +8,17 @@ struct RecordingHost {
     labels: Vec<(String, String)>,
 }
 impl RuntimeHost for RecordingHost {
-    fn on_request(&mut self, _: RequestId, _: &HostRequest) -> HostResponse {
-        HostResponse::Error(HostError::NotSupported("heap required".into()))
-    }
-    fn on_log(&mut self, _: LogLevel, _: &str) {}
-    fn on_extern_call_with_heap(
-        &mut self,
-        _: RequestId,
-        request: &HostRequest,
-        heap: &mut dyn GcHeap,
-    ) -> Option<HostResponse> {
-        let HostRequest::ExternCall { args, .. } = request else {
+    fn on_request(&mut self, _: RequestId, request: &HostRequest) -> HostResponse {
+        let HostRequest::Choice { options, .. } = request else {
             panic!("unexpected request")
         };
-        match args.as_slice() {
-            [Value::Ref(label), Value::Ref(key), Value::Ref(_)] => {
-                self.labels.push((
-                    heap.read_string(*label).unwrap().to_owned(),
-                    heap.read_string(*key).unwrap().to_owned(),
-                ));
-                Some(HostResponse::Value(Value::Int(self.labels.len() as i64)))
-            }
-            [Value::Ref(_)] => Some(HostResponse::Value(Value::Int(0))),
-            _ => panic!("unexpected dialogue extern arguments"),
+        for option in options {
+            let (key, text) = option.text("label").unwrap();
+            self.labels.push((text.to_owned(), key.to_owned()));
         }
+        HostResponse::Value(Value::Int(0))
     }
+    fn on_log(&mut self, _: LogLevel, _: &str) {}
 }
 
 #[test]

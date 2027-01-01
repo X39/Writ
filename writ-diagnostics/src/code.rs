@@ -53,6 +53,9 @@ pub const E0134: &str = "E0134"; // something else than a component type in `ent
 pub const E0135: &str = "E0135"; // an entity made or found without its full type
 pub const E0136: &str = "E0136"; // a constant whose value is not known while compiling
 pub const E0137: &str = "E0137"; // a start value that reads a variable without a value
+pub const E0138: &str = "E0138"; // a choice of a type that is no kind of choice
+pub const E0139: &str = "E0139"; // a value for a field that the compiler fills in a choice
+pub const E0140: &str = "E0140"; // a localization key for something else than a Text
 
 // Warning codes
 pub const W0001: &str = "W0001"; // unused import

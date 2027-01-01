@@ -101,6 +101,7 @@ fn check_fn_decl(ctx: &mut CheckCtx, def_id: DefId, asts: &[(FileId, &Ast)]) -> 
 
     // Check body
     ctx.in_dialogue = fn_decl.is_dialogue;
+    ctx.choice_texts.clear();
     let blocks = if fn_decl.is_dialogue {
         Blocks::Lines
     } else {

@@ -23,7 +23,7 @@
         UNWRAP r2, r1  ; line:3 col:5
         IS_NONE r3, r1  ; line:4 col:5
         BR_FALSE r3, 34
-        LOAD_STRING r5, 2438
+        LOAD_STRING r5, 2533
         CRASH r5
         MOV r4, r6
         BR 20

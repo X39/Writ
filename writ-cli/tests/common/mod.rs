@@ -1,10 +1,12 @@
 //! Compiles Writ through the whole pipeline and runs it.
 
+use std::collections::VecDeque;
+
 use writ_diagnostics::{FileId, Severity};
 use writ_module::Module;
 use writ_runtime::{
     GcStats, HostEntities, HostRequest, HostResponse, LogLevel, RequestId, Runtime, RuntimeBuilder,
-    RuntimeHost, Value,
+    RuntimeHost, Shown, Value,
 };
 
 /// Compile the files of one program, with the places of the source. Every error of
@@ -66,6 +68,10 @@ pub struct Host {
     pub said: Vec<String>,
     pub errors: Vec<String>,
     pub entities: HostEntities,
+    /// What to select in the next choices. Without one, none is selected.
+    pub select: VecDeque<Option<i64>>,
+    /// The choices: the kind and its options.
+    pub shown: Vec<(Shown, Vec<Shown>)>,
 }
 
 impl RuntimeHost for Host {
@@ -81,6 +87,11 @@ impl RuntimeHost for Host {
                 });
                 self.numbers.extend(numbers);
                 HostResponse::Value(Value::Void)
+            }
+            HostRequest::Choice { kind, options, .. } => {
+                self.shown.push((kind.clone(), options.clone()));
+                let selected = self.select.pop_front().flatten();
+                HostResponse::Value(selected.map_or(Value::Void, Value::Int))
             }
             _ => HostResponse::Confirmed,
         }

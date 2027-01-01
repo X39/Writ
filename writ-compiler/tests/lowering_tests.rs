@@ -274,7 +274,7 @@ fn concurrency_defer_passthrough() {
 // dlg name(params) { body } → fn name(params) { hoisted_lets + lowered_body }
 // @Speaker text → say_localized(speaker_ref, key, fallback)
 // Speaker resolution: Tier 1 (param), Tier 2 (singleton → getOrCreate)
-// $ choice / $ if / $ match → choice([...]) / if cond {...} / match expr {...}
+// $ choice / $ if / $ match → a choice and its run() / if cond {...} / match expr {...}
 // -> target → return target()
 // =========================================================
 
@@ -315,7 +315,7 @@ fn dlg_code_escape_statement() {
     insta::assert_debug_snapshot!(ast);
 }
 
-/// $ choice { "A" { text } "B" { text } } → choice([Option("A", fn() {...}), Option("B", fn() {...})])
+/// $ choice { "A" { text } "B" { text } } → a choice of two options, its run(), and the next dialogue
 #[test]
 fn dlg_choice_basic() {
     let ast = lower_src(
@@ -471,8 +471,7 @@ fn dlg_interpolation_member_access_preserved() {
     insta::assert_debug_snapshot!(ast);
 }
 
-/// DLG-03: Choice label localization key emitted as second arg to Option().
-/// Without fix, key was discarded with `let _ = key`.
+/// A choice label keeps its text as it is written, for its localization key.
 #[test]
 fn dlg_choice_label_key_emitted() {
     // Choice arms: "label" [#key] { body } — no => separator

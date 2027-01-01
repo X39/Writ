@@ -417,7 +417,10 @@ entity Narrator {}
 fn helper() -> int { 42 }
 
 pub fn main() -> int {
-    ::choice([ ::ChoiceOption("Pick A", "a", fn() { ::log::info("chose A"); }) ]);
+    ::choice(new Choice { options: [ new ChoiceOpt {
+        label: new Text { key: "a", text: "Pick A" },
+        body: fn() -> Option<fn()> { ::log::info("chose A"); null },
+    } ] });
     helper()
 }
 "#;

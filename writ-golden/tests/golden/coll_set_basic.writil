@@ -3,7 +3,7 @@
     .type "Set" class pub {
         .field "items" array<T0>
     }
-    .impl Set : contract_50331684 {
+    .impl Set : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int

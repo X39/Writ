@@ -2,7 +2,7 @@
     .extern "writ-runtime" "1.0.0"
     .type "Guard" entity {
     }
-    .impl Guard : contract_50331684 {
+    .impl Guard : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int

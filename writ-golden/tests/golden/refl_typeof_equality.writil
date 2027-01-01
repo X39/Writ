@@ -6,7 +6,7 @@
     .type "Beta" struct {
         .field "b" int readonly
     }
-    .impl Alpha : contract_50331684 {
+    .impl Alpha : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int
@@ -27,7 +27,7 @@
             RET r4
         }
     }
-    .impl Beta : contract_50331684 {
+    .impl Beta : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int

@@ -530,11 +530,11 @@ fn extern_fn_emits_externdef() {
 }
 
 // =========================================================
-// ChoiceOption rename tests
+// The types of a choice come from writ-runtime
 // =========================================================
 
 #[test]
-fn choice_option_emits_externdef() {
+fn a_choice_makes_the_types_of_the_runtime() {
     let (builder, diags) = emit_src(
         r#"
         dlg ask(narrator: Entity) {
@@ -547,14 +547,18 @@ fn choice_option_emits_externdef() {
         "#,
     );
     assert!(diags.is_empty(), "unexpected emit diags: {:?}", diags);
-    // At least one ExternDef row must be named "ChoiceOption"
-    let has_choice_option = builder
-        .extern_defs
-        .iter()
-        .any(|row| builder.string_heap.get_str(row.name) == "ChoiceOption");
+    for name in ["Choice", "ChoiceOpt", "Text"] {
+        let refs = builder.finalized_type_refs().iter();
+        let mut names = refs.map(|row| builder.string_heap.get_str(row.name));
+        assert!(names.any(|found| found == name), "no TypeRef to {name}");
+    }
+    // `run` of the kind calls `choice`, not the dialogue.
     assert!(
-        has_choice_option,
-        "expected ExternDef named ChoiceOption, got: {:?}",
+        !builder
+            .extern_defs
+            .iter()
+            .any(|row| builder.string_heap.get_str(row.name).starts_with("choice")),
+        "unexpected ExternDef, got: {:?}",
         builder
             .extern_defs
             .iter()

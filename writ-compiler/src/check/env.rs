@@ -452,12 +452,14 @@ impl TypeEnv {
             }
         }
 
-        // Inject synthetic FnSig entries for dialogue builtins (say, say_localized, choice, ChoiceOption).
+        // Inject synthetic FnSig entries for dialogue builtins (say, say_localized, choice).
         // These are injected by inject_dialogue_namespace in the resolver — no AST entry exists.
         let int_ty = interner.int();
         let entity_ty = interner.any_entity();
-        let fn_void_void = interner.func(vec![], void_ty);
-        let array_int_ty = interner.array(int_ty);
+        let selected_ty = interner.option(int_ty);
+        let choice_kind = resolved.def_map.get("writ::ChoiceKind");
+        let choice_kind = choice_kind.expect("writ-runtime has the contract ChoiceKind");
+        let choice_kind = interner.contract(choice_kind);
 
         #[allow(clippy::type_complexity)] // dialogue signature table is a static data literal
         let dialogue_sigs: &[(&str, Vec<(&str, Ty)>, Ty)] = &[
@@ -475,16 +477,7 @@ impl TypeEnv {
                 ],
                 void_ty,
             ),
-            ("choice", vec![("options", array_int_ty)], int_ty),
-            (
-                "ChoiceOption",
-                vec![
-                    ("label", string_ty),
-                    ("key", string_ty),
-                    ("body", fn_void_void),
-                ],
-                int_ty,
-            ),
+            ("choice", vec![("kind", choice_kind)], selected_ty),
         ];
 
         for (name, params, ret) in dialogue_sigs {

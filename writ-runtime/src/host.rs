@@ -1,6 +1,7 @@
 use crate::entity::{ComponentType, ComponentValues, EntityType};
 use crate::gc::GcStats;
 use crate::host_entities::HostEntities;
+use crate::shown::Shown;
 use crate::value::{EntityId, TaskId, Value};
 
 /// Actions the host can request after a debug hook fires.
@@ -50,6 +51,19 @@ pub enum HostRequest {
         /// other values are formatted as strings. Hosts should use `display_args` for
         /// display purposes (e.g. say() output) rather than formatting `args` directly.
         display_args: Vec<String>,
+    },
+    /// Show a choice. The answer is the number of the option that is selected, counted from
+    /// 0, or `Value::Void` if none is.
+    ///
+    /// The type `writ::Choice` is the basic choice. A host that does not know the type of the
+    /// kind has to answer with an error that names it, and must not show it like a basic
+    /// choice: an option that the kind meant to lock could then be selected.
+    Choice {
+        task_id: TaskId,
+        /// The value that the script gave to `choice`, without its `options`.
+        kind: Shown,
+        /// Each option without its `body`. The `label` is a `Text`: see `Shown::text`.
+        options: Vec<Shown>,
     },
     /// Make an entity of this type. The answer is its handle, `EntityHandle`: what it
     /// contains is up to the host, but it must never name another entity later.
@@ -370,6 +384,10 @@ impl RuntimeHost for NullHost {
         }
         match req {
             HostRequest::ExternCall { .. } => HostResponse::Value(Value::Void),
+            HostRequest::Choice { kind, .. } => match kind.must_be_basic() {
+                Ok(()) => HostResponse::Value(Value::Void),
+                Err(error) => HostResponse::Error(error),
+            },
             _ => HostResponse::Confirmed,
         }
     }

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use writ_runtime::host::HostError;
 use writ_runtime::{
     ComponentType, ComponentValues, EntityId, EntityType, HostRequest, HostResponse, Runtime,
-    RuntimeHost, TaskId, Value,
+    RuntimeHost, Shown, ShownValue, TaskId, Value,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -89,6 +89,59 @@ pub struct WireComponentField {
     pub value: WireValue,
 }
 
+/// A struct or a class with all that is in it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireShown {
+    /// With its namespace, such as `writ::Choice`.
+    pub type_name: String,
+    pub fields: Vec<WireShownField>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireShownField {
+    pub name: String,
+    pub value: WireShownValue,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum WireShownValue {
+    Null,
+    Int {
+        value: String,
+    },
+    Float {
+        value: f64,
+    },
+    Bool {
+        value: bool,
+    },
+    String {
+        value: String,
+    },
+    Entity {
+        index: u32,
+        generation: u32,
+    },
+    Object {
+        value: WireShown,
+    },
+    #[serde(rename_all = "camelCase")]
+    Variant {
+        type_name: String,
+        /// Counted from 0.
+        variant: u16,
+        values: Vec<WireShownValue>,
+    },
+    Array {
+        values: Vec<WireShownValue>,
+    },
+    /// What only the script can use, such as a function.
+    Opaque,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WireRequest {
@@ -109,6 +162,14 @@ pub enum WireOperation {
         name: String,
         extern_index: u32,
         args: Vec<WireValue>,
+    },
+    /// The answer is a value: the number of the selected option, or void if none is. For a
+    /// kind that the host does not know, it is an error that names the type.
+    Choice {
+        /// Without its `options`.
+        kind: WireShown,
+        /// Each without its `body`.
+        options: Vec<WireShown>,
     },
     EntitySpawn {
         entity_type: WireEntityType,
@@ -261,6 +322,17 @@ pub fn request_to_wire<H: RuntimeHost>(
                     .collect(),
             },
         ),
+        HostRequest::Choice {
+            task_id,
+            kind,
+            options,
+        } => (
+            *task_id,
+            WireOperation::Choice {
+                kind: shown_to_wire(kind),
+                options: options.iter().map(shown_to_wire).collect(),
+            },
+        ),
         HostRequest::EntitySpawn {
             task_id,
             entity_type,
@@ -371,6 +443,52 @@ pub fn request_to_wire<H: RuntimeHost>(
         id,
         task: handle(task_id),
         operation,
+    }
+}
+
+fn shown_to_wire(shown: &Shown) -> WireShown {
+    let field = |(name, value): &(String, ShownValue)| WireShownField {
+        name: name.clone(),
+        value: shown_value_to_wire(value),
+    };
+    WireShown {
+        type_name: shown.type_name.clone(),
+        fields: shown.fields.iter().map(field).collect(),
+    }
+}
+
+fn shown_value_to_wire(value: &ShownValue) -> WireShownValue {
+    let all = |values: &[ShownValue]| values.iter().map(shown_value_to_wire).collect();
+    match value {
+        ShownValue::Null => WireShownValue::Null,
+        ShownValue::Int(number) => WireShownValue::Int {
+            value: number.to_string(),
+        },
+        ShownValue::Float(value) => WireShownValue::Float { value: *value },
+        ShownValue::Bool(value) => WireShownValue::Bool { value: *value },
+        ShownValue::String(text) => WireShownValue::String {
+            value: text.clone(),
+        },
+        ShownValue::Entity(entity) => WireShownValue::Entity {
+            index: entity.index,
+            generation: entity.generation,
+        },
+        ShownValue::Object(shown) => WireShownValue::Object {
+            value: shown_to_wire(shown),
+        },
+        ShownValue::Variant {
+            type_name,
+            variant,
+            values,
+        } => WireShownValue::Variant {
+            type_name: type_name.clone(),
+            variant: *variant,
+            values: all(values),
+        },
+        ShownValue::Array(values) => WireShownValue::Array {
+            values: all(values),
+        },
+        ShownValue::Opaque => WireShownValue::Opaque,
     }
 }
 

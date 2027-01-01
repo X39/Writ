@@ -4,7 +4,7 @@
         .field "x" int readonly
         .field "y" int readonly
     }
-    .impl Point : contract_50331684 {
+    .impl Point : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int

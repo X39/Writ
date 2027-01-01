@@ -1363,31 +1363,75 @@ where
                         });
 
                     // --- Dialogue choice parser (after $ choice consumed) ---
+                    // A quoted text may have a key, as long as it is the whole value.
+                    let choice_text = select! { Token::StringLit(s) => cst::Expr::StringLit(s) }
+                        .map_with(|s, e| (s, e.span()))
+                        .then(loc_key.clone().or_not())
+                        .then_ignore(choice((just(Token::Comma), just(Token::RParen))).rewind());
+                    let choice_arg = select! { Token::Ident(name) => name }
+                        .map_with(|n, e| (n, e.span()))
+                        .then_ignore(just(Token::Colon))
+                        .then(choice((
+                            choice_text,
+                            expr.clone().map(|value| (value, None)),
+                        )))
+                        .map_with(|(name, (value, loc_key)), e| {
+                            (
+                                cst::DlgChoiceArg {
+                                    name,
+                                    value,
+                                    loc_key,
+                                },
+                                e.span(),
+                            )
+                        });
+                    let choice_args = choice_arg
+                        .separated_by(just(Token::Comma))
+                        .allow_trailing()
+                        .collect::<Vec<_>>()
+                        .delimited_by(just(Token::LParen), just(Token::RParen))
+                        .or_not()
+                        .map(Option::unwrap_or_default);
+
                     let choice_arm = select! { Token::StringLit(s) => s }
                         .map_with(|s, e| (s, e.span()))
                         .then(loc_key.clone().or_not())
+                        .then(choice_args.clone())
                         .then(
                             dlg_lines
                                 .clone()
                                 .delimited_by(just(Token::LBrace), just(Token::RBrace)),
                         )
-                        .map_with(|((label, loc_key), body), e| {
+                        .map_with(|(((label, loc_key), args), body), e| {
                             (
                                 cst::DlgChoiceArm {
                                     label,
                                     loc_key,
+                                    args,
                                     body,
                                 },
                                 e.span(),
                             )
                         });
 
-                    let dlg_choice = choice_arm
-                        .repeated()
-                        .at_least(1)
-                        .collect::<Vec<_>>()
-                        .delimited_by(just(Token::LBrace), just(Token::RBrace))
-                        .map_with(|arms, e| (cst::DlgChoice { arms }, e.span()));
+                    let choice_kind = type_expr()
+                        .delimited_by(just(Token::Lt), just(Token::Gt))
+                        .then(choice_args)
+                        .or_not();
+                    let dlg_choice = choice_kind
+                        .then(
+                            choice_arm
+                                .repeated()
+                                .collect::<Vec<_>>()
+                                .delimited_by(just(Token::LBrace), just(Token::RBrace)),
+                        )
+                        .map_with(|(kind, arms), e| {
+                            let (kind, args) = match kind {
+                                Some((kind, args)) => (Some(kind), args),
+                                None => (None, Vec::new()),
+                            };
+                            (cst::DlgChoice { kind, args, arms }, e.span())
+                        });
 
                     // --- Dollar escape parser ---
                     // $ if | $ match | $ choice | $ { block } | $ stmt;
@@ -1400,7 +1444,7 @@ where
                         just(Token::KwMatch)
                             .ignore_then(dlg_match)
                             .map_with(|dm, e| (cst::DlgLine::Match(dm), e.span())),
-                        // $ choice { arms }
+                        // $ choice[<Kind>[(args)]] { arms }
                         // "choice" is Ident("choice"), not a keyword
                         select! { Token::Ident("choice") => () }
                             .ignore_then(dlg_choice)

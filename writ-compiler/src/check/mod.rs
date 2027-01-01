@@ -94,6 +94,7 @@ pub fn typecheck(
         current_bounds: Vec::new(),
         current_namespace: String::new(),
         in_dialogue: false,
+        choice_texts: FxHashMap::default(),
         flow: Default::default(),
         rounds: Vec::new(),
     };

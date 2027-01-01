@@ -3,15 +3,17 @@
     .type "Narrator" entity {
     }
     .type "__closure_0" class {
-        .method "__invoke_0" () -> void static {
+        .method "__invoke_0" () -> writ::Option<fn()> static {
             .reg r0 void
             .reg r1 string
-            LOAD_STRING r1, 2555  ; line:10 col:53
+            .reg r2 writ::Option<void>
+            LOAD_STRING r1, 2634  ; line:12 col:38
             CALL_EXTERN r0, 268435457, r1, 1
-            RET_VOID
+            LOAD_NULL r2  ; line:12 col:62
+            RET r2
         }
     }
-    .impl Narrator : contract_50331684 {
+    .impl Narrator : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int
@@ -20,31 +22,34 @@
         }
     }
     .extern_fn "log::info" (string) -> void "log::info" pub
-    .extern_fn "choice" (array<int>) -> int "choice" pub
-    .extern_fn "ChoiceOption" (string, string, fn()) -> int "ChoiceOption" pub
+    .extern_fn "choice" (ChoiceKind) -> writ::Option<int> "choice" pub
     .method "helper" () -> int static {
         .reg r0 int
         LOAD_INT r0, 42  ; line:7 col:22
         RET r0
     }
     .method "main" () -> int pub static {
-        .reg r0 int
-        .reg r1 array<int>
-        .reg r2 int
+        .reg r0 writ::Option<int>
+        .reg r1 array<ChoiceOpt>
+        .reg r2 string
         .reg r3 string
-        .reg r4 string
-        .reg r5 fn()
+        .reg r4 Text
+        .reg r5 fn() -> writ::Option<fn()>
         .reg r6 void
-        .reg r7 int
-        LOAD_STRING r3, 2540  ; line:10 col:5
-        LOAD_STRING r4, 2550
+        .reg r7 ChoiceOpt
+        .reg r8 Choice
+        .reg r9 int
+        LOAD_STRING r2, 2619  ; line:10 col:5
+        LOAD_STRING r3, 2624
+        NEW r4, 50331669, 2, r2
         LOAD_NULL r6
         NEW_DELEGATE r5, 117440516, r6
-        CALL_EXTERN r2, 268435459, r3, 3
-        ARRAY_INIT r1, 0, 1, r2
-        CALL_EXTERN r0, 268435458, r1, 1
-        CALL r7, 117440514, r8, 0  ; line:11 col:5
-        RET r7
+        NEW r7, 50331670, 2, r4
+        ARRAY_INIT r1, 4294967295, 1, r7
+        NEW r8, 50331671, 1, r1
+        CALL_EXTERN r0, 268435458, r8, 1
+        CALL r9, 117440514, r10, 0  ; line:14 col:5
+        RET r9
     }
     .export "main" method 117440515
 }

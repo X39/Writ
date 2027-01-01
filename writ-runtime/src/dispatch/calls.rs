@@ -2,11 +2,14 @@ use crate::entity::EntityType;
 use crate::frame::Ending;
 use crate::full_type::FullType;
 use crate::heap::HeapObject;
-use crate::host::RequestId;
+use crate::host::{HostRequest, HostResponse, RequestId};
+use crate::shown::Reader;
 use crate::type_specs::{NominalSpace, entity_type_key};
 use crate::value::Value;
+use writ_module::signature::TypeSignature;
+use writ_module::tables::TableId;
 
-use super::entities::entity_type;
+use super::entities::{ask, entity_type, or_end};
 use super::unwind::{self, Step, Surroundings};
 use super::{DispatchTarget, ExecContext, ExecutionResult, IntrinsicId, helpers, intrinsics};
 
@@ -330,6 +333,10 @@ pub(super) fn exec_call_extern(
         }
     }
 
+    if is_choice(ctx, extern_idx) {
+        return exec_choice(ctx, r_dst, &args);
+    }
+
     // The types of the entities, for their names. The host may answer later, so they come
     // before anything runs.
     let mut entity_types = Vec::new();
@@ -445,6 +452,81 @@ pub(super) fn exec_call_extern(
             ExecutionResult::Suspended(req_id)
         }
     }
+}
+
+/// Whether a call goes to the `choice` of spec 1.14.4, which takes any `ChoiceKind`.
+fn is_choice(ctx: &ExecContext<'_>, extern_idx: u32) -> bool {
+    let module = &ctx.modules[ctx.current_module_idx].module;
+    let read = |offset| writ_module::heap::read_string(&module.string_heap, offset).ok();
+    let row = (extern_idx & 0x00FF_FFFF).checked_sub(1);
+    let Some(function) = row.and_then(|row| module.extern_defs.get(row as usize)) else {
+        return false;
+    };
+    if read(function.name) != Some("choice") {
+        return false;
+    }
+    let signature = writ_module::heap::read_blob(&module.blob_heap, function.signature);
+    let signature = signature
+        .ok()
+        .map(writ_module::signature::decode_method_signature);
+    let Some(Ok((params, _))) = signature else {
+        return false;
+    };
+    let [TypeSignature::Named(contract)] = params[..] else {
+        return false;
+    };
+    let row = contract.row_index().unwrap_or(0).wrapping_sub(1) as usize;
+    let name = match TableId::from_u8(contract.table_id()) {
+        Some(TableId::TypeRef) => module.type_refs.get(row).map(|row| row.name),
+        Some(TableId::ContractDef) => module.contract_defs.get(row).map(|row| row.name),
+        _ => None,
+    };
+    name.and_then(read) == Some("ChoiceKind")
+}
+
+/// Show a choice and give the number of the option that is selected, or `null`.
+fn exec_choice(ctx: &mut ExecContext<'_>, r_dst: u16, args: &[Value]) -> ExecutionResult {
+    // While the task waited, somebody may have changed the value. What was shown counts.
+    let questions = &ctx.task.questions;
+    let mut shown = questions.answered.iter().map(|(request, _)| request);
+    let shown = shown.find(|request| matches!(request, HostRequest::Choice { .. }));
+    let request = match shown {
+        Some(request) if questions.run == ctx.task.instructions_executed => request.clone(),
+        _ => {
+            let value = args.first().copied().unwrap_or_default();
+            match Reader::new(&*ctx.heap, ctx.modules).choice(value) {
+                Ok((kind, options)) => HostRequest::Choice {
+                    task_id: ctx.task.id,
+                    kind,
+                    options,
+                },
+                Err(message) => return ExecutionResult::Crash(message),
+            }
+        }
+    };
+    let HostRequest::Choice { options, .. } = &request else {
+        unreachable!("only a choice is asked here")
+    };
+    let count = options.len();
+    let selected = match or_end!(ask(ctx, request)) {
+        HostResponse::Value(Value::Void) => Value::Void,
+        HostResponse::Value(Value::Int(at)) if (0..count as i64).contains(&at) => {
+            Value::Ref(super::objects::alloc_some(ctx.heap, Value::Int(at)))
+        }
+        HostResponse::Value(Value::Int(at)) => {
+            return ExecutionResult::Crash(format!(
+                "choice: the host selects option {at} of {count}"
+            ));
+        }
+        HostResponse::Error(error) => {
+            return ExecutionResult::Crash(format!("choice: {error:?}"));
+        }
+        other => {
+            return ExecutionResult::Crash(format!("the host answers a choice with {other:?}"));
+        }
+    };
+    ctx.task.call_stack.last_mut().unwrap().registers[r_dst as usize] = selected;
+    ExecutionResult::Continue
 }
 
 pub(super) fn exec_new_delegate(

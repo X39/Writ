@@ -3,16 +3,20 @@
     .type "Narrator" entity {
     }
     .type "__closure_0" class {
-        .method "__invoke_0" () -> void static {
-            RET_VOID
+        .method "__invoke_0" () -> writ::Option<fn()> static {
+            .reg r0 writ::Option<void>
+            LOAD_NULL r0  ; line:12 col:42
+            RET r0
         }
     }
     .type "__closure_1" class {
-        .method "__invoke_1" () -> void static {
-            RET_VOID
+        .method "__invoke_1" () -> writ::Option<fn()> static {
+            .reg r0 writ::Option<void>
+            LOAD_NULL r0  ; line:16 col:42
+            RET r0
         }
     }
-    .impl Narrator : contract_50331684 {
+    .impl Narrator : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int
@@ -22,11 +26,10 @@
     }
     .extern_fn "log::info" (string) -> void "log::info" pub
     .extern_fn "say" (Entity, string) -> void "say" pub
-    .extern_fn "choice" (array<int>) -> int "choice" pub
-    .extern_fn "ChoiceOption" (string, string, fn()) -> int "ChoiceOption" pub
+    .extern_fn "choice" (ChoiceKind) -> writ::Option<int> "choice" pub
     .method "main" () -> void pub static {
         .locals {
-            r0: Narrator "speaker" [8, 202)
+            r0: Narrator "speaker" [8, 238)
         }
         .reg r0 Narrator
         .reg r1 void
@@ -37,43 +40,49 @@
         .reg r6 string
         .reg r7 void
         .reg r8 string
-        .reg r9 int
-        .reg r10 array<int>
-        .reg r11 int
+        .reg r9 writ::Option<int>
+        .reg r10 array<ChoiceOpt>
+        .reg r11 string
         .reg r12 string
-        .reg r13 string
-        .reg r14 fn()
+        .reg r13 Text
+        .reg r14 fn() -> writ::Option<fn()>
         .reg r15 void
-        .reg r16 int
+        .reg r16 ChoiceOpt
         .reg r17 string
         .reg r18 string
-        .reg r19 fn()
-        .reg r20 void
-        .reg r21 int
-        .reg r22 int
+        .reg r19 Text
+        .reg r20 fn() -> writ::Option<fn()>
+        .reg r21 void
+        .reg r22 ChoiceOpt
+        .reg r23 ChoiceOpt
+        .reg r24 ChoiceOpt
+        .reg r25 Choice
         GET_OR_CREATE r0, 33554433  ; line:5 col:5
-        LOAD_STRING r2, 2566  ; line:6 col:5
+        LOAD_STRING r2, 2645  ; line:6 col:5
         CALL_EXTERN r1, 268435457, r2, 1
-        LOAD_STRING r4, 2581  ; line:7 col:5
+        LOAD_STRING r4, 2660  ; line:7 col:5
         MOV r5, r0
         MOV r6, r4
         CALL_EXTERN r3, 268435458, r5, 2
-        LOAD_STRING r8, 2589  ; line:8 col:5
+        LOAD_STRING r8, 2668  ; line:8 col:5
         CALL_EXTERN r7, 268435457, r8, 1
-        LOAD_STRING r12, 2607  ; line:9 col:5
-        LOAD_STRING r13, 2619
+        LOAD_STRING r11, 2686  ; line:9 col:5
+        LOAD_STRING r12, 2695
+        NEW r13, 50331669, 2, r11
         LOAD_NULL r15
         NEW_DELEGATE r14, 117440515, r15
-        CALL_EXTERN r11, 268435460, r12, 3
-        LOAD_STRING r17, 2628
-        LOAD_STRING r18, 2640
-        LOAD_NULL r20
-        NEW_DELEGATE r19, 117440516, r20
-        CALL_EXTERN r16, 268435460, r17, 3
-        MOV r21, r11
-        MOV r22, r16
-        ARRAY_INIT r10, 0, 2, r21
-        CALL_EXTERN r9, 268435459, r10, 1
+        NEW r16, 50331670, 2, r13
+        LOAD_STRING r17, 2707
+        LOAD_STRING r18, 2716
+        NEW r19, 50331669, 2, r17
+        LOAD_NULL r21
+        NEW_DELEGATE r20, 117440516, r21
+        NEW r22, 50331670, 2, r19
+        MOV r23, r16
+        MOV r24, r22
+        ARRAY_INIT r10, 4294967295, 2, r23
+        NEW r25, 50331671, 1, r10
+        CALL_EXTERN r9, 268435459, r25, 1
         RET_VOID
     }
     .export "main" method 117440514

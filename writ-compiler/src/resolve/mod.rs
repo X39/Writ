@@ -65,7 +65,7 @@ fn inject_log_namespace(def_map: &mut def_map::DefMap) {
 /// Inject synthetic ExternFn DefIds for dialogue builtins into the DefMap.
 ///
 /// Unlike log-level builtins which live under the `log::` namespace, dialogue
-/// builtins are root-level: `say`, `say_localized`, `choice`, `ChoiceOption`.
+/// builtins are root-level: `say`, `say_localized`, `choice`.
 fn inject_dialogue_namespace(def_map: &mut def_map::DefMap) {
     use chumsky::span::SimpleSpan;
     use def_map::{DefEntry, DefKind, DefVis};
@@ -134,7 +134,7 @@ pub fn resolve(
     // Inject synthetic log namespace DefIds (log::trace .. log::error).
     inject_log_namespace(&mut def_map);
 
-    // Inject synthetic dialogue builtin DefIds (say, say_localized, choice, ChoiceOption).
+    // Inject synthetic dialogue builtin DefIds (say, say_localized, choice).
     inject_dialogue_namespace(&mut def_map);
 
     // Every definition is there now, so the imports can be read.

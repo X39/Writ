@@ -30,6 +30,7 @@ use writ_diagnostics::{Diagnostic, FileId};
 mod access;
 mod binary;
 mod call;
+mod choice;
 mod construction;
 mod control;
 mod ident;
@@ -82,6 +83,9 @@ pub struct CheckCtx<'def> {
     pub current_namespace: String,
     /// Whether the body of a `dlg` is being checked.
     pub in_dialogue: bool,
+    /// How often each text of a choice without its own localization key came up in this
+    /// dialogue.
+    pub choice_texts: FxHashMap<String, u32>,
     pub flow: Flow,
     /// For every `defer` in a loop around the code: the variables from the first place to
     /// the second belong to a round of the loop.
@@ -530,6 +534,7 @@ pub fn check_expr(ctx: &mut CheckCtx, expr: &AstExpr) -> TypedExpr {
             fields,
             span,
         } => check_new_construction(ctx, ast_ty, fields, *span),
+        AstExpr::Choice(choice) => choice::check_choice(ctx, choice),
         AstExpr::ArrayLit { elements, span } => check_array_lit(ctx, elements, *span),
         AstExpr::Assign {
             target,

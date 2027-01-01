@@ -17,20 +17,37 @@ use chumsky::span::SimpleSpan;
 pub enum AstExpr {
     // --- Literals ---
     /// Integer literal: `42`, `1_000`
-    IntLit { value: i64, span: SimpleSpan },
+    IntLit {
+        value: i64,
+        span: SimpleSpan,
+    },
     /// Float literal: `3.14`, `1.5e10`
-    FloatLit { value: f64, span: SimpleSpan },
+    FloatLit {
+        value: f64,
+        span: SimpleSpan,
+    },
     /// String literal: `"hello"`
-    StringLit { value: String, span: SimpleSpan },
+    StringLit {
+        value: String,
+        span: SimpleSpan,
+    },
     /// Boolean literal: `true`, `false`
-    BoolLit { value: bool, span: SimpleSpan },
+    BoolLit {
+        value: bool,
+        span: SimpleSpan,
+    },
     /// Self literal: `self`
-    SelfLit { span: SimpleSpan },
+    SelfLit {
+        span: SimpleSpan,
+    },
     // NOTE: No NullLit — lowered to path expression Option::None before reaching AST.
 
     // --- Identifiers and paths ---
     /// Identifier: `x`, `foo`
-    Ident { name: String, span: SimpleSpan },
+    Ident {
+        name: String,
+        span: SimpleSpan,
+    },
     /// Path expression: `a::b::c`
     Path {
         segments: Vec<String>,
@@ -202,13 +219,19 @@ pub enum AstExpr {
     // --- Error recovery sentinel ---
     /// Placeholder for recovered lowering errors.
     /// Downstream passes should detect and skip these nodes.
-    Error { span: SimpleSpan },
+    /// The value of a choice in a dialogue (spec 1.14.4).
+    Choice(Box<AstChoice>),
+
+    Error {
+        span: SimpleSpan,
+    },
 }
 
 impl AstExpr {
     /// The place of this expression in the source.
     pub fn span(&self) -> SimpleSpan {
         match self {
+            AstExpr::Choice(choice) => choice.span,
             AstExpr::IntLit { span, .. }
             | AstExpr::FloatLit { span, .. }
             | AstExpr::StringLit { span, .. }
@@ -306,6 +329,52 @@ pub struct AstArg {
     pub name: Option<String>,
     /// The argument value expression.
     pub value: AstExpr,
+    pub span: SimpleSpan,
+}
+
+/// `$ choice<Kind>(args) { options }`. Which fields the types have decides what the values
+/// mean, so that this becomes two kinds of `new` only when the types are known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AstChoice {
+    /// Without one it is the basic `Choice`.
+    pub kind: Option<AstType>,
+    pub args: Vec<AstChoiceArg>,
+    pub options: Vec<AstChoiceOption>,
+    /// The name of the dialogue, for the localization keys.
+    pub dialogue: String,
+    pub span: SimpleSpan,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AstChoiceOption {
+    pub label: AstChoiceText,
+    pub args: Vec<AstChoiceArg>,
+    /// Gives back the dialogue that comes next, or `null`.
+    pub body: Vec<AstStmt>,
+    pub span: SimpleSpan,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AstChoiceArg {
+    pub name: String,
+    pub name_span: SimpleSpan,
+    pub value: AstChoiceValue,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AstChoiceValue {
+    /// A quoted text, which a field of the type `Text` gets with a localization key.
+    Text(AstChoiceText),
+    Code(AstExpr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AstChoiceText {
+    pub value: String,
+    /// As it is written, for the localization key.
+    pub raw: String,
+    /// The key that the script gives.
+    pub key: Option<(String, SimpleSpan)>,
     pub span: SimpleSpan,
 }
 

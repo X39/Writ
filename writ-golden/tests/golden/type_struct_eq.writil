@@ -9,7 +9,7 @@
         .field "g" float readonly
         .field "b" float readonly
     }
-    .impl Point : contract_50331684 {
+    .impl Point : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int
@@ -38,7 +38,7 @@
             RET r7
         }
     }
-    .impl Color : contract_50331684 {
+    .impl Color : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int

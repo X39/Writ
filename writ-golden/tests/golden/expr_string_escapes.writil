@@ -19,14 +19,14 @@
         .reg r5 string
         .reg r6 string
         .reg r7 string
-        LOAD_STRING r0, 2438  ; line:2 col:5
-        LOAD_STRING r1, 2447  ; line:3 col:5
-        LOAD_STRING r2, 2463  ; line:4 col:5
-        LOAD_STRING r3, 2478  ; line:5 col:5
-        LOAD_STRING r4, 2491  ; line:6 col:5
-        LOAD_STRING r5, 2505  ; line:7 col:5
-        LOAD_STRING r6, 2518  ; line:8 col:5
-        LOAD_STRING r7, 2529  ; line:9 col:5
+        LOAD_STRING r0, 2533  ; line:2 col:5
+        LOAD_STRING r1, 2542  ; line:3 col:5
+        LOAD_STRING r2, 2558  ; line:4 col:5
+        LOAD_STRING r3, 2573  ; line:5 col:5
+        LOAD_STRING r4, 2586  ; line:6 col:5
+        LOAD_STRING r5, 2600  ; line:7 col:5
+        LOAD_STRING r6, 2613  ; line:8 col:5
+        LOAD_STRING r7, 2624  ; line:9 col:5
         RET_VOID
     }
 }

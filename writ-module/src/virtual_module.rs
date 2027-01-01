@@ -38,6 +38,8 @@ const FIELD_INFO_TYPEDEF_ROW: u32 = 14;
 const METHOD_INFO_TYPEDEF_ROW: u32 = 15;
 const BOX_TYPEDEF_ROW: u32 = 16;
 const ENTITY_LIST_TYPEDEF_ROW: u32 = 17;
+const TEXT_TYPEDEF_ROW: u32 = 18;
+const CHOICE_OPT_TYPEDEF_ROW: u32 = 19;
 
 fn type_def_token(row: u32) -> MetadataToken {
     MetadataToken::new(TableId::TypeDef.as_u8(), row)
@@ -47,6 +49,17 @@ fn add_typed_field(builder: &mut ModuleBuilder, name: &str, signature: TypeSigna
     let signature = encode_type_signature(&signature)
         .expect("writ-runtime field signature must fit the module format");
     builder.add_field_def(name, &signature, FIELD_FLAG_PUBLIC);
+}
+
+/// A field that scripts can read but not change.
+fn add_read_only_field(
+    builder: &mut ModuleBuilder,
+    name: &str,
+    signature: TypeSignature,
+) -> MetadataToken {
+    let signature = encode_type_signature(&signature)
+        .expect("writ-runtime field signature must fit the module format");
+    builder.add_field_def(name, &signature, FIELD_FLAG_PUBLIC | FIELD_FLAG_READONLY)
 }
 
 fn generic_type(name: &str, args: Vec<TypeSignature>) -> TypeSignature {
@@ -411,6 +424,100 @@ fn add_equality_of_core_types(
 
     let code = equal_fields(eq_contract, &range_fields);
     add_equality(builder, range, range_of(param(0)), 5, &code);
+}
+
+/// The types of the basic choice (spec 2.18.10).
+fn add_choice(
+    builder: &mut ModuleBuilder,
+    choice_kind: MetadataToken,
+    run_signature: &[u8],
+    eq_contract: MetadataToken,
+) {
+    let of_struct = |builder: &mut ModuleBuilder, name: &str| {
+        builder.add_type_def(name, "writ", TypeDefKind::Struct, 0)
+    };
+    let text = of_struct(builder, "Text");
+    assert_eq!(text, type_def_token(TEXT_TYPEDEF_ROW));
+    let text_fields =
+        ["key", "text"].map(|name| add_read_only_field(builder, name, TypeSignature::String));
+
+    let option = of_struct(builder, "ChoiceOpt");
+    assert_eq!(option, type_def_token(CHOICE_OPT_TYPEDEF_ROW));
+    add_read_only_field(builder, "label", named_type(TEXT_TYPEDEF_ROW));
+    let body = add_read_only_field(builder, "body", option_body());
+
+    let choice = of_struct(builder, "Choice");
+    let options = array_of(named_type(CHOICE_OPT_TYPEDEF_ROW));
+    let options = add_read_only_field(builder, "options", options);
+
+    // The host gives the number of the option that is selected, or null.
+    let signature = method_signature(
+        &[TypeSignature::Named(choice_kind)],
+        &option_of(TypeSignature::Int),
+    );
+    let show = builder.add_extern_def("choice", &signature, "choice", PUBLIC_FLAG);
+
+    let branch = |offset| Instruction::BrTrue { r_cond: 2, offset };
+    let nothing_selected = Instruction::Ret { r_src: 1 };
+    let skipped = encoded(&[branch(0), nothing_selected.clone()]).len();
+    let code = [
+        Instruction::CallExtern {
+            r_dst: 1,
+            extern_idx: show.0,
+            r_base: 0,
+            argc: 1,
+        },
+        Instruction::IsSome { r_dst: 2, r_opt: 1 },
+        branch(skipped as i32),
+        nothing_selected,
+        Instruction::Unwrap { r_dst: 2, r_opt: 1 },
+        Instruction::GetField {
+            r_dst: 3,
+            r_obj: 0,
+            field_token: options.0,
+        },
+        Instruction::ArrayLoad {
+            r_dst: 3,
+            r_arr: 3,
+            r_idx: 2,
+        },
+        Instruction::GetField {
+            r_dst: 3,
+            r_obj: 3,
+            field_token: body.0,
+        },
+        Instruction::CallIndirect {
+            r_dst: 3,
+            r_delegate: 3,
+            r_base: 4,
+            argc: 0,
+        },
+        Instruction::Ret { r_src: 3 },
+    ];
+    let implementation = builder.add_impl_def(choice, choice_kind);
+    let mut body = empty_body();
+    body.register_types = vec![0; 5];
+    body.code = encoded(&code);
+    let flags = PUBLIC_FLAG | MUT_SELF_FLAG;
+    builder.add_impl_method(implementation, "run", run_signature, flags, 5, body);
+
+    let code = equal_fields(eq_contract, &text_fields);
+    add_equality(builder, text, named_type(TEXT_TYPEDEF_ROW), 5, &code);
+}
+
+/// `fn() -> Option<fn()>`: what an option does, and where the dialogue goes after it.
+fn option_body() -> TypeSignature {
+    TypeSignature::Function {
+        params: vec![],
+        ret: Box::new(next_dialogue()),
+    }
+}
+
+fn next_dialogue() -> TypeSignature {
+    option_of(TypeSignature::Function {
+        params: vec![],
+        ret: Box::new(TypeSignature::Void),
+    })
 }
 
 /// Build the complete `writ-runtime` virtual module.
@@ -1165,6 +1272,10 @@ pub fn build_writ_runtime_module() -> Module {
     let fieldinfo_attrs_contract = builder.add_contract_def("FieldInfo.attributes", "writ");
     add_intrinsic_contract_method(&mut builder, "attributes");
 
+    // Contract 48: ChoiceKind
+    let choice_kind = builder.add_contract_def("ChoiceKind", "writ");
+    add_typed_contract_method(&mut builder, "run", &[], next_dialogue());
+
     // ────────────────────────────────────────────────────────────────
     // Section 9: Reflection TypeDefs (spec section 2.18.9)
     // ────────────────────────────────────────────────────────────────
@@ -1424,7 +1535,14 @@ pub fn build_writ_runtime_module() -> Module {
     );
 
     // ────────────────────────────────────────────────────────────────
-    // Section 11: Build and return
+    // Section 11: The basic choice (spec section 2.18.10)
+    // ────────────────────────────────────────────────────────────────
+
+    let run_signature = method_signature(&[], &next_dialogue());
+    add_choice(&mut builder, choice_kind, &run_signature, eq_contract);
+
+    // ────────────────────────────────────────────────────────────────
+    // Section 12: Build and return
     // ────────────────────────────────────────────────────────────────
 
     builder.build()
@@ -1565,11 +1683,12 @@ mod tests {
     }
 
     #[test]
-    fn has_exactly_47_contract_defs() {
+    fn has_exactly_48_contract_defs() {
         let module = build_writ_runtime_module();
         // 20 normative/base contracts + 22 reflection accessor contracts
-        // + 2 dynamic invocation contracts + 3 generic/member reflection contracts.
-        assert_eq!(module.contract_defs.len(), 47);
+        // + 2 dynamic invocation contracts + 3 generic/member reflection contracts
+        // + ChoiceKind.
+        assert_eq!(module.contract_defs.len(), 48);
     }
 
     #[test]
@@ -1600,6 +1719,7 @@ mod tests {
         assert!(names.contains(&"Speaker"));
         assert!(names.contains(&"Reflectable"));
         assert!(names.contains(&"Hashable"));
+        assert!(names.contains(&"ChoiceKind"));
     }
 
     #[test]
@@ -1614,7 +1734,7 @@ mod tests {
     #[test]
     fn each_contract_has_one_method() {
         let module = build_writ_runtime_module();
-        assert_eq!(module.contract_methods.len(), 47);
+        assert_eq!(module.contract_methods.len(), 48);
 
         // Verify slot assignments are all 0
         for cm in &module.contract_methods {
@@ -1649,6 +1769,7 @@ mod tests {
             "into",
             "message",
             "speaker_name",
+            "run",
         ];
         for name in &expected {
             assert!(
@@ -1795,8 +1916,8 @@ mod tests {
             .iter()
             .filter(|row| row.contract.table_id() == TableId::TypeSpec.as_u8())
             .collect();
-        // The operators of the built-in types, and `==` of Option, Result and Range.
-        assert_eq!(specialized_impls.len(), 36 + 3);
+        // The operators of the built-in types, and `==` of Option, Result, Range and Text.
+        assert_eq!(specialized_impls.len(), 36 + 4);
 
         assert_eq!(
             contract_specialization_for_method(&module, "int_into_float"),
@@ -1833,14 +1954,14 @@ mod tests {
     }
 
     #[test]
-    fn type_defs_include_all_seventeen_types() {
+    fn type_defs_include_all_twenty_types() {
         let module = build_writ_runtime_module();
         let type_names: Vec<&str> = module
             .type_defs
             .iter()
             .map(|t| str_from_heap(&module, t.name))
             .collect();
-        assert_eq!(module.type_defs.len(), 17);
+        assert_eq!(module.type_defs.len(), 20);
         assert!(type_names.contains(&"Option"));
         assert!(type_names.contains(&"Result"));
         assert!(type_names.contains(&"Range"));
@@ -1858,6 +1979,9 @@ mod tests {
         assert!(type_names.contains(&"MethodInfo"));
         assert!(type_names.contains(&"Box"));
         assert!(type_names.contains(&"EntityList"));
+        assert!(type_names.contains(&"Text"));
+        assert!(type_names.contains(&"ChoiceOpt"));
+        assert!(type_names.contains(&"Choice"));
     }
 
     #[test]
@@ -2091,8 +2215,8 @@ mod tests {
     fn all_intrinsic_methods_have_intrinsic_flag() {
         let module = build_writ_runtime_module();
         for method in &module.method_defs {
-            // Only the `==` of Option, Result and Range has code.
-            if str_from_heap(&module, method.name) == "eq" {
+            // Only the `==` of the types here and the basic choice have code.
+            if matches!(str_from_heap(&module, method.name), "eq" | "run") {
                 continue;
             }
             assert!(

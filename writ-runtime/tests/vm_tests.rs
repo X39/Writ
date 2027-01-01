@@ -2405,8 +2405,8 @@ fn call_virt_user_defined_contract_dispatch_table_populated() {
     let dispatch_table = runtime.dispatch_table();
     assert_eq!(
         dispatch_table.len(),
-        75,
-        "dispatch table should have 74 entries of writ-runtime + 1 user entry"
+        77,
+        "dispatch table should have 76 entries of writ-runtime + 1 user entry"
     );
 }
 

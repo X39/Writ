@@ -85,6 +85,8 @@ pub struct ExternHost {
     /// Fallback for non-extern HostRequests (entity spawn, field read, etc.).
     /// If None, `entities` answers.
     entity_handler: Option<Box<dyn FnMut(RequestId, &HostRequest) -> HostResponse + Send + Sync>>,
+    /// Shows choices. Without it, nothing is ever selected.
+    choice_handler: Option<Box<dyn FnMut(RequestId, &HostRequest) -> HostResponse + Send + Sync>>,
     /// The entities that scripts make, if no handler keeps them.
     pub entities: HostEntities,
 }
@@ -112,6 +114,7 @@ pub struct ExternRegistry {
     handlers: FxHashMap<String, ExternHandler>,
     log_handler: Option<Box<dyn FnMut(LogLevel, &str) + Send + Sync>>,
     entity_handler: Option<Box<dyn FnMut(RequestId, &HostRequest) -> HostResponse + Send + Sync>>,
+    choice_handler: Option<Box<dyn FnMut(RequestId, &HostRequest) -> HostResponse + Send + Sync>>,
 }
 
 impl ExternRegistry {
@@ -120,6 +123,7 @@ impl ExternRegistry {
             handlers: FxHashMap::default(),
             log_handler: None,
             entity_handler: None,
+            choice_handler: None,
         }
     }
 
@@ -179,6 +183,16 @@ impl ExternRegistry {
         self
     }
 
+    /// Set a handler for `HostRequest::Choice`. If not set, nothing is ever selected in a
+    /// basic choice, and any other kind is an error.
+    pub fn with_choice_handler(
+        &mut self,
+        handler: impl FnMut(RequestId, &HostRequest) -> HostResponse + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.choice_handler = Some(Box::new(handler));
+        self
+    }
+
     /// Validate that all extern functions declared in the module have registered handlers.
     ///
     /// Returns a list of unhandled extern names. An empty vec means all externs are covered.
@@ -229,6 +243,7 @@ impl ExternRegistry {
             deferred_queue: Vec::new(),
             log_handler: self.log_handler,
             entity_handler: self.entity_handler,
+            choice_handler: self.choice_handler,
             entities: HostEntities::default(),
         }
     }
@@ -355,6 +370,14 @@ impl RuntimeHost for ExternHost {
                     HostResponse::Value(Value::Void)
                 }
             }
+
+            HostRequest::Choice { kind, .. } => match &mut self.choice_handler {
+                Some(handler) => handler(id, req),
+                None => match kind.must_be_basic() {
+                    Ok(()) => HostResponse::Value(Value::Void),
+                    Err(error) => HostResponse::Error(error),
+                },
+            },
 
             // Entity/lifecycle requests — delegate to entity_handler or use defaults
             req => {

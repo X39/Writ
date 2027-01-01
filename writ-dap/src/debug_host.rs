@@ -298,7 +298,6 @@ impl RuntimeHost for DebugHost {
                 let name = self.resolve_extern_name(*extern_idx);
                 match name {
                     "say" | "say_localized" => HostResponse::Value(Value::Void),
-                    "choice" => HostResponse::Value(Value::Int(0)),
                     "log::trace" => {
                         let msg = display_args.first().cloned().unwrap_or_default();
                         self.on_log(LogLevel::Trace, &msg);
@@ -327,6 +326,11 @@ impl RuntimeHost for DebugHost {
                     _ => HostResponse::Value(Value::Void),
                 }
             }
+            HostRequest::Choice { kind, options, .. } => match kind.must_be_basic() {
+                Ok(()) if options.is_empty() => HostResponse::Value(Value::Void),
+                Ok(()) => HostResponse::Value(Value::Int(0)),
+                Err(error) => HostResponse::Error(error),
+            },
             _ => HostResponse::Confirmed,
         }
     }

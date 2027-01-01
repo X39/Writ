@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use writ_diagnostics::{Diagnostic, FileId};
 
 use crate::resolve::error::ResolutionError;
-use crate::resolve::prelude::is_prelude_name;
+use crate::resolve::prelude::{CHOICE_TYPE_NAMES, is_prelude_name};
 
 /// A unique identifier for a definition, allocated from an arena.
 pub type DefId = id_arena::Id<DefEntry>;
@@ -249,7 +249,8 @@ impl DefMap {
                 _ => return Found::Several(found.into_iter().map(|(def_id, _)| def_id).collect()),
             }
         }
-        let prelude = is_prelude_name(name).then(|| self.get(&format!("writ::{name}")));
+        let is_known = is_prelude_name(name) || CHOICE_TYPE_NAMES.contains(&name);
+        let prelude = is_known.then(|| self.get(&format!("writ::{name}")));
         prelude
             .flatten()
             .map_or(Found::Nothing, |def_id| Found::One(def_id, None))

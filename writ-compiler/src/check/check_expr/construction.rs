@@ -29,7 +29,35 @@ pub(super) fn check_new_construction(
         };
     }
 
-    // Get the DefId and expected fields
+    let Some(target) = construction_target(ctx, resolved_ty, span) else {
+        return TypedExpr::Error {
+            ty: ctx.interner.error(),
+            span,
+        };
+    };
+    let given = fields.iter().map(|field| Given {
+        name: field.name.clone(),
+        name_span: field.name_span,
+        value: check_expr(ctx, &field.value),
+    });
+    let given = given.collect();
+    construct(ctx, resolved_ty, target, given, span)
+}
+
+/// A field of a new object and its value.
+pub(super) struct Given {
+    pub name: String,
+    pub name_span: SimpleSpan,
+    pub value: TypedExpr,
+}
+
+/// What `new` has to know of a type: its definition and its fields. For a type that cannot
+/// be made it is an error.
+pub(super) fn construction_target(
+    ctx: &mut CheckCtx,
+    resolved_ty: Ty,
+    span: SimpleSpan,
+) -> Option<(DefId, Vec<FieldSig>)> {
     let (def_id, mut expected_fields) = match ctx.interner.kind(resolved_ty).clone() {
         TyKind::Struct(did) => {
             let fields = ctx
@@ -51,10 +79,7 @@ pub(super) fn check_new_construction(
         }
         TyKind::Entity(did) => {
             if !is_full_entity_type(ctx, resolved_ty, did, span) {
-                return TypedExpr::Error {
-                    ty: ctx.interner.error(),
-                    span,
-                };
+                return None;
             }
             let fields = ctx
                 .type_env
@@ -74,10 +99,7 @@ pub(super) fn check_new_construction(
                 file: ctx.current_file,
                 help: Some("new requires a struct, class, or entity type".to_string()),
             });
-            return TypedExpr::Error {
-                ty: ctx.interner.error(),
-                span,
-            };
+            return None;
         }
     };
 
@@ -94,6 +116,17 @@ pub(super) fn check_new_construction(
         }
     }
 
+    Some((def_id, expected_fields))
+}
+
+/// Make an object of a type with these values. The other fields get their defaults.
+pub(super) fn construct(
+    ctx: &mut CheckCtx,
+    resolved_ty: Ty,
+    (def_id, expected_fields): (DefId, Vec<FieldSig>),
+    given: Vec<Given>,
+    span: SimpleSpan,
+) -> TypedExpr {
     // Emit W0006 if the constructed type is deprecated and defined in a different file.
     if let Some(msg) = ctx.type_env.deprecated_items.get(&def_id) {
         let entry = ctx.def_map.get_entry(def_id);
@@ -115,8 +148,8 @@ pub(super) fn check_new_construction(
     // Check explicit initializers once, retaining only the first initializer
     // for each known field. The final TypedExpr::New is normalized below.
     let mut explicit_fields: Vec<(String, SimpleSpan, TypedExpr)> = Vec::new();
-    for field in fields {
-        let typed_value = check_expr(ctx, &field.value);
+    for field in given {
+        let typed_value = field.value;
         let value_ty = typed_value.ty();
 
         // Find this field in the expected fields

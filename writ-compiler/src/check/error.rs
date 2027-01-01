@@ -157,6 +157,25 @@ pub enum TypeError {
         span: SimpleSpan,
         file: FileId,
     },
+    /// `$ choice<Kind>` needs a type that fits (spec 1.14.4.2).
+    NoChoiceKind {
+        kind: String,
+        reason: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    /// The compiler gives this field its value.
+    FilledByChoice {
+        field: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
+    /// `#key` after a text for a field that is no `Text`.
+    KeyWithoutText {
+        field: String,
+        span: SimpleSpan,
+        file: FileId,
+    },
     /// An entity can only be made or found by its full type.
     EntityTypeNotFull {
         found: String,
@@ -561,6 +580,28 @@ impl From<TypeError> for Diagnostic {
                 Diagnostic::error(code::E0137, message)
                     .with_primary(file, span, "read too early")
                     .with_help(format!("declare `{name}` above, since variables start in the order in which they are written"))
+                    .build()
+            }
+            TypeError::NoChoiceKind {
+                kind,
+                reason,
+                span,
+                file,
+            } => Diagnostic::error(code::E0138, format!("`{kind}` is no kind of choice"))
+                .with_primary(file, span, reason)
+                .with_help("a kind implements `ChoiceKind` and has a field `options`, an array of its type of option, which has `label: Text` and `body: fn() -> Option<fn()>`")
+                .build(),
+            TypeError::FilledByChoice { field, span, file } => {
+                let message = format!("the choice itself gives `{field}` its value");
+                Diagnostic::error(code::E0139, message)
+                    .with_primary(file, span, "this cannot be given in parentheses")
+                    .build()
+            }
+            TypeError::KeyWithoutText { field, span, file } => {
+                let message = format!("`{field}` is no `Text`, so its value has no localization key");
+                Diagnostic::error(code::E0140, message)
+                    .with_primary(file, span, "for a text for the player only")
+                    .with_help(format!("remove the key, or declare `{field}: Text`"))
                     .build()
             }
             TypeError::EntityTypeNotFull {

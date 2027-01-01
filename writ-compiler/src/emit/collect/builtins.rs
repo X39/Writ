@@ -5,6 +5,7 @@ use rustc_hash::FxHashSet;
 use crate::resolve::def_map::{DefId, DefMap};
 
 use crate::emit::module_builder::ModuleBuilder;
+use writ_module::signature::{TypeSignature, encode_method_signature};
 
 // =============================================================================
 // Synthetic log-level ExternDef injection
@@ -54,6 +55,19 @@ pub fn inject_log_extern_defs(
 // Synthetic dialogue-builtin ExternDef injection
 // =============================================================================
 
+fn choice_signature(def_map: &DefMap, builder: &ModuleBuilder) -> Vec<u8> {
+    let kind = def_map.get("writ::ChoiceKind");
+    let kind = kind.and_then(|kind| builder.token_for_def(kind));
+    let kind = kind.expect("writ-runtime has the contract ChoiceKind");
+    let selected = TypeSignature::Generic {
+        namespace: "writ".to_string(),
+        name: "Option".to_string(),
+        args: vec![TypeSignature::Int],
+    };
+    let kind = TypeSignature::Named(writ_module::MetadataToken(kind.0));
+    encode_method_signature(&[kind], &selected).expect("the signature is short")
+}
+
 /// Inject ExternDef rows for synthetic dialogue builtin functions that are
 /// actually referenced by the source code.
 ///
@@ -67,27 +81,22 @@ pub fn inject_dialogue_extern_defs(
     called_ids: &FxHashSet<DefId>,
 ) {
     // Build sig blobs for each dialogue builtin.
-    let builtins: &[(&str, Vec<u8>)] = &[
+    let sig_bytes = |name: &str, builder: &ModuleBuilder| match name {
         // say(speaker: Entity, text: string) -> void: 2 params, entity, string, void return
-        ("say", vec![0x02, 0x00, 0x05, 0x04, 0x00]),
+        "say" => vec![0x02, 0x00, 0x05, 0x04, 0x00],
         // say_localized(speaker: Entity, key: string, fallback: string) -> void: 3 params, entity, string, string, void return
-        ("say_localized", vec![0x03, 0x00, 0x05, 0x04, 0x04, 0x00]),
-        // choice(options: Array<int>) -> int: 1 param, Array<int>, int return
-        ("choice", vec![0x01, 0x00, 0x20, 0x01, 0x01]),
-        // ChoiceOption(label: string, key: string, body: fn() -> void) -> int:
-        // 3 params, string, string, inline fn() -> void, int return
-        (
-            "ChoiceOption",
-            vec![0x03, 0x00, 0x04, 0x04, 0x30, 0x00, 0x00, 0x00, 0x01],
-        ),
-    ];
+        "say_localized" => vec![0x03, 0x00, 0x05, 0x04, 0x04, 0x00],
+        // choice(kind: ChoiceKind) -> int?
+        _ => choice_signature(def_map, builder),
+    };
 
-    for (name, sig_bytes) in builtins {
+    for name in ["say", "say_localized", "choice"] {
         if let Some(def_id) = def_map.get(name) {
             if !called_ids.contains(&def_id) {
                 continue;
             }
-            let sig_blob = builder.blob_heap.intern(sig_bytes);
+            let sig_bytes = sig_bytes(name, builder);
+            let sig_blob = builder.blob_heap.intern(&sig_bytes);
             builder.add_extern_def(
                 name,
                 sig_blob,

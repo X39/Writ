@@ -6,7 +6,7 @@
     .contract "Animal" {
         .method "speak" () -> string slot 0
     }
-    .impl Dog : contract_50331684 {
+    .impl Dog : contract_50331687 {
         .method "get_type" () -> Type pub {
             .reg r0 int
             .reg r1 int
@@ -30,7 +30,7 @@
     .impl Dog : Animal {
         .method "speak" () -> string pub static {
             .reg r0 string
-            LOAD_STRING r0, 2485  ; line:11 col:9
+            LOAD_STRING r0, 2580  ; line:11 col:9
             RET r0
         }
     }
@@ -45,7 +45,7 @@
         .reg r2 Dog
         .reg r3 writ::Type<Dog>
         TYPEOF r0, 167772161  ; line:16 col:5
-        LOAD_STRING r1, 2493  ; line:17 col:5
+        LOAD_STRING r1, 2588  ; line:17 col:5
         NEW r2, 33554433, 1, r1
         TYPEOF r3, 33554433  ; line:18 col:5
         RET_VOID

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use super::super::env::Mutability;
 use super::super::ir::{Capture, CaptureMode, TypedExpr, TypedStmt};
-use super::super::ty::TyKind;
+use super::super::ty::{Ty, TyKind};
 use super::{Blocks, CheckCtx, check_block, check_dropped_result};
 use crate::ast::expr::AstLambdaParam;
 use crate::ast::types::AstType;
@@ -38,7 +38,24 @@ pub(super) fn check_lambda(
     } else {
         ctx.interner.void()
     };
+    let blocks = if ctx.in_dialogue && return_type.is_none() {
+        Blocks::Lines
+    } else {
+        Blocks::Code
+    };
+    let params = param_names.into_iter().zip(param_tys).collect();
+    check_lambda_body(ctx, params, ret_ty, blocks, body, span)
+}
 
+/// Check the body of a lambda whose types are known.
+pub(super) fn check_lambda_body(
+    ctx: &mut CheckCtx,
+    params: Vec<(String, Ty)>,
+    ret_ty: Ty,
+    blocks: Blocks,
+    body: &[crate::ast::stmt::AstStmt],
+    span: SimpleSpan,
+) -> TypedExpr {
     // Set up context for body checking
     let old_ret = ctx.current_fn_ret;
     ctx.current_fn_ret = Some(ret_ty);
@@ -46,17 +63,12 @@ pub(super) fn check_lambda(
     ctx.local_env.push_scope();
 
     // Define params in scope
-    for (name, ty) in param_names.iter().zip(param_tys.iter()) {
+    for (name, ty) in &params {
         ctx.local_env
             .define(name.clone(), *ty, Mutability::Immutable, span);
     }
 
     // Check body
-    let blocks = if ctx.in_dialogue && return_type.is_none() {
-        Blocks::Lines
-    } else {
-        Blocks::Code
-    };
     let typed_body = check_block(ctx, body, span, blocks);
     check_dropped_result(ctx, body, &typed_body, ret_ty);
 
@@ -69,7 +81,7 @@ pub(super) fn check_lambda(
     // Build captures list by walking the typed body.
     // After pop_scope(), lambda params are gone from local_env, so any name found
     // in local_env that is NOT a lambda param must be from an enclosing scope.
-    let param_set: HashSet<&str> = param_names.iter().map(|s| s.as_str()).collect();
+    let param_set: HashSet<&str> = params.iter().map(|(name, _)| name.as_str()).collect();
     let mut seen_names: HashSet<String> = HashSet::new();
     let mut captures: Vec<Capture> = Vec::new();
     collect_var_refs(
@@ -81,15 +93,13 @@ pub(super) fn check_lambda(
     );
 
     // Build function type
-    let func_ty = ctx.interner.func(param_tys.clone(), ret_ty);
-
-    let typed_params: Vec<(String, super::super::ty::Ty)> =
-        param_names.into_iter().zip(param_tys).collect();
+    let param_tys = params.iter().map(|(_, ty)| *ty).collect();
+    let func_ty = ctx.interner.func(param_tys, ret_ty);
 
     TypedExpr::Lambda {
         ty: func_ty,
         span,
-        params: typed_params,
+        params,
         ret_ty,
         captures,
         body: Box::new(typed_body),

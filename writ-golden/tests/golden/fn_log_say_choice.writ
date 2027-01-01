@@ -6,8 +6,14 @@ pub fn main() {
     ::log::info("saying Test");
     ::say(speaker, "Test");
     ::log::info("showing choice");
-    ::choice([
-        ::ChoiceOption("Option A", "opt_a", fn() {}),
-        ::ChoiceOption("Option B", "opt_b", fn() {}),
-    ]);
+    ::choice(new Choice { options: [
+        new ChoiceOpt {
+            label: new Text { key: "opt_a", text: "Option A" },
+            body: fn() -> Option<fn()> { null },
+        },
+        new ChoiceOpt {
+            label: new Text { key: "opt_b", text: "Option B" },
+            body: fn() -> Option<fn()> { null },
+        },
+    ] });
 }
