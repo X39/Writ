@@ -316,13 +316,7 @@ impl<H: RuntimeHost> Runtime<H> {
                 // No value to deliver
             }
             HostResponse::Error(e) => {
-                // Set task to cancelled on error
-                task.state = TaskState::Cancelled;
-                task.pending_request = None;
-                return Err(RuntimeError::ExecutionError(format!(
-                    "host request failed: {:?}",
-                    e
-                )));
+                task.questions.failed = Some(format!("extern call failed: {e:?}"));
             }
             HostResponse::Entities(_) | HostResponse::EntityType(_) => {
                 return Err(RuntimeError::ExecutionError(format!(

@@ -3,6 +3,7 @@
 mod common;
 
 use common::{Host, compile, load};
+use writ_runtime::host::HostError;
 use writ_runtime::{
     ExecutionLimit, GcStats, HostRequest, HostResponse, LogLevel, RequestId, Runtime,
     RuntimeBuilder, RuntimeHost, TaskState, Value,
@@ -359,4 +360,53 @@ fn a_transition_runs_the_defers_first() {
         pub fn main() { first(); }
     ";
     assert_eq!(told(source).1, [2, 1, 3]);
+}
+
+/// An error is a crash, whether the host gives it at once or later.
+#[test]
+fn a_late_error_of_the_host_is_a_crash() {
+    let refuse = |runtime: &mut Runtime<SlowHost>, id| {
+        let error = HostError::Failed("no answer".into());
+        runtime.confirm(id, HostResponse::Error(error)).unwrap();
+        runtime.tick(0.0, ExecutionLimit::None);
+    };
+    let (mut runtime, task) = slow(
+        "fn work() { defer { tell(1); } let number = slow(); tell(0); }
+         pub fn main() {
+             let handle = spawn work();
+             defer { tell(2); }
+             let number = join handle;
+             tell(3);
+         }",
+    );
+    runtime.tick(0.0, ExecutionLimit::None);
+    let id = runtime.host_mut().waits.remove(0);
+    refuse(&mut runtime, id);
+    runtime.tick(0.0, ExecutionLimit::None);
+    assert_eq!(runtime.host().host.numbers, [1, 2]);
+    assert_eq!(runtime.task_state(task), Some(TaskState::Cancelled));
+    let errors = &runtime.host().host.errors;
+    assert!(
+        errors.iter().any(|error| error.contains("no answer")),
+        "{errors:?}"
+    );
+
+    // A handler that waits fails alone, the others still run.
+    let (mut runtime, task) =
+        slow("pub fn main() { defer { tell(1); } defer { let a = slow(); tell(0); } tell(2); }");
+    let id = runtime.host_mut().waits.remove(0);
+    refuse(&mut runtime, id);
+    assert_eq!(runtime.host().host.numbers, [2, 1]);
+    assert_eq!(runtime.task_state(task), Some(TaskState::Completed));
+
+    // A task that is cancelled before it goes on does not crash any more.
+    let (mut runtime, task) =
+        slow("pub fn main() { defer { tell(1); } let number = slow(); tell(0); }");
+    let id = runtime.host_mut().waits.remove(0);
+    let error = HostError::Failed("no answer".into());
+    runtime.confirm(id, HostResponse::Error(error)).unwrap();
+    runtime.cancel_app_tasks(task);
+    runtime.tick(0.0, ExecutionLimit::None);
+    assert_eq!(runtime.host().host.numbers, [1]);
+    assert!(runtime.host().host.errors.is_empty());
 }

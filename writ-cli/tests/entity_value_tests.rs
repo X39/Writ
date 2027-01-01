@@ -298,7 +298,9 @@ fn two_tasks_get_the_same_singleton() {
 /// If the one that makes it fails or is cancelled, the next one makes it.
 #[test]
 fn a_singleton_does_not_wait_for_a_task_that_is_gone() {
-    let mut runtime = load(compile(&[TWO_AT_ONCE]).unwrap(), &[]);
+    // The first task crashes, so nobody can join it.
+    let source = TWO_AT_ONCE.replace("join first;", "");
+    let mut runtime = load(compile(&[&source]).unwrap(), &[]);
     runtime.host_mut().waits = true;
     let main = runtime.find_method("main").unwrap();
     let task = runtime.spawn_task(main, vec![]).unwrap();

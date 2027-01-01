@@ -49,6 +49,9 @@ pub(crate) struct Questions {
     pub answered: Vec<(HostRequest, HostResponse)>,
     /// The pending request is such a question: with its answer the instruction runs again.
     pub waits: bool,
+    /// What the task waited for has failed: a call of the host, or the task that it joined.
+    /// It crashes with this when it goes on.
+    pub failed: Option<String>,
 }
 
 /// A cooperative task in the runtime scheduler.

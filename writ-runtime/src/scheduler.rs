@@ -140,8 +140,10 @@ impl Scheduler {
         }
 
         loop {
-            let result = {
-                let task = self.tasks.get_mut(&task_id).unwrap();
+            let task = self.tasks.get_mut(&task_id).unwrap();
+            let result = if let Some(error) = task.questions.failed.take() {
+                ExecutionResult::Crash(error)
+            } else {
                 execute_batch(
                     task,
                     modules,
@@ -268,8 +270,12 @@ impl Scheduler {
                         .get(&target)
                         .map(|t| (t.state, t.return_value.clone()));
                     match target_info {
-                        Some((TaskState::Completed, ret_val))
-                        | Some((TaskState::Cancelled, ret_val)) => {
+                        Some((TaskState::Cancelled, _)) => {
+                            let failed = self.no_value_of(target);
+                            self.tasks.get_mut(&task_id).unwrap().questions.failed = Some(failed);
+                            continue;
+                        }
+                        Some((TaskState::Completed, ret_val)) => {
                             let task = self.tasks.get_mut(&task_id).unwrap();
                             if let Some(frame) = task.call_stack.last_mut() {
                                 frame.registers[r_dst as usize] = ret_val.unwrap_or(Value::Void);
@@ -639,6 +645,7 @@ impl Scheduler {
             let info = crash_info(task, message, modules, current_module_idx, registry);
             task.crash_info = Some(info);
             task.cancelled = true;
+            task.questions.failed = None;
             let mut around = Surroundings {
                 modules,
                 root_module_idx: current_module_idx,
@@ -665,6 +672,7 @@ impl Scheduler {
 
     /// Wake all tasks waiting to JOIN the given task.
     pub(crate) fn wake_joiners(&mut self, target_id: TaskId, return_value: Option<Value>) {
+        let failed = return_value.is_none().then(|| self.no_value_of(target_id));
         if let Some(waiters) = self.join_waiters.remove(&target_id) {
             for (waiter_id, r_dst) in waiters {
                 if let Some(waiter) = self.tasks.get_mut(&waiter_id)
@@ -672,6 +680,7 @@ impl Scheduler {
                 {
                     waiter.state = TaskState::Ready;
                     waiter.pending_request = None;
+                    waiter.questions.failed = failed.clone();
                     if let Some(frame) = waiter.call_stack.last_mut() {
                         frame.registers[r_dst as usize] =
                             return_value.clone().unwrap_or(Value::Void);
@@ -680,6 +689,16 @@ impl Scheduler {
                 }
             }
         }
+    }
+
+    /// Why a task that ended without a value cannot be joined.
+    fn no_value_of(&self, task_id: TaskId) -> String {
+        let crash = self
+            .tasks
+            .get(&task_id)
+            .and_then(|task| task.crash_info.as_ref());
+        let why = crash.map_or("task cancelled", |crash| crash.message.as_str());
+        format!("the joined task has no value: {why}")
     }
 
     /// Get the state of a task.

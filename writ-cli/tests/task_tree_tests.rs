@@ -145,7 +145,8 @@ fn a_joined_child_is_done() {
     assert_eq!(program.value(), Some(Value::Int(7)));
 }
 
-/// Whoever has the handle, the child belongs to the task that spawned it.
+/// Whoever has the handle, the child belongs to the task that spawned it. It is cancelled
+/// with that, and joining it is a crash.
 #[test]
 fn a_handle_does_not_keep_a_child_alive() {
     let mut program = Program::start(
@@ -163,8 +164,8 @@ fn a_handle_does_not_keep_a_child_alive() {
     );
     assert!(program.told().is_empty());
     program.answer(0);
-    assert_eq!(program.told(), [1, 2, 3]);
-    assert_eq!(program.state(), TaskState::Completed);
+    assert_eq!(program.told(), [1, 2]);
+    assert_eq!(program.state(), TaskState::Cancelled);
 }
 
 /// Only a crash is an error, also one in a handler of a task that ends.
@@ -191,9 +192,32 @@ fn the_end_of_a_child_is_no_error() {
         "fn broken() { let none: int? = null; none!; }
          pub fn main() { join spawn broken(); }",
     );
-    let host = &program.runtime.host().host;
-    assert_eq!(host.errors.len(), 1, "{:?}", host.errors);
-    assert!(host.errors[0].contains("crashed"), "{:?}", host.errors);
+    // Without a value to join, the other task crashes too.
+    let errors = &program.runtime.host().host.errors;
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors.iter().all(|error| error.contains("crashed")),
+        "{errors:?}"
+    );
+    assert!(errors[1].contains("joined"), "{errors:?}");
+}
+
+/// There is no value, also if the task was cancelled before (spec 2.17.2).
+#[test]
+fn a_cancelled_task_cannot_be_joined() {
+    let program = Program::start(
+        "fn child() { let number = slow(); tell(0); }
+         pub fn main() {
+             defer { tell(2); }
+             let handle = spawn child();
+             cancel handle;
+             tell(1);
+             join handle;
+             tell(0);
+         }",
+    );
+    assert_eq!(program.told(), [1, 2]);
+    assert_eq!(program.state(), TaskState::Cancelled);
 }
 
 /// The task is not done before its children are.
