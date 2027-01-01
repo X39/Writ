@@ -91,6 +91,8 @@ pub struct Task {
     pub(crate) finalizes: Option<EntityId>,
     /// The task runs an `on finalize`, so nobody asks for it once it is done.
     pub(crate) is_finalizer: bool,
+    /// The host does not ask how the task ends: see `Runtime::forget_task`.
+    pub(crate) forgotten: bool,
     pub(crate) questions: Questions,
 }
 
@@ -114,6 +116,7 @@ impl Task {
             destroys: None,
             finalizes: None,
             is_finalizer: false,
+            forgotten: false,
             cancelled: false,
             waits_for_children: false,
             questions: Questions::default(),

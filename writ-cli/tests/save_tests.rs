@@ -6,7 +6,7 @@ use common::{Host, compile, compile_with};
 use writ_module::Module;
 use writ_runtime::{
     ExecutionLimit, HookKind, HostRequest, HostResponse, LogLevel, RequestId, RestoreError,
-    Runtime, RuntimeBuilder, RuntimeHost, SaveError, TaskId, TaskState, Value,
+    Runtime, RuntimeBuilder, RuntimeHost, SaveError, TaskId, TaskState, TickResult, Value,
 };
 
 /// Answers a call with its first number plus one, and keeps what it was asked.
@@ -689,4 +689,100 @@ fn a_hook_that_never_ends_is_stopped() {
         let expected = if hook == "serialize" { 5 } else { 6 };
         assert_eq!(value, Some(Value::Int(expected)), "on {hook}");
     }
+}
+
+const MANY: &str = "
+    pub fn make() -> string { $\"{1} result\" }
+    pub fn fail() -> string { let none: int[] = []; $\"{none[3]}\" }
+    pub fn long() -> int { let mut sum = 0; for n in 0..50 { sum += n; } sum }
+    fn part() -> int { 7 }
+    pub fn parent() -> int { let task = spawn part(); join task }
+";
+
+#[test]
+fn finished_tasks_that_the_host_has_forgotten_take_no_room() {
+    let module = program(MANY);
+    for uses_gc in [false, true] {
+        let mut runtime = builder(&module, World::default(), uses_gc).build().unwrap();
+        let names = ["make", "fail", "parent"];
+        let methods = names.map(|name| runtime.find_method(name).unwrap());
+        let mut first = None;
+        for turn in 0..10_000 {
+            let method = methods[turn % 3];
+            // Known to be unwanted before it runs, or only when the host has its result.
+            let task = runtime.spawn_task(method, vec![]).unwrap();
+            if turn % 2 == 0 {
+                assert!(runtime.forget_task(task));
+                runtime.tick(0.0, ExecutionLimit::None);
+            }
+            while runtime
+                .task_state(task)
+                .is_some_and(|state| !matches!(state, TaskState::Completed | TaskState::Cancelled))
+            {
+                runtime.tick(0.0, ExecutionLimit::None);
+            }
+            if turn % 2 == 1 {
+                let is_there = match turn % 3 {
+                    1 => runtime.crash_info(task).is_some(),
+                    _ => runtime.return_value(task).is_some(),
+                };
+                assert!(is_there);
+                assert!(runtime.forget_task(task));
+            }
+            assert_eq!(runtime.task_state(task), None);
+            assert!(!runtime.forget_task(task), "it is gone");
+            let _ = runtime.call_sync(method, vec![]);
+            if turn == 0 {
+                first = Some(runtime.save().unwrap().len());
+            }
+        }
+        assert_eq!(runtime.save().unwrap().len(), first.unwrap());
+    }
+}
+
+#[test]
+fn a_task_is_only_forgotten_if_the_host_says_so() {
+    let module = program(MANY);
+    let build = || builder(&module, World::default(), true).build().unwrap();
+    let mut runtime = build();
+    let start = |runtime: &mut Runtime<World>, name: &str| {
+        let method = runtime.find_method(name).unwrap();
+        runtime.spawn_task(method, vec![]).unwrap()
+    };
+    let kept = start(&mut runtime, "long");
+    let lost = start(&mut runtime, "long");
+    assert!(runtime.forget_task(lost));
+    runtime.tick(0.0, ExecutionLimit::Instructions(10));
+    // It runs on, also in another runtime.
+    assert_eq!(runtime.task_state(lost), Some(TaskState::Ready));
+    let bytes = runtime.save().unwrap();
+    let mut restored = builder(&module, World::default(), true)
+        .restore(&bytes)
+        .unwrap();
+    assert_eq!(restored.save().unwrap(), bytes);
+    for runtime in [&mut runtime, &mut restored] {
+        for _ in 0..1000 {
+            runtime.tick(0.0, ExecutionLimit::Instructions(10));
+        }
+        assert_eq!(runtime.task_state(lost), None);
+        assert_eq!(runtime.return_value(kept), Some(Value::Int(1225)));
+        assert_eq!(runtime.return_value(kept), Some(Value::Int(1225)));
+    }
+
+    // A task of a script is for the script.
+    let mut runtime = build();
+    let parent = start(&mut runtime, "parent");
+    let child = loop {
+        runtime.tick(0.0, ExecutionLimit::Instructions(1));
+        let found = runtime.all_task_ids().into_iter().find(|id| *id != parent);
+        if let Some(child) = found {
+            break child;
+        }
+    };
+    assert!(!runtime.forget_task(child));
+    while runtime.task_state(parent) != Some(TaskState::Completed) {
+        let ran = runtime.tick(0.0, ExecutionLimit::None);
+        assert!(!matches!(ran, TickResult::Empty));
+    }
+    assert_eq!(runtime.return_value(parent), Some(Value::Int(7)));
 }

@@ -248,6 +248,8 @@ impl<H: RuntimeHost> Runtime<H> {
             }
         }
 
+        self.scheduler.drop_forgotten();
+
         // Determine tick result
         self.classify_tick_result(ran_any)
     }
@@ -401,6 +403,7 @@ impl<H: RuntimeHost> Runtime<H> {
                 &mut self.next_request_id,
                 &mut self.reflection,
             );
+            self.scheduler.drop_forgotten();
             return Ok(());
         }
 
@@ -428,6 +431,30 @@ impl<H: RuntimeHost> Runtime<H> {
             .scheduler
             .create_task(method_idx, args, None, user_module);
         Ok(task_id)
+    }
+
+    /// The host does not ask for this task any more, which it has started with `spawn_task`
+    /// or `fire_event`.
+    ///
+    /// Without this, the runtime keeps for ever how the task has ended, since the host can
+    /// ask for it at any time, and so does each saved state. A task that is done goes away
+    /// at once. One that is not done runs as before, and goes away when it ends. From then
+    /// on `task_state`, `return_value` and `crash_info` are `None` for it, and the garbage
+    /// collection takes what it has returned.
+    ///
+    /// `false`, and nothing happens, if the host has started no such task, or it is gone.
+    /// The tasks that a script starts are for the script.
+    pub fn forget_task(&mut self, task_id: TaskId) -> bool {
+        let task = self.scheduler.tasks.get_mut(&task_id);
+        let Some(task) = task.filter(|task| task.parent_id.is_none() && !task.is_finalizer) else {
+            return false;
+        };
+        if !task.forgotten {
+            task.forgotten = true;
+            self.scheduler.forgotten.push(task_id);
+            self.scheduler.drop_forgotten();
+        }
+        true
     }
 
     /// Fire a lifecycle event of an entity for the host: `interact`, `create` or `destroy`.
@@ -602,11 +629,15 @@ impl<H: RuntimeHost> Runtime<H> {
             &mut self.reflection,
         );
 
+        self.scheduler.drop_forgotten();
         self.classify_tick_result(true)
     }
 
     /// Run a method to completion synchronously, ignoring execution limits.
     /// Returns the return value on success, or CrashInfo on crash.
+    ///
+    /// The task is forgotten then. To use a text, an array or an object in the result after
+    /// the next `collect_garbage`, the host has to name it in `RuntimeHost::held_values`.
     pub fn call_sync(&mut self, method_idx: usize, args: Vec<Value>) -> Result<Value, CrashInfo> {
         let user_module = &self.domain.modules[self.user_module_idx];
         if method_idx >= user_module.decoded_bodies.len() {
@@ -647,6 +678,7 @@ impl<H: RuntimeHost> Runtime<H> {
                         .get(&task_id)
                         .and_then(|t| t.return_value.clone())
                         .unwrap_or(Value::Void);
+                    self.forget_task(task_id);
                     return Ok(ret);
                 }
                 Some(TaskState::Cancelled) => {
@@ -659,6 +691,7 @@ impl<H: RuntimeHost> Runtime<H> {
                             message: "task cancelled".into(),
                             stack_trace: vec![],
                         });
+                    self.forget_task(task_id);
                     return Err(crash);
                 }
                 _ => {
@@ -918,6 +951,7 @@ impl<H: RuntimeHost> Runtime<H> {
             &mut self.next_request_id,
             &mut self.reflection,
         );
+        self.scheduler.drop_forgotten();
     }
 
     /// Construct a Writ struct or class value by type name with field validation.

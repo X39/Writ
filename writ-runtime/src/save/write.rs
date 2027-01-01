@@ -180,7 +180,8 @@ fn kept<H: RuntimeHost>(runtime: &Runtime<H>) -> Result<(Vec<TaskId>, Vec<HeapRe
         new_objects: vec![],
     };
     for task in scheduler.tasks.values() {
-        // The host can still ask how the tasks ended that it has started.
+        // The host can still ask how the tasks ended that it has started. Those that it has
+        // forgotten are not there any more.
         if !task.is_done() || (task.parent_id.is_none() && !task.is_finalizer) {
             found.task(task.id);
         }
@@ -483,6 +484,7 @@ impl Writer {
         self.u32(task.atomic_depth);
         self.u64(task.instructions_executed);
         self.bool(task.is_finalizer);
+        self.bool(task.forgotten);
         self.option(&task.finalizes, |out, entity| out.entity(*entity));
         self.option(&task.questions.failed, |out, why| out.text(why));
         self.list(task.answers());

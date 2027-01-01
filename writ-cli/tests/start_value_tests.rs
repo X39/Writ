@@ -91,10 +91,9 @@ fn a_variable_starts_with_any_expression() {
     assert_eq!(runtime.task_count(), 0);
     runtime.collect_garbage();
     let main = runtime.find_method("main").unwrap();
-    for _ in 0..2 {
+    // The second time, the program has changed its variables.
+    for wanted in [100, 1] {
         let result = runtime.call_sync(main, vec![]);
-        // The second time, the program has changed its variables.
-        let wanted = if runtime.task_count() == 1 { 100 } else { 1 };
         assert_eq!(
             result.map_err(|crash| crash.message),
             Ok(Value::Int(wanted))

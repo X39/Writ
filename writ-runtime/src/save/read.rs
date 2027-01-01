@@ -508,6 +508,9 @@ impl<'a> Reader<'a> {
                 let slot = slot.filter(|slot| slot.finalizes && slot.finalizer.is_none());
                 slot.ok_or(RestoreError::Damaged)?.finalizer = Some(id);
             }
+            if task.forgotten {
+                scheduler.forgotten.push(id);
+            }
             sure(scheduler.tasks.insert(id, task).is_none())?;
         }
 
@@ -566,6 +569,8 @@ impl<'a> Reader<'a> {
         // Close to its end, this number could run over.
         sure(task.instructions_executed < u64::MAX / 2)?;
         task.is_finalizer = self.bool()?;
+        task.forgotten = self.bool()?;
+        sure(!task.forgotten || (task.parent_id.is_none() && !task.is_finalizer))?;
         task.finalizes = self.option(Self::entity)?;
         task.questions.failed = self.option(Self::text)?;
         task.questions.answered = self.list(|from| Ok((from.request(id)?, from.answer()?)))?;

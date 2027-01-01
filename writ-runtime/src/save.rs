@@ -29,7 +29,7 @@ use crate::runtime::{Runtime, RuntimeBuilder, new_heap};
 
 const MARK: &[u8; 8] = b"WRITSAVE";
 /// Changes with every change of what `write` writes.
-const FORMAT: u16 = 1;
+const FORMAT: u16 = 2;
 
 /// Why the state cannot be saved now.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -106,7 +106,8 @@ impl<H: RuntimeHost> Runtime<H> {
     /// to the host, so no hook runs for them.
     ///
     /// What is saved: every task that is not done, with its calls; the end of the tasks that
-    /// the host has started, or whose handle a script still has; the globals; the script
+    /// the host has started and not forgotten with `Runtime::forget_task`, or whose handle a
+    /// script still has; the globals; the script
     /// fields of the entities; objects that wait for their `on finalize`, and the
     /// descriptions of types that `typeof` has given. Of the objects only those are written
     /// that something still reaches. The same state gives the same bytes.

@@ -17,6 +17,8 @@ use crate::value::{TaskId, Value, pack_task_id};
 pub struct Scheduler {
     pub(crate) tasks: FxHashMap<TaskId, Task>,
     pub(crate) ready_queue: VecDeque<TaskId>,
+    /// The tasks that go away once they are done. All of them have `Task::forgotten`.
+    pub(crate) forgotten: Vec<TaskId>,
     pub(crate) next_task_index: u32,
     pub(crate) globals: Globals,
     pub(crate) global_locks: FxHashMap<u32, TaskId>,
@@ -33,6 +35,7 @@ impl Scheduler {
         Self {
             tasks: FxHashMap::default(),
             ready_queue: VecDeque::new(),
+            forgotten: Vec::new(),
             next_task_index: 0,
             globals: Globals::default(),
             global_locks: FxHashMap::default(),
@@ -71,6 +74,18 @@ impl Scheduler {
         self.tasks.insert(id, task);
         self.ready_queue.push_back(id);
         id
+    }
+
+    /// Remove the tasks that are done and that the host has forgotten.
+    pub(crate) fn drop_forgotten(&mut self) {
+        let tasks = &mut self.tasks;
+        self.forgotten.retain(|id| {
+            let is_done = tasks.get(id).is_none_or(Task::is_done);
+            if is_done {
+                tasks.remove(id);
+            }
+            !is_done
+        });
     }
 
     /// Run the next ready task until it completes, suspends, crashes, or hits the limit.
