@@ -237,7 +237,7 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
             span,
         } => {
             let typed_cond = check_expr(ctx, condition);
-            let typed_body = ctx.in_loop(|ctx| body.iter().map(|s| check_stmt(ctx, s)).collect());
+            let typed_body = ctx.in_loop(|ctx| check_block(ctx, body));
             TypedStmt::While {
                 condition: typed_cond,
                 body: typed_body,
@@ -264,7 +264,7 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
         }
 
         AstStmt::Atomic { body, span } => {
-            let typed_body: Vec<TypedStmt> = body.iter().map(|s| check_stmt(ctx, s)).collect();
+            let typed_body = check_block(ctx, body);
             TypedStmt::Atomic {
                 body: typed_body,
                 span: *span,
@@ -273,6 +273,14 @@ pub fn check_stmt(ctx: &mut CheckCtx, stmt: &AstStmt) -> TypedStmt {
 
         AstStmt::Error { span } => TypedStmt::Error { span: *span },
     }
+}
+
+/// Check the statements of a block. The names it declares end with it.
+fn check_block(ctx: &mut CheckCtx, body: &[AstStmt]) -> Vec<TypedStmt> {
+    ctx.local_env.push_scope();
+    let body = body.iter().map(|stmt| check_stmt(ctx, stmt)).collect();
+    ctx.local_env.pop_scope();
+    body
 }
 
 /// Dialogue syntax lowers to an ordinary call expression, so retain and
