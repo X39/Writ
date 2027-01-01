@@ -3,16 +3,22 @@
 
 use writ_module::heap::read_string;
 
+use crate::full_type::FullType;
 use crate::gc::GcHeap;
 use crate::heap::HeapObject;
 use crate::host::HostError;
 use crate::loader::LoadedModule;
+use crate::type_specs::NominalSpace;
 use crate::value::{EntityId, HeapRef, Value};
 
-/// A struct or a class: the name of its type with its namespace, and its fields.
+/// A struct or a class.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
+    /// With its namespace, but without type arguments.
     pub type_name: String,
+    /// The names of the type arguments, such as `npc::Wolf[]`, for a type that has any.
+    /// `None` if the object was made by code for which they were type parameters itself.
+    pub type_args: Option<Vec<String>>,
     pub fields: Vec<(String, ShownValue)>,
 }
 
@@ -142,7 +148,9 @@ impl<'a> Reader<'a> {
             _ => return Err("choice: this is no choice".into()),
         };
         let Ok(HeapObject::Struct {
-            type_key, fields, ..
+            type_key,
+            type_spec,
+            fields,
         }) = self.heap.get_object(object)
         else {
             return Err("choice: this is no choice".into());
@@ -156,8 +164,12 @@ impl<'a> Reader<'a> {
         let fields = fields.map(|(name, value)| (name, self.value(*value)));
         let fields = fields.collect();
         self.around.pop();
-        let type_name = self.type_name(*type_key);
-        Ok((Shown { type_name, fields }, given))
+        let shown = Shown {
+            type_name: self.type_name(*type_key),
+            type_args: self.type_args(*type_spec),
+            fields,
+        };
+        Ok((shown, given))
     }
 
     fn value(&mut self, value: Value) -> ShownValue {
@@ -177,7 +189,9 @@ impl<'a> Reader<'a> {
         let shown = match self.heap.get_object(object) {
             Ok(HeapObject::String(text)) => ShownValue::String(text.clone()),
             Ok(HeapObject::Struct {
-                type_key, fields, ..
+                type_key,
+                type_spec,
+                fields,
             }) => {
                 let names = self.field_names(*type_key).into_iter();
                 let fields = names.zip(fields);
@@ -185,6 +199,7 @@ impl<'a> Reader<'a> {
                 ShownValue::Object(Shown {
                     fields: fields.collect(),
                     type_name: self.type_name(*type_key),
+                    type_args: self.type_args(*type_spec),
                 })
             }
             Ok(HeapObject::Array { elements, .. }) => ShownValue::Array(self.all(elements)),
@@ -215,6 +230,23 @@ impl<'a> Reader<'a> {
     fn type_name(&self, type_key: u32) -> String {
         let (module, row) = ((type_key >> 16) as usize, (type_key & 0xFFFF) as usize);
         type_name(self.modules, module, row).unwrap_or_else(|| "?".into())
+    }
+
+    /// The names of the type arguments with which an object was made.
+    fn type_args(&self, type_spec: Option<(usize, u32)>) -> Option<Vec<String>> {
+        let Some((module, token)) = type_spec else {
+            return Some(Vec::new());
+        };
+        let token = writ_module::MetadataToken(token);
+        let full = FullType::of_token(token, module, NominalSpace::Type, self.modules)?;
+        let FullType::Named { args, .. } = full else {
+            return None;
+        };
+        let names = args.iter().map(|arg| match arg.is_open() {
+            true => None,
+            false => crate::type_names::type_name(arg, self.modules),
+        });
+        names.collect()
     }
 
     fn field_names(&self, type_key: u32) -> Vec<String> {

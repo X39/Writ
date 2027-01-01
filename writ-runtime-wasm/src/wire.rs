@@ -95,6 +95,8 @@ pub struct WireComponentField {
 pub struct WireShown {
     /// With its namespace, such as `writ::Choice`.
     pub type_name: String,
+    /// The names of its type arguments, or null if the runtime does not know them.
+    pub type_args: Option<Vec<String>>,
     pub fields: Vec<WireShownField>,
 }
 
@@ -453,6 +455,7 @@ fn shown_to_wire(shown: &Shown) -> WireShown {
     };
     WireShown {
         type_name: shown.type_name.clone(),
+        type_args: shown.type_args.clone(),
         fields: shown.fields.iter().map(field).collect(),
     }
 }

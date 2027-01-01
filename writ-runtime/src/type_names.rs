@@ -5,54 +5,63 @@ use writ_module::heap::read_string;
 
 use crate::domain::Domain;
 use crate::full_type::FullType;
+use crate::loader::LoadedModule;
+
+/// The name of a type with its namespace and its type arguments.
+pub(crate) fn type_name(full: &FullType, modules: &[LoadedModule]) -> Option<String> {
+    let all = |types: &[FullType]| {
+        let names = types.iter().map(|one| type_name(one, modules));
+        Some(names.collect::<Option<Vec<_>>>()?.join(", "))
+    };
+    let with_args = |name: String, args: &[FullType]| match args {
+        [] => Some(name),
+        args => Some(format!("{name}<{}>", all(args)?)),
+    };
+    Some(match full {
+        FullType::Void => "void".into(),
+        FullType::Int => "int".into(),
+        FullType::Float => "float".into(),
+        FullType::Bool => "bool".into(),
+        FullType::String => "string".into(),
+        FullType::Entity => "Entity".into(),
+        FullType::Named {
+            module_idx,
+            type_def_idx,
+            args,
+        } => with_args(
+            crate::shown::type_name(modules, *module_idx, *type_def_idx)?,
+            args,
+        )?,
+        FullType::Contract {
+            module_idx,
+            contract_def_idx,
+            args,
+        } => {
+            let module = &modules.get(*module_idx)?.module;
+            let contract = module.contract_defs.get(*contract_def_idx)?;
+            let read = |offset| read_string(&module.string_heap, offset).ok();
+            let name = match read(contract.namespace)? {
+                "" => read(contract.name)?.to_string(),
+                namespace => format!("{namespace}::{}", read(contract.name)?),
+            };
+            with_args(name, args)?
+        }
+        FullType::Array(element) => match **element {
+            FullType::Function { .. } => format!("({})[]", type_name(element, modules)?),
+            _ => format!("{}[]", type_name(element, modules)?),
+        },
+        FullType::Function { params, ret } => match **ret {
+            FullType::Void => format!("fn({})", all(params)?),
+            _ => format!("fn({}) -> {}", all(params)?, type_name(ret, modules)?),
+        },
+        FullType::Parameter(ordinal) => format!("#{ordinal}"),
+    })
+}
 
 impl Domain {
     /// The name of a type with its namespace and its type arguments.
     pub fn type_name(&self, full: &FullType) -> Option<String> {
-        let all = |types: &[FullType]| {
-            let names = types.iter().map(|one| self.type_name(one));
-            Some(names.collect::<Option<Vec<_>>>()?.join(", "))
-        };
-        let with_args = |name: String, args: &[FullType]| match args {
-            [] => Some(name),
-            args => Some(format!("{name}<{}>", all(args)?)),
-        };
-        Some(match full {
-            FullType::Void => "void".into(),
-            FullType::Int => "int".into(),
-            FullType::Float => "float".into(),
-            FullType::Bool => "bool".into(),
-            FullType::String => "string".into(),
-            FullType::Entity => "Entity".into(),
-            FullType::Named {
-                module_idx,
-                type_def_idx,
-                args,
-            } => with_args(self.type_name_at(*module_idx, *type_def_idx)?, args)?,
-            FullType::Contract {
-                module_idx,
-                contract_def_idx,
-                args,
-            } => {
-                let module = &self.modules.get(*module_idx)?.module;
-                let contract = module.contract_defs.get(*contract_def_idx)?;
-                let read = |offset| read_string(&module.string_heap, offset).ok();
-                let name = match read(contract.namespace)? {
-                    "" => read(contract.name)?.to_string(),
-                    namespace => format!("{namespace}::{}", read(contract.name)?),
-                };
-                with_args(name, args)?
-            }
-            FullType::Array(element) => match **element {
-                FullType::Function { .. } => format!("({})[]", self.type_name(element)?),
-                _ => format!("{}[]", self.type_name(element)?),
-            },
-            FullType::Function { params, ret } => match **ret {
-                FullType::Void => format!("fn({})", all(params)?),
-                _ => format!("fn({}) -> {}", all(params)?, self.type_name(ret)?),
-            },
-            FullType::Parameter(ordinal) => format!("#{ordinal}"),
-        })
+        type_name(full, &self.modules)
     }
 
     /// The type with this name, as `type_name` gives it. A later module goes first, so a

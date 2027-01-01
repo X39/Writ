@@ -283,6 +283,7 @@ mod tests {
         let mut choose = |type_name: &str, count: usize| {
             let shown = |type_name: &str| Shown {
                 type_name: type_name.to_string(),
+                type_args: Some(Vec::new()),
                 fields: vec![],
             };
             let request = HostRequest::Choice {

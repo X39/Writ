@@ -253,6 +253,9 @@ fn the_host_sees_every_field() {
         panic!("{kind:?}")
     };
     assert_eq!(about.type_name, "Place");
+    assert_eq!(about.type_args, Some(vec![]));
+    assert_eq!(kind.type_name, "Pictures");
+    assert_eq!(kind.type_args, Some(vec!["Place".to_string()]));
     assert_eq!(about.field("at"), Some(&ShownValue::Float(1.5)));
     let string = |text: &str| ShownValue::String(text.into());
     let option = &options[0];
